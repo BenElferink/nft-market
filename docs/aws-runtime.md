@@ -91,3 +91,63 @@ establish native versioning, IAM, lifecycle, checksum or restore readiness.
 
 Private service TLS keys use a separate offline CA, never the Cardano KMS key.
 See [offline certificate provisioning](private-service-certificates.md).
+
+## Bounded native identity and object acceptance
+
+The unified image includes `/app/runtimecheck`, an explicit operator acceptance
+command, separate from application entrypoints. Supply only nonsecret expected
+identifiers:
+
+```sh
+/app/runtimecheck --mode identity --account 374315430813 \
+  --role-arn arn:aws:iam::374315430813:role/REVIEWED_ROLE \
+  --service-id ACTUAL_RENDER_SERVICE_ID \
+  --workspace-id ACTUAL_RENDER_WORKSPACE_ID \
+  --environment-id ACTUAL_RENDER_ENVIRONMENT_ID
+```
+
+It requires `RUNTIME_PLATFORM=render`, `MARKET_IS_LIVE=false`, exact matches with
+`AWS_ROLE_ARN` and `RENDER_SERVICE_ID`, and the strict Render AWS configuration
+above. Only pathless IAM role ARNs in the approved account are accepted. All
+arguments are validated before AWS requests. The SDK exchanges Render's token
+and validates the authenticated `AssumeRoleWithWebIdentity` response before
+credentials can enter the SDK cache: `Provider` must equal the full issuer
+`https://oidc.render.com/<workspace>`, `Audience` must be `sts.amazonaws.com`, and
+`SubjectFromWebIdentityToken` must exactly match
+`workspace:<workspace>:environment:<environment>:service:<service>`. Missing or
+mismatched claims are refused even if an overly broad IAM trust policy allowed
+the exchange. Workspace and environment arguments require exact `tea-`/`evm-`
+identifiers (or the explicit `default` environment), without wildcards. This
+uses STS-authenticated claims, not locally decoded JWT contents or environment
+variables as token evidence. It then calls STS `GetCallerIdentity`; the returned
+account and assumed-role identity must match. See the
+[AWS response fields](https://docs.aws.amazon.com/STS/latest/APIReference/API_AssumeRoleWithWebIdentity.html#API_AssumeRoleWithWebIdentity_ResponseElements).
+`GetCallerIdentity` requires no additional IAM identity-policy permissions. Each request,
+including credential exchange, has one attempt and no automatic retry; the whole
+check has a 30-second deadline. SDK errors and session identifiers are not logged.
+
+For `--mode object-roundtrip`, add exactly one `--scope`:
+
+| Scope | Configured bucket | Required prefix |
+| --- | --- | --- |
+| `media` | `MEDIA_BUCKET` | `cardano/` (fixed) |
+| `evidence` | `EVIDENCE_ARCHIVE_BUCKET` | `EVIDENCE_ARCHIVE_PREFIX=evidence/` |
+| `backup` | `BACKUP_BUCKET` | `BACKUP_PREFIX=database/` |
+
+Identity admission precedes all object calls. The command accepts no custom key,
+message or file input. It conditionally writes fixed domain-separated synthetic
+bytes to `<prefix>qualification/runtimecheck-v1.bin`, then verifies exact-version
+HEAD metadata and GET bytes through the existing objectstore adapter. Repeated
+checks may reuse the same immutable version after verifying its contents. Output
+contains only expected identity metadata and the verified locator/version/hash;
+the synthetic payload is not printed. The object is retained; no deletion, list,
+SQL, provider, KMS, signing or activation operation is available. Existing scoped
+S3 permissions suffice; do not broaden IAM for this helper.
+
+Success proves this service's current token exchange and, for object mode, this
+one versioned object's round trip. It does not prove token rotation across
+expiry, negative IAM boundaries, lifecycle settings, all retained objects,
+backup restoration, or trading readiness. `rotationVerified` remains false;
+rotation needs separate timed native evidence. Local fake-SDK tests establish
+validation, retry, mismatch, checksum, cancellation and secret-output behavior,
+not native AWS acceptance.

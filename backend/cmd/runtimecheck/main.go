@@ -1,0 +1,207 @@
+// runtimecheck is a bounded, synthetic native acceptance tool, not an app role.
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"flag"
+	"io"
+	"os"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/aws/retry"
+	"github.com/aws/aws-sdk-go-v2/credentials/stscreds"
+	"github.com/aws/aws-sdk-go-v2/service/s3"
+	"github.com/aws/aws-sdk-go-v2/service/sts"
+	"github.com/benelferink/nft-market/backend/internal/awsidentity"
+	"github.com/benelferink/nft-market/backend/internal/objectstore"
+)
+
+const account = "374315430813"
+const payload = "aggro.native-acceptance.objectstore.v1\x00synthetic-nontransaction-fixture\n"
+const qualificationKey = "qualification/runtimecheck-v1.bin"
+
+var rolePattern = regexp.MustCompile(`^arn:aws:iam::374315430813:role/([A-Za-z0-9_+=,.@-]{1,64})$`)
+var workspacePattern = regexp.MustCompile(`^tea-[a-z0-9]{20}$`)
+var environmentPattern = regexp.MustCompile(`^(evm-[a-z0-9]{20}|default)$`)
+var servicePattern = regexp.MustCompile(`^(srv|crn)-[a-z0-9]{20}$`)
+var sessionPattern = regexp.MustCompile(`^[A-Za-z0-9_+=,.@-]{2,64}$`)
+
+type options struct{ Mode, Account, RoleARN, WorkspaceID, EnvironmentID, ServiceID, Scope, Bucket, Prefix string }
+type identityClient interface {
+	GetCallerIdentity(context.Context, *sts.GetCallerIdentityInput, ...func(*sts.Options)) (*sts.GetCallerIdentityOutput, error)
+}
+type result struct {
+	Mode             string               `json:"mode"`
+	Account          string               `json:"account"`
+	RoleARN          string               `json:"roleArn"`
+	WorkspaceID      string               `json:"workspaceId"`
+	EnvironmentID    string               `json:"environmentId"`
+	ServiceID        string               `json:"serviceId"`
+	IdentityVerified bool                 `json:"identityVerified"`
+	Object           *objectstore.Locator `json:"object,omitempty"`
+	RotationVerified bool                 `json:"rotationVerified"`
+}
+
+func parse(args []string, env func(string) string) (options, error) {
+	var o options
+	f := flag.NewFlagSet("runtimecheck", flag.ContinueOnError)
+	f.SetOutput(io.Discard)
+	f.StringVar(&o.Mode, "mode", "", "")
+	f.StringVar(&o.Account, "account", "", "")
+	f.StringVar(&o.RoleARN, "role-arn", "", "")
+	f.StringVar(&o.WorkspaceID, "workspace-id", "", "")
+	f.StringVar(&o.EnvironmentID, "environment-id", "", "")
+	f.StringVar(&o.ServiceID, "service-id", "", "")
+	f.StringVar(&o.Scope, "scope", "", "")
+	if f.Parse(args) != nil || f.NArg() != 0 || o.Account != account || !rolePattern.MatchString(o.RoleARN) || !workspacePattern.MatchString(o.WorkspaceID) || !environmentPattern.MatchString(o.EnvironmentID) || !servicePattern.MatchString(o.ServiceID) || env("RENDER_SERVICE_ID") != o.ServiceID || env("AWS_ROLE_ARN") != o.RoleARN || env("RUNTIME_PLATFORM") != "render" || env("MARKET_IS_LIVE") != "false" {
+		return o, errors.New("invalid runtime acceptance identity or arguments")
+	}
+	switch o.Mode {
+	case "identity":
+		if o.Scope != "" {
+			return o, errors.New("identity mode accepts no object scope")
+		}
+	case "object-roundtrip":
+		switch o.Scope {
+		case "media":
+			o.Bucket, o.Prefix = env("MEDIA_BUCKET"), "cardano/"
+		case "evidence":
+			o.Bucket, o.Prefix = env("EVIDENCE_ARCHIVE_BUCKET"), env("EVIDENCE_ARCHIVE_PREFIX")
+			if o.Prefix != "evidence/" {
+				return o, errors.New("unapproved evidence prefix")
+			}
+		case "backup":
+			o.Bucket, o.Prefix = env("BACKUP_BUCKET"), env("BACKUP_PREFIX")
+			if o.Prefix != "database/" {
+				return o, errors.New("unapproved backup prefix")
+			}
+		default:
+			return o, errors.New("invalid object scope")
+		}
+		l := objectstore.Locator{Bucket: o.Bucket, Key: o.Prefix + qualificationKey, VersionID: "preflight", SHA256: strings.Repeat("0", 64), Size: int64(len(payload))}
+		if l.Validate() != nil {
+			return o, errors.New("invalid qualification object configuration")
+		}
+	default:
+		return o, errors.New("invalid runtime acceptance mode")
+	}
+	return o, nil
+}
+func check(ctx context.Context, o options, identity identityClient, objects *objectstore.Store) (result, error) {
+	out := result{Mode: o.Mode, Account: o.Account, RoleARN: o.RoleARN, WorkspaceID: o.WorkspaceID, EnvironmentID: o.EnvironmentID, ServiceID: o.ServiceID}
+	if err := ctx.Err(); err != nil {
+		return result{}, errors.New("runtime acceptance deadline exceeded")
+	}
+	got, err := identity.GetCallerIdentity(ctx, &sts.GetCallerIdentityInput{})
+	if err != nil || got == nil {
+		return result{}, errors.New("AWS runtime identity unavailable")
+	}
+	role := strings.TrimPrefix(o.RoleARN, "arn:aws:iam::"+account+":role/")
+	prefix := "arn:aws:sts::" + account + ":assumed-role/" + role + "/"
+	arn := aws.ToString(got.Arn)
+	session := strings.TrimPrefix(arn, prefix)
+	if aws.ToString(got.Account) != account || !strings.HasPrefix(arn, prefix) || !sessionPattern.MatchString(session) || !strings.HasSuffix(aws.ToString(got.UserId), ":"+session) || strings.TrimSuffix(aws.ToString(got.UserId), ":"+session) == "" {
+		return result{}, errors.New("AWS runtime identity differs from expected role")
+	}
+	if ctx.Err() != nil {
+		return result{}, errors.New("runtime acceptance deadline exceeded")
+	}
+	out.IdentityVerified = true
+	if o.Mode == "object-roundtrip" {
+		if objects == nil || objects.Bucket != o.Bucket || objects.Prefix != o.Prefix {
+			return result{}, errors.New("qualification object scope differs")
+		}
+		locator, err := objects.PutBytes(ctx, o.Prefix+qualificationKey, []byte(payload), "application/octet-stream")
+		if err != nil {
+			return result{}, errors.New("qualification immutable object upload failed")
+		}
+		var received bytes.Buffer
+		if err = objects.Copy(ctx, locator, &received); err != nil || !bytes.Equal(received.Bytes(), []byte(payload)) {
+			return result{}, errors.New("qualification exact-version object read failed")
+		}
+		sha := sha256.Sum256([]byte(payload))
+		if locator.SHA256 != hex.EncodeToString(sha[:]) || locator.Key != o.Prefix+qualificationKey || locator.Size != int64(len(payload)) || ctx.Err() != nil {
+			return result{}, errors.New("qualification object verification failed")
+		}
+		out.Object = &locator
+	}
+	return out, nil
+}
+func run(ctx context.Context, args []string, w io.Writer) error {
+	o, err := parse(args, os.Getenv)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	cfg, err := awsidentity.LoadRenderConfig(ctx)
+	if err != nil {
+		return errors.New("Render AWS credential configuration refused")
+	}
+	if c, ok := cfg.HTTPClient.(interface{ CloseIdleConnections() }); ok {
+		defer c.CloseIdleConnections()
+	}
+	cfg = oneAttemptConfig(cfg, o, os.Getenv("AWS_WEB_IDENTITY_TOKEN_FILE"))
+	var objects *objectstore.Store
+	if o.Mode == "object-roundtrip" {
+		objects = &objectstore.Store{Client: s3.NewFromConfig(cfg), Bucket: o.Bucket, Prefix: o.Prefix}
+	}
+	out, err := check(ctx, o, sts.NewFromConfig(cfg), objects)
+	if err != nil {
+		return err
+	}
+	if json.NewEncoder(w).Encode(out) != nil {
+		return errors.New("acceptance output unavailable")
+	}
+	return nil
+}
+
+func oneAttemptConfig(cfg aws.Config, o options, tokenFile string) aws.Config {
+	// Rebuild only the SDK web-identity cache after strict loader validation, so
+	// its STS exchange also has one attempt. No alternate credential source exists.
+	cfg.RetryMaxAttempts = 1
+	cfg.Retryer = func() aws.Retryer { return retry.NewStandard(func(o *retry.StandardOptions) { o.MaxAttempts = 1 }) }
+	exchange := verifiedExchange{client: sts.NewFromConfig(cfg), expected: o}
+	cfg.Credentials = aws.NewCredentialsCache(stscreds.NewWebIdentityRoleProvider(exchange, o.RoleARN, stscreds.IdentityTokenFile(tokenFile)))
+	return cfg
+}
+
+// The authenticated STS response, not local environment or an unverified JWT,
+// binds cached credentials to the reviewed Render workspace/environment/service.
+type verifiedExchange struct {
+	client   stscreds.AssumeRoleWithWebIdentityAPIClient
+	expected options
+}
+
+func (v verifiedExchange) AssumeRoleWithWebIdentity(ctx context.Context, in *sts.AssumeRoleWithWebIdentityInput, opts ...func(*sts.Options)) (*sts.AssumeRoleWithWebIdentityOutput, error) {
+	if in == nil || aws.ToString(in.RoleArn) != v.expected.RoleARN {
+		return nil, errors.New("unexpected credential exchange role")
+	}
+	out, err := v.client.AssumeRoleWithWebIdentity(ctx, in, opts...)
+	if err != nil || out == nil || ctx.Err() != nil {
+		return nil, errors.New("Render web identity exchange unavailable")
+	}
+	subject := "workspace:" + v.expected.WorkspaceID + ":environment:" + v.expected.EnvironmentID + ":service:" + v.expected.ServiceID
+	if aws.ToString(out.Provider) != "https://oidc.render.com/"+v.expected.WorkspaceID || aws.ToString(out.Audience) != "sts.amazonaws.com" || aws.ToString(out.SubjectFromWebIdentityToken) != subject {
+		return nil, errors.New("authenticated Render web identity differs from expected subject")
+	}
+	if out.Credentials == nil || aws.ToString(out.Credentials.AccessKeyId) == "" || aws.ToString(out.Credentials.SecretAccessKey) == "" || aws.ToString(out.Credentials.SessionToken) == "" || out.Credentials.Expiration == nil || !out.Credentials.Expiration.After(time.Now()) {
+		return nil, errors.New("Render web identity credentials malformed or expired")
+	}
+	return out, nil
+}
+
+func main() {
+	if err := run(context.Background(), os.Args[1:], os.Stdout); err != nil {
+		_, _ = io.WriteString(os.Stderr, err.Error()+"\n")
+		os.Exit(1)
+	}
+}

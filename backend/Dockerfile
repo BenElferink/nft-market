@@ -37,6 +37,7 @@ RUN pnpm --filter @aggro/console build
 # administer the managed database.
 FROM build AS render-backup-build
 RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -mod=readonly -trimpath -ldflags="-s -w" -o /dbbackup ./cmd/dbbackup
+RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -mod=readonly -trimpath -ldflags="-s -w" -o /runtimecheck ./cmd/runtimecheck
 
 FROM postgres:18.4-bookworm AS render-runtime
 # Render's managed shell requires a named nonroot user, a login shell and a
@@ -46,6 +47,7 @@ RUN groupadd --gid 1000 aggro \
     && install -d -m 0700 -o 65532 -g 1000 /home/aggro /home/aggro/.ssh
 COPY --from=build /backend /app/backend
 COPY --from=render-backup-build /dbbackup /app/dbbackup
+COPY --from=render-backup-build /runtimecheck /app/runtimecheck
 COPY --from=adder-build /aggro-adder /app/aggro-adder
 COPY --from=console-assets /src/apps/console/dist /app/console
 COPY --chmod=0555 deploy/render/entrypoint.sh /app/entrypoint
