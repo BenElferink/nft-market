@@ -86,7 +86,9 @@ retirement or undo previously committed projections.
    `docker buildx build --platform linux/amd64 --target render-runtime -f backend/Dockerfile --load -t NAMESPACE/aggro-backend:REVISION .`.
    The target contains the backend, isolated Adder bridge, console assets and
    PostgreSQL18 dump/restore clients. It runs as UID 65532 with GID 1000 so Render-mounted secret files are
-   readable without root privileges. It contains no
+   readable without root privileges. The named `aggro` user has `/bin/sh` and a
+   private home/`.ssh` directory for Render-managed operator shells; no SSH daemon
+   or authorized keys are included. It contains no
    provider credentials, signing material, service certificates or release file.
 3. Create a **private** `aggro-backend` Docker Hub repository before publishing.
    Push the reviewed revision tag, resolve its registry digest, and verify

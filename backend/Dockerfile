@@ -39,6 +39,11 @@ FROM build AS render-backup-build
 RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -mod=readonly -trimpath -ldflags="-s -w" -o /dbbackup ./cmd/dbbackup
 
 FROM postgres:18.4-bookworm AS render-runtime
+# Render's managed shell requires a named nonroot user, a login shell and a
+# private .ssh directory. No SSH daemon or authorized keys are baked in.
+RUN groupadd --gid 1000 aggro \
+    && useradd --uid 65532 --gid 1000 --no-create-home --no-log-init --home-dir /home/aggro --shell /bin/sh aggro \
+    && install -d -m 0700 -o 65532 -g 1000 /home/aggro /home/aggro/.ssh
 COPY --from=build /backend /app/backend
 COPY --from=render-backup-build /dbbackup /app/dbbackup
 COPY --from=adder-build /aggro-adder /app/aggro-adder
@@ -46,7 +51,7 @@ COPY --from=console-assets /src/apps/console/dist /app/console
 COPY --chmod=0555 deploy/render/entrypoint.sh /app/entrypoint
 ENV RUNTIME_PLATFORM=render DATABASE_CONNECTION_MODE=render-private-tls \
     MARKET_IS_LIVE=false ADDER_BRIDGE_PATH=/app/aggro-adder \
-    CONSOLE_ASSET_DIR=/app/console
+    CONSOLE_ASSET_DIR=/app/console HOME=/home/aggro
 # Render runtime secret files are readable by group 1000. Keep the application
 # unprivileged while admitting only that secret-file group.
 USER 65532:1000
