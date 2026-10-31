@@ -41,6 +41,7 @@ type Public struct {
 	TradingAvailable bool     `json:"tradingAvailable"`
 }
 type Config struct {
+	BrokerMode                                   string
 	Activation                                   Activation
 	Runtime                                      DatabaseRuntime
 	ProviderAdmission                            ProviderAdmission
@@ -59,7 +60,11 @@ type Config struct {
 	AllowedOrigins                                                  map[string]bool
 }
 
-func Load() (Config, error) {
+func Load() (Config, error) { return load("") }
+
+// Only the workload-aware loader can admit an explicitly disarmed Render
+// broker without validating an ingestion source. Direct Load stays strict.
+func load(command string) (Config, error) {
 	network := strings.TrimSpace(os.Getenv("NETWORK"))
 	if network == "" {
 		network = "mainnet"
@@ -76,6 +81,9 @@ func Load() (Config, error) {
 	c.Activation, activationErr = loadActivation()
 	if activationErr != nil {
 		return c, activationErr
+	}
+	if err := c.loadBrokerMode(command); err != nil {
+		return c, err
 	}
 	var listenErr error
 	c.Listen, listenErr = loadListen(":8080")
@@ -157,8 +165,10 @@ func Load() (Config, error) {
 			return c, fmt.Errorf("%s is retired; ingress identity requires native Render qualification", key)
 		}
 	}
-	if err := ValidateChainSource(&c); err != nil {
-		return c, err
+	if c.BrokerMode != BrokerStandby {
+		if err := ValidateChainSource(&c); err != nil {
+			return c, err
+		}
 	}
 	// The API requires explicit activation, then verifies release bytes, provider
 	// identity and registry initialization before advertising trading.

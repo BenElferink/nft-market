@@ -164,6 +164,11 @@ func renderPrivateHTTP(address string, handler http.Handler, credentials service
 }
 
 func runRenderBroker(ctx, startup context.Context, db *store.DB, c config.Config) (result error) {
+	// Standby returns before constructing any provider, source, archive or AWS
+	// client. The existing restricted pool is used only for SQL observations.
+	if c.BrokerMode == config.BrokerStandby {
+		return runRenderStandbyBroker(ctx, db, c)
+	}
 	newProvider := func(workload string) *provider.Client {
 		p := provider.New(c)
 		p.Workload = workload
@@ -232,6 +237,37 @@ func runRenderBroker(ctx, startup context.Context, db *store.DB, c config.Config
 			return serverruntime.Run(ctx, server, serverruntime.Options{DrainTimeout: 30 * time.Second, TLSCert: credentials.CertFile, TLSKey: credentials.KeyFile})
 		},
 	)
+}
+
+func runRenderStandbyBroker(ctx context.Context, db *store.DB, c config.Config) error {
+	if c.BrokerMode != config.BrokerStandby || c.Activation.MarketIsLive || c.HistorySource != "adder" {
+		return errors.New("standby broker requires explicit disarmed Adder configuration")
+	}
+	credentials := renderCredentials(serviceauth.Broker)
+	server, err := renderPrivateHTTP(c.Listen, renderStandbyHandler(), credentials)
+	if err != nil {
+		return err
+	}
+	return superviseRender(ctx, 35*time.Second,
+		func(ctx context.Context) error { return admin.RunSQLCollector(ctx, db) },
+		func(ctx context.Context) error {
+			return serverruntime.Run(ctx, server, serverruntime.Options{DrainTimeout: 30 * time.Second, TLSCert: credentials.CertFile, TLSKey: credentials.KeyFile})
+		},
+	)
+}
+
+func renderStandbyHandler() http.Handler {
+	return serviceauth.Allow(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "no-store")
+		live := r.Method == http.MethodGet && r.URL.Path == "/health/live" && r.URL.RawQuery == ""
+		status := http.StatusServiceUnavailable
+		if live {
+			status = http.StatusOK
+		}
+		w.WriteHeader(status)
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": live, "mode": config.BrokerStandby, "ready": false})
+	}), serviceauth.API, serviceauth.Authorizer)
 }
 
 // Every component shares one cancellation/deadline; an early listener failure

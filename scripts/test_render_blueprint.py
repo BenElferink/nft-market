@@ -24,9 +24,11 @@ class BlueprintTest(unittest.TestCase):
             self.assertIs(env['DATABASE_URL']['sync'], False)
             self.assertNotIn('fromDatabase', env['DATABASE_URL'])
             if service['dockerCommand'] != 'broker':
+                self.assertNotIn('BROKER_MODE', env)
                 self.assertNotIn('OGMIOS_API_KEY', env)
                 self.assertNotIn('UTXORPC_API_KEY', env)
             else:
+                self.assertEqual(env['BROKER_MODE']['value'], 'standby')
                 self.assertEqual(env['HISTORY_SOURCE']['value'], 'adder')
                 self.assertEqual(env['UTXORPC_ORIGINAL_CBOR_VERIFIED']['value'], 'false')
                 self.assertEqual(env['UTXORPC_METERING_VERIFIED']['value'], 'false')

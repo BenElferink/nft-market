@@ -25,7 +25,7 @@ func RuntimeWorkload(command string) string {
 }
 
 func LoadForWorkload(command string) (Config, error) {
-	c, err := Load()
+	c, err := load(command)
 	if err != nil {
 		return c, err
 	}

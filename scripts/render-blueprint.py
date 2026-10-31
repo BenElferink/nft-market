@@ -48,7 +48,7 @@ def blueprint(image, credential, database_host):
         if role == 'api':
             env.extend([fixed('STOREFRONT_ORIGIN', 'https://aggro.pro'), secret('API_ORIGIN'), secret('MEDIA_BUCKET')])
         elif role == 'broker':
-            env.extend([fixed('HISTORY_SOURCE', 'adder'), secret('UTXORPC_URL'), secret('UTXORPC_API_KEY'),
+            env.extend([fixed('BROKER_MODE', 'standby'), fixed('HISTORY_SOURCE', 'adder'), secret('UTXORPC_URL'), secret('UTXORPC_API_KEY'),
                         fixed('UTXORPC_ORIGINAL_CBOR_VERIFIED', 'false'),
                         fixed('UTXORPC_METERING_VERIFIED', 'false'),
                         secret('OGMIOS_URL'), secret('OGMIOS_API_KEY'),

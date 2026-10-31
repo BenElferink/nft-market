@@ -61,6 +61,22 @@ to provision or publish. The [ingestion architecture](indexer-architecture.md)
 requires Adder and target-specific native-byte/metering qualification. Blueprint
 qualification flags remain false until that evidence exists.
 
+The initial Blueprint sets `BROKER_MODE=standby`. This mode starts the restricted
+SQL connection, SQL observer and private mTLS listener, but does not construct
+provider clients, open archive storage or run background jobs or ingestion.
+Authenticated `GET /health/live` identifies standby mode; readiness and provider
+operations return HTTP 503. Unauthenticated or wrong-role peers remain denied.
+This permits foundation qualification without claiming application readiness.
+It does not authorize routing production traffic to the incomplete backend.
+
+`BROKER_MODE` is accepted only on the Render broker. Omitting it retains `active`
+behavior and mandatory Adder qualification. Standby requires
+`MARKET_IS_LIVE=false`; trading activation and broker mode are independent.
+After native provider acceptance, explicitly set the broker to `active` with
+the verified target configuration. Never mark qualification flags true merely
+to start a service. Switching back to standby stops provider-dependent service
+and ingestion after the prior revision drains; it does not prove remote session
+retirement or undo previously committed projections.
 
 1. Run the relevant backend, fresh-PG18, console, compatibility and deployment
    checks and review the final change. All SQL fixtures use the fresh PG18
@@ -107,7 +123,7 @@ qualification flags remain false until that evidence exists.
 
 Render supports [private Docker Hub images](https://render.com/docs/deploying-an-image).
 Its current connector does not create image-backed private services, so use the
-dashboard/Blueprint for those resources. Secrets marked `sync: false` are entered
+CLI or dashboard/Blueprint for those resources. Secrets marked `sync: false` are entered
 at initial creation; later changes require explicit service configuration. Add
 the service secret files before expecting startup to succeed.
 

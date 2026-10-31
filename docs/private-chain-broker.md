@@ -6,6 +6,14 @@ SQL admission ownership. Startup must reject provider credentials in public API
 or authorizer configuration and configure the broker client before serving traffic.
 The broker is an inbound private service, not a background worker.
 
+Render foundation qualification uses explicit `BROKER_MODE=standby`. It retains
+restricted SQL observation and exact-role mTLS while provider operations and
+readiness return HTTP 503. Authenticated `GET /health/live` reports standby;
+no provider clients, archive clients, indexers or job loops start in that mode.
+Only the broker accepts this setting, and standby requires trading paused.
+Default `active` mode keeps the full native provider qualification requirements.
+See [release staging](render-runtime.md) before changing modes.
+
 `broker.NewClient(origin, serviceauth.Credentials)` accepts an exact HTTPS origin
 with no path, user information, query or fragment. It verifies both the hostname
 and the broker URI SAN using the dedicated service CA. It disables ambient HTTP

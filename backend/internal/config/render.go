@@ -5,9 +5,46 @@ import (
 	"os"
 )
 
+const (
+	BrokerActive  = "active"
+	BrokerStandby = "standby"
+)
+
+func (c *Config) loadBrokerMode(command string) error {
+	c.BrokerMode = os.Getenv("BROKER_MODE")
+	if c.BrokerMode == "" {
+		c.BrokerMode = BrokerActive
+		return nil
+	}
+	if command != "broker" || os.Getenv("RUNTIME_PLATFORM") != RuntimeRender || os.Getenv("DATABASE_CONNECTION_MODE") != DatabaseRenderTLS {
+		return errors.New("BROKER_MODE belongs only to the explicit Render broker workload")
+	}
+	return c.validateBrokerMode(command)
+}
+
+func (c Config) validateBrokerMode(command string) error {
+	if os.Getenv("BROKER_MODE") != "" && command != "broker" {
+		return errors.New("BROKER_MODE belongs only to the Render broker workload")
+	}
+	switch c.BrokerMode {
+	case "", BrokerActive:
+		return nil
+	case BrokerStandby:
+		if command == "broker" && c.HistorySource == "adder" && !c.Activation.MarketIsLive {
+			return nil
+		}
+		return errors.New("broker standby requires HISTORY_SOURCE=adder and MARKET_IS_LIVE=false")
+	default:
+		return errors.New("BROKER_MODE must be standby or active")
+	}
+}
+
 // The immutable image has several roles, but its credentials are never shared.
 // Refuse a mistakenly inherited provider or management environment at startup.
 func (c Config) validateRenderWorkload(command string) error {
+	if err := c.validateBrokerMode(command); err != nil {
+		return err
+	}
 	switch command {
 	case "api", "broker", "fee-authorizer", "admin", "baseline", "backup", "operator", "console-password-hash":
 	default:
