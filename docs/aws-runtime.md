@@ -133,7 +133,8 @@ by echoing an unvalidated provider value.
 `GetCallerIdentity` requires no additional IAM identity-policy permissions. Each request,
 including credential exchange, has one attempt and no automatic retry; the whole
 identity/object check has a 30-second deadline. The separate timed rotation
-mode below has a 20-minute deadline. SDK errors and session identifiers are not logged.
+mode below defaults to a 20-minute deadline, with an explicit bounded operator
+override. SDK errors and session identifiers are not logged.
 Failures emit fixed `runtimecheck_<stage>_<cause>` codes, distinguishing token
 file access, credential exchange, authenticated claim mismatches and caller
 identity failures. Unknown provider error codes/messages and token-file paths
@@ -168,9 +169,14 @@ acceptance.
 
 For bounded native token and credential rotation acceptance, use
 `--mode identity-rotation` with the same exact account, role, service, workspace
-and environment arguments. This mode accepts no object scope or configurable
-message, duration, timeout or token path. Run it in one dedicated service job;
-it can take up to 20 minutes and is unsuitable for a predeploy hook.
+and environment arguments; no object scope is accepted. The optional
+`--rotation-timeout` accepts a Go duration
+from `20m` through `75m`, inclusive; omitting it preserves the `20m` default.
+The option is rejected in identity and object-roundtrip modes, even when explicitly
+set to `20m`. This changes only the total observation budget. Credential duration,
+poll interval, grace period, message and token path remain nonconfigurable.
+Run it in one dedicated service job or authorized operator shell; it is unsuitable
+for a predeploy hook. A shorter parent deadline still applies.
 
 The qualification-only provider requests `DurationSeconds=900`, the
 [documented STS minimum](https://docs.aws.amazon.com/STS/latest/APIReference/API_AssumeRoleWithWebIdentity.html).
@@ -195,7 +201,9 @@ checks; both caller identities must match the approved account and role. The
 actual token submitted on the second exchange must differ from the first, and
 the returned credential set must differ and have a later, still-valid expiry.
 The probe allows at most two exchanges and two identity requests, one attempt
-per request, with 30-second operation bounds inside the 20-minute total bound.
+per request, with 30-second operation bounds inside the selected total bound.
+The override does not invalidate the cache, request longer STS credentials,
+accelerate expiry, add retries, or relax either authenticated exchange.
 It makes no object, KMS, chain-provider, SQL or activation calls.
 
 Only full success produces `rotationVerified=true`, with fixed booleans,
@@ -206,9 +214,15 @@ printed, including on failures. Fingerprints are used only in memory to compare
 the observed file, actual submitted tokens and returned credentials.
 
 [Render documents automatic token rotation](https://render.com/docs/oidc) but
-publishes no AWS refresh interval. The 20-minute bound therefore does not
-guarantee success. An unchanged token, cancellation, timeout or any failed
-identity check leaves rotation unproven and emits only a fixed failure code;
+publishes no AWS refresh interval. Neither the default nor an extended observation
+budget guarantees success. Separate inspection of unverified JWT lifetime fields
+may inform an operator's time budget, but those fields are not identity evidence,
+rotation proof or inputs to this acceptance helper. The helper never decodes JWT
+claims to choose its deadline or decide whether to refresh. For a reviewed
+one-off exercise, `--rotation-timeout 70m` can be paired with an outer 72-minute
+process timeout; the cost and target must be checked before execution, and a
+timeout does not authorize an automatic retry. An unchanged token, cancellation,
+timeout or any failed identity check leaves rotation unproven and emits only a fixed failure code;
 do not force refresh or broaden trust to turn that result into a pass. Local
 SDK fixtures return deliberately short synthetic expiries while still
 asserting a 900-second request. They prove the code path, not native elapsed

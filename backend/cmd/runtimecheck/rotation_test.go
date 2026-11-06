@@ -255,15 +255,85 @@ func TestRotationCancellationMakesNoCalls(t *testing.T) {
 	}
 }
 
-func TestRotationModeCannotAlterBoundsOrUseObjects(t *testing.T) {
+func TestRotationModeCannotAlterProofBoundsOrUseObjects(t *testing.T) {
 	for _, extra := range [][]string{{"--scope", "media"}, {"--duration-seconds", "1"}, {"--timeout", "1"}, {"--poll", "1"}} {
 		e := testEnv()
 		if _, err := parse(append(args("identity-rotation"), extra...), func(k string) string { return e[k] }); err == nil {
 			t.Fatal("rotation admitted an unbounded or overridden option")
 		}
 	}
-	if rotationCredentialDuration != 900*time.Second || rotationDeadline != 20*time.Minute || nativeRotationTiming.poll != 15*time.Second || nativeRotationTiming.grace != 2*time.Second {
+	if rotationCredentialDuration != 900*time.Second || rotationDeadline != 20*time.Minute || maximumRotationDeadline != 75*time.Minute || nativeRotationTiming.poll != 15*time.Second || nativeRotationTiming.grace != 2*time.Second {
 		t.Fatal("native acceptance bounds changed")
+	}
+}
+
+func TestRotationTimeoutOptionBoundsAndMode(t *testing.T) {
+	if got := parsed(t, "identity-rotation").RotationTimeout; got != 20*time.Minute {
+		t.Fatalf("default changed: %s", got)
+	}
+	e := testEnv()
+	for _, tc := range []struct {
+		value string
+		want  time.Duration
+	}{
+		{"20m", 20 * time.Minute},
+		{"70m", 70 * time.Minute},
+		{"75m", 75 * time.Minute},
+	} {
+		o, err := parse(append(args("identity-rotation"), "--rotation-timeout", tc.value), func(k string) string { return e[k] })
+		if err != nil || o.RotationTimeout != tc.want {
+			t.Fatalf("bounded timeout rejected: %s", tc.value)
+		}
+	}
+	for _, value := range []string{"0", "-20m", "19m59s", "75m1ns", "24h", "999999999999999999h", secretCanary} {
+		if _, err := parse(append(args("identity-rotation"), "--rotation-timeout", value), func(k string) string { return e[k] }); err == nil {
+			t.Fatal("invalid or unbounded rotation timeout admitted")
+		}
+	}
+	for _, mode := range []string{"identity", "object-roundtrip"} {
+		a := args(mode)
+		if mode == "object-roundtrip" {
+			a = append(a, "--scope", "media")
+		}
+		// Explicit default is also forbidden outside the rotation mode.
+		for _, value := range []string{"20m", "70m"} {
+			if _, err := parse(append(a, "--rotation-timeout", value), func(k string) string { return e[k] }); err == nil {
+				t.Fatal("rotation timeout admitted in another mode")
+			}
+		}
+	}
+}
+
+func TestRotationExtendedBudgetPreservesSDKExpiryProof(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "token")
+	if err := os.WriteFile(file, []byte(rotationToken1), 0600); err != nil {
+		t.Fatal(err)
+	}
+	e := testEnv()
+	o, err := parse(append(args("identity-rotation"), "--rotation-timeout", "70m"), func(k string) string { return e[k] })
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixture := &rotationFixture{file: file, mode: "ok"}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	out, err := checkRotation(ctx, o, aws.Config{Region: "us-east-2", HTTPClient: fixture}, file, rotationTiming{poll: 5 * time.Millisecond, grace: 10 * time.Millisecond})
+	fixture.mu.Lock()
+	defer fixture.mu.Unlock()
+	if err != nil || !out.RotationVerified || out.Rotation == nil || !out.Rotation.SDKCacheReused || !out.Rotation.SubmittedTokenChanged || fixture.exchanges != 2 || fixture.identities != 2 || fixture.wrongDuration || fixture.secondStart.Before(fixture.firstExpiry.Add(10*time.Millisecond)) {
+		t.Fatal("extended wait budget changed expiry/cache proof", err)
+	}
+}
+
+func TestRotationRejectsInvalidTimeoutBeforeRequests(t *testing.T) {
+	for _, timeout := range []time.Duration{0, 19 * time.Minute, 76 * time.Minute} {
+		o := parsed(t, "identity-rotation")
+		o.RotationTimeout = timeout
+		fixture := &rotationFixture{}
+		out, err := checkRotation(context.Background(), o, aws.Config{Region: "us-east-2", HTTPClient: fixture}, "unused", nativeRotationTiming)
+		if safeFailureMessage(err) != "runtimecheck_arguments_invalid" || out.RotationVerified || fixture.exchanges != 0 || fixture.identities != 0 {
+			t.Fatal("invalid direct timeout made requests")
+		}
 	}
 }
 

@@ -17,6 +17,7 @@ import (
 
 const (
 	rotationDeadline           = 20 * time.Minute
+	maximumRotationDeadline    = 75 * time.Minute
 	rotationCredentialDuration = 15 * time.Minute
 	maxTokenBytes              = 64 * 1024
 )
@@ -24,6 +25,10 @@ const (
 type rotationTiming struct{ poll, grace time.Duration }
 
 var nativeRotationTiming = rotationTiming{poll: 15 * time.Second, grace: 2 * time.Second}
+
+func validRotationTimeout(timeout time.Duration) bool {
+	return timeout >= rotationDeadline && timeout <= maximumRotationDeadline
+}
 
 // No token, credential, fingerprint or session identifier is serializable.
 type rotationEvidence struct {
@@ -199,12 +204,13 @@ func rotationWaitFailure(err error, first rotationExchange, now time.Time, grace
 }
 
 func checkRotation(ctx context.Context, o options, base aws.Config, tokenFile string, timing rotationTiming) (result, error) {
-	if o.Mode != "identity-rotation" || o.Scope != "" {
+	if o.Mode != "identity-rotation" || o.Scope != "" || !validRotationTimeout(o.RotationTimeout) {
 		return result{}, diagnostic(stageArguments, "invalid")
 	}
 	// These timing seams shorten synthetic local fixtures only. The native
-	// entrypoint fixes 20m/15s/2s and the provider always requests 900 seconds.
-	ctx, cancel := context.WithTimeout(ctx, rotationDeadline)
+	// entrypoint bounds the total to 20-75m, fixes 15s/2s polling/grace, and
+	// the provider always requests 900 seconds. A parent deadline still wins.
+	ctx, cancel := context.WithTimeout(ctx, o.RotationTimeout)
 	defer cancel()
 	started := time.Now()
 	observation := &rotationObservation{timing: timing}

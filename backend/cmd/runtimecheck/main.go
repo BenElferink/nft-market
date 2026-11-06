@@ -35,7 +35,10 @@ var environmentPattern = regexp.MustCompile(`^(evm-[a-z0-9]{20}|default)$`)
 var servicePattern = regexp.MustCompile(`^(srv|crn)-[a-z0-9]{20}$`)
 var sessionPattern = regexp.MustCompile(`^[A-Za-z0-9_+=,.@-]{2,64}$`)
 
-type options struct{ Mode, Account, RoleARN, WorkspaceID, EnvironmentID, ServiceID, Scope, Bucket, Prefix string }
+type options struct {
+	Mode, Account, RoleARN, WorkspaceID, EnvironmentID, ServiceID, Scope, Bucket, Prefix string
+	RotationTimeout                                                                      time.Duration
+}
 type identityClient interface {
 	GetCallerIdentity(context.Context, *sts.GetCallerIdentityInput, ...func(*sts.Options)) (*sts.GetCallerIdentityOutput, error)
 }
@@ -64,8 +67,18 @@ func parse(args []string, env func(string) string) (options, error) {
 	f.StringVar(&o.EnvironmentID, "environment-id", "", "")
 	f.StringVar(&o.ServiceID, "service-id", "", "")
 	f.StringVar(&o.Scope, "scope", "", "")
+	f.DurationVar(&o.RotationTimeout, "rotation-timeout", rotationDeadline, "")
 	if f.Parse(args) != nil || f.NArg() != 0 || o.Account != account || !rolePattern.MatchString(o.RoleARN) || !workspacePattern.MatchString(o.WorkspaceID) || !environmentPattern.MatchString(o.EnvironmentID) || !servicePattern.MatchString(o.ServiceID) || env("RENDER_SERVICE_ID") != o.ServiceID || env("AWS_ROLE_ARN") != o.RoleARN || env("RUNTIME_PLATFORM") != "render" || env("MARKET_IS_LIVE") != "false" {
 		return o, errors.New("invalid runtime acceptance identity or arguments")
+	}
+	rotationTimeoutSet := false
+	f.Visit(func(v *flag.Flag) {
+		if v.Name == "rotation-timeout" {
+			rotationTimeoutSet = true
+		}
+	})
+	if (rotationTimeoutSet && o.Mode != "identity-rotation") || !validRotationTimeout(o.RotationTimeout) {
+		return o, errors.New("invalid rotation timeout")
 	}
 	switch o.Mode {
 	case "identity", "identity-rotation":
@@ -148,7 +161,7 @@ func run(ctx context.Context, args []string, w io.Writer) error {
 	}
 	limit := 30 * time.Second
 	if o.Mode == "identity-rotation" {
-		limit = rotationDeadline
+		limit = o.RotationTimeout
 	}
 	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
