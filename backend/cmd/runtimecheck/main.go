@@ -19,6 +19,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/aws/retry"
 	"github.com/aws/aws-sdk-go-v2/credentials/stscreds"
+	"github.com/aws/aws-sdk-go-v2/service/kms"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/aws-sdk-go-v2/service/sts"
 	"github.com/benelferink/nft-market/backend/internal/awsidentity"
@@ -54,6 +55,7 @@ type result struct {
 	Object                 *objectstore.Locator `json:"object,omitempty"`
 	RotationVerified       bool                 `json:"rotationVerified"`
 	Rotation               *rotationEvidence    `json:"rotation,omitempty"`
+	KMS                    *kmsEvidence         `json:"kms,omitempty"`
 }
 
 func parse(args []string, env func(string) string) (options, error) {
@@ -84,6 +86,10 @@ func parse(args []string, env func(string) string) (options, error) {
 	case "identity", "identity-rotation":
 		if o.Scope != "" {
 			return o, errors.New("identity mode accepts no object scope")
+		}
+	case "kms-metadata", "kms-synthetic":
+		if !kmsTarget(o) || (env("AWS_KMS_KEY_ARN") != "" && env("AWS_KMS_KEY_ARN") != qualificationKMSKey) {
+			return o, errors.New("invalid KMS qualification target")
 		}
 	case "object-roundtrip":
 		switch o.Scope {
@@ -187,7 +193,12 @@ func run(ctx context.Context, args []string, w io.Writer) error {
 	if o.Mode == "object-roundtrip" {
 		objects = &objectstore.Store{Client: s3.NewFromConfig(cfg), Bucket: o.Bucket, Prefix: o.Prefix}
 	}
-	out, err := check(ctx, o, sts.NewFromConfig(cfg), objects)
+	var out result
+	if o.Mode == "kms-metadata" || o.Mode == "kms-synthetic" {
+		out, err = checkKMS(ctx, o, sts.NewFromConfig(cfg), kms.NewFromConfig(cfg))
+	} else {
+		out, err = check(ctx, o, sts.NewFromConfig(cfg), objects)
+	}
 	if err != nil {
 		return err
 	}

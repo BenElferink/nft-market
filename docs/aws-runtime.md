@@ -54,6 +54,81 @@ identities and a separately reviewed fixed synthetic nontransaction challenge.
 It must not use a wallet transaction body or activate trading. Native key
 nonexportability and provisioning policy remain deployment acceptance evidence.
 
+## Fixed native KMS qualification
+
+`/app/runtimecheck` also provides `--mode kms-metadata` and
+`--mode kms-synthetic`. These are explicit operator commands, separate from the
+application signer and release installation. Both require `MARKET_IS_LIVE=false`
+and authenticate the STS exchange and caller before any KMS request. They accept
+only this compiled target:
+
+| Identity | Required value |
+| --- | --- |
+| Account / region | `374315430813` / `us-east-2` |
+| Role | `arn:aws:iam::374315430813:role/aggro-render-authorizer` |
+| Service | `srv-dbj305m7bikc73e9c8cg` |
+| Workspace | `tea-dbiu4c2jnfac73bkd3n0` |
+| Environment | `evm-dbiv2bajnfac73bmtu50` |
+| Key ARN | `arn:aws:kms:us-east-2:374315430813:key/97585b0b-2fc8-4d4d-9d5b-c6aed7155577` |
+| Public-key hash | `9876254cba8a417a6ee887655468e945743adf4f3eeee12687fd0a7b` |
+
+These pins do not assert that the role is provisioned or currently authorized.
+Review the actual role trust/policies, key metadata/policy/grants, native target,
+image, execution budget and authorization before running either command. No key
+creation, policy change or trading activation occurs in the helper.
+
+The metadata command is:
+
+```sh
+/app/runtimecheck --mode kms-metadata --account 374315430813 \
+  --role-arn arn:aws:iam::374315430813:role/aggro-render-authorizer \
+  --service-id srv-dbj305m7bikc73e9c8cg \
+  --workspace-id tea-dbiu4c2jnfac73bkd3n0 \
+  --environment-id evm-dbiv2bajnfac73bmtu50
+```
+
+It makes one `GetPublicKey` call and verifies the exact key ARN, key spec, usage,
+algorithm, bounded DER Ed25519 public key and pinned Cardano hash. It never calls
+`Sign`. `AWS_KMS_KEY_ARN` may be unset for a signerless workload; if present it
+must match the compiled key. Neither mode accepts a key/hash override, message,
+file, CBOR, object scope, positional input or rotation-timeout option.
+
+Changing only the mode to `kms-synthetic` additionally requests at most one
+`Sign`, **only after separate native admission for this fixed synthetic signing
+operation**. Its message is the SHA-256 digest of the literal UTF-8 bytes
+`aggro.native-acceptance.kms.v1\x00synthetic-nontransaction-fixture\n`, with
+`\x00` representing one NUL byte and `\n` one newline. The fixture identifier is
+`aggro.runtimecheck.kms.synthetic.v1`. This is a new nontransaction fixture, not
+a reproduction of an earlier root qualification. It never uses a wallet body or
+caller-selected digest. Signing uses `ED25519_SHA_512` and `MessageType=RAW` over
+those exact 32 bytes. The helper verifies the returned key/algorithm/signature and
+locally rejects a one-bit altered message; it makes no second signing request.
+
+IAM permission for this key does not bind `Sign` to these challenge bytes. The
+fixed-message restriction is enforced by this reviewed binary; an exact-key RAW
+Sign grant still gives that role general RAW signing capability on the key.
+Review that authority and its lifetime separately before native execution.
+
+Both modes use the same one-attempt SDK configuration and total 30-second deadline
+as identity checks; an outer 40-second process bound can cover shutdown overhead.
+There is no automatic retry. Failures produce fixed `runtimecheck_kms_metadata_*`
+or `runtimecheck_kms_synthetic_*` diagnostics; credentials, token paths, raw
+provider errors and signatures are not output. Successful `kms` receipts contain
+only compiled public identity/hash, metadata/signature verification booleans,
+the fixed challenge identifier when applicable, and `marketIsLive:false`.
+Metadata receipts report synthetic signature verification as false. Both modes
+retain `rotationVerified:false` and emit no partial success receipt on failure.
+
+A synthetic success proves only this fixed challenge under the identified
+workload and key. It does not prove key nonexportability/provisioning policy,
+negative IAM permissions, token rotation, an immutable contract release,
+transaction/wallet validation or permission to sign transactions. The production
+signer's `RequireLive` boundary remains unchanged. A release is still required
+before installing an application signer; these operator modes do not set a
+release, enable the market or expose a public signing endpoint. Local tests
+verify the real public-key pin separately from synthetic-key signature fixtures;
+they do not possess the production private key or establish native KMS access.
+
 ## Private S3 versions
 
 `objectstore.Open(ctx, bucket, prefix)` loads the same rotating OIDC provider and
