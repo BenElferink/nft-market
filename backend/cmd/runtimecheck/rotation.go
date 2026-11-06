@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"sync"
@@ -141,15 +142,22 @@ func waitForRotation(ctx context.Context, r *rotationObservation, tokenFile stri
 		return diagnostic(stageRotation, "initial_exchange_unproven")
 	}
 	first := exchanges[0]
+	// Keep the last successful read, not a sticky "ever changed" bit: a
+	// projected token can revert between polls. These are diagnostic observations
+	// only; admission still requires a changed read after real expiry below.
+	observed, changed := false, false
+	waitFailure := func(err error) error {
+		return rotationWaitFailure(err, first, time.Now(), r.timing.grace, observed, changed)
+	}
 	for {
 		if err := ctx.Err(); err != nil {
-			return classifyFailure(stageRotation, err)
+			return waitFailure(err)
 		}
 		token, err := diagnosticTokenFile(tokenFile).GetIdentityToken()
 		if err != nil {
 			return err
 		}
-		changed := sha256.Sum256(token) != first.token
+		observed, changed = true, sha256.Sum256(token) != first.token
 		if changed && expiryPassed(first, time.Now(), r.timing.grace) {
 			r.mu.Lock()
 			r.fileChanged = true
@@ -160,10 +168,34 @@ func waitForRotation(ctx context.Context, r *rotationObservation, tokenFile stri
 		select {
 		case <-ctx.Done():
 			timer.Stop()
-			return classifyFailure(stageRotation, ctx.Err())
+			return waitFailure(ctx.Err())
 		case <-timer.C:
 		}
 	}
+}
+
+// Timeout labels describe the last successful file read and the actual expiry
+// threshold at exit. They do not infer provider rotation cadence or file state
+// between polls, and contain no externally supplied text or sensitive values.
+func rotationWaitFailure(err error, first rotationExchange, now time.Time, grace time.Duration, observed, changed bool) error {
+	if !errors.Is(err, context.DeadlineExceeded) {
+		return classifyFailure(stageRotation, err)
+	}
+	if !observed {
+		return diagnostic(stageRotation, "timeout_token_unobserved")
+	}
+	if !expiryPassed(first, now, grace) {
+		if !changed {
+			return diagnostic(stageRotation, "timeout_token_unchanged_and_expiry_not_crossed")
+		}
+		return diagnostic(stageRotation, "timeout_expiry_not_crossed")
+	}
+	if !changed {
+		return diagnostic(stageRotation, "timeout_token_unchanged")
+	}
+	// Expiry may cross while the final poll timer is pending. A changed read
+	// before expiry does not permit an exchange after the deadline.
+	return diagnostic(stageRotation, "timeout_before_refresh")
 }
 
 func checkRotation(ctx context.Context, o options, base aws.Config, tokenFile string, timing rotationTiming) (result, error) {

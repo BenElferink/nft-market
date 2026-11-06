@@ -214,3 +214,21 @@ SDK fixtures return deliberately short synthetic expiries while still
 asserting a 900-second request. They prove the code path, not native elapsed
 expiry or platform rotation. A successful native receipt applies only to the
 identified service and observed rotation cycle.
+
+Timeouts during the rotation wait distinguish the last successful bounded token
+read from the actual credential-expiry threshold at exit:
+
+| Fixed diagnostic suffix (after `runtimecheck_rotation_`) | Observation |
+| --- | --- |
+| `timeout_token_unobserved` | The wait ended before its first successful token read. |
+| `timeout_token_unchanged` | The last read matched the first exchanged token; both expiry clocks crossed the threshold. |
+| `timeout_expiry_not_crossed` | The last read differed, but the wall and monotonic expiry requirement was not satisfied. |
+| `timeout_token_unchanged_and_expiry_not_crossed` | The last read matched and the expiry requirement was not satisfied. |
+| `timeout_before_refresh` | The last read differed and expiry crossed while waiting; the deadline prevented another exchange. |
+
+Cancellation remains `runtimecheck_rotation_canceled`. These labels do not prove
+the file stayed unchanged between polls, explain a provider's rotation cadence,
+or establish successful rotation. A later read that reverts to the original token
+replaces the prior diagnostic observation. No token, fingerprint, credential,
+path or raw provider error appears in the diagnostic. Earlier receipts containing
+only `runtimecheck_rotation_timeout` do not establish which condition was missing.

@@ -28,6 +28,8 @@ type rotationFixture struct {
 	file, mode               string
 	exchanges, identities    int
 	firstExpiry, secondStart time.Time
+	firstLifetime            time.Duration
+	cancelDuringWait         context.CancelFunc
 	wrongDuration            bool
 }
 
@@ -55,7 +57,11 @@ func (f *rotationFixture) Do(r *http.Request) (*http.Response, error) {
 			}
 			// Short synthetic response expiry exercises the real SDK cache in a
 			// local test. The request still contains the native minimum 900s.
-			f.firstExpiry = time.Now().Add(time.Second)
+			lifetime := f.firstLifetime
+			if lifetime == 0 {
+				lifetime = time.Second
+			}
+			f.firstExpiry = time.Now().Add(lifetime)
 			expires = f.firstExpiry
 		} else {
 			f.secondStart = time.Now()
@@ -103,6 +109,9 @@ func (f *rotationFixture) Do(r *http.Request) (*http.Response, error) {
 				return nil, err
 			}
 		}
+		if f.identities == 1 && f.cancelDuringWait != nil {
+			time.AfterFunc(100*time.Millisecond, f.cancelDuringWait)
+		}
 		role := "aggro-api"
 		if f.identities == 2 && f.mode == "wrong-role" {
 			role = "other"
@@ -137,7 +146,7 @@ func TestRotationThroughActualSDKCache(t *testing.T) {
 			} else if err == nil || out.RotationVerified || out.Rotation != nil {
 				t.Fatal("incomplete rotation admitted")
 			}
-			if mode == "unchanged-token" && (fixture.exchanges != 1 || fixture.identities != 1 || safeFailureMessage(err) != "runtimecheck_rotation_timeout") {
+			if mode == "unchanged-token" && (fixture.exchanges != 1 || fixture.identities != 1 || safeFailureMessage(err) != "runtimecheck_rotation_timeout_token_unchanged") {
 				t.Fatal("unchanged token caused forced refresh or lost bound")
 			}
 			encoded, _ := json.Marshal(out)
@@ -149,6 +158,90 @@ func TestRotationThroughActualSDKCache(t *testing.T) {
 				t.Fatal("sensitive receipt or diagnostic")
 			}
 		})
+	}
+}
+
+func TestRotationWaitDiagnosticsThroughSDK(t *testing.T) {
+	for _, tc := range []struct {
+		name, mode, want string
+		cancel           bool
+	}{
+		{"unchanged-before-expiry", "unchanged-token", "runtimecheck_rotation_timeout_token_unchanged_and_expiry_not_crossed", false},
+		{"changed-before-expiry", "ok", "runtimecheck_rotation_timeout_expiry_not_crossed", false},
+		{"canceled-during-wait", "unchanged-token", "runtimecheck_rotation_canceled", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			file := filepath.Join(t.TempDir(), "PRIVATE_TOKEN_PATH_CANARY")
+			if err := os.WriteFile(file, []byte(rotationToken1), 0600); err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+			defer cancel()
+			fixture := &rotationFixture{file: file, mode: tc.mode, firstLifetime: time.Hour}
+			if tc.cancel {
+				fixture.cancelDuringWait = cancel
+			}
+			out, err := checkRotation(ctx, parsed(t, "identity-rotation"), aws.Config{Region: "us-east-2", HTTPClient: fixture}, file, rotationTiming{poll: 5 * time.Millisecond, grace: 10 * time.Millisecond})
+			fixture.mu.Lock()
+			defer fixture.mu.Unlock()
+			if safeFailureMessage(err) != tc.want || fixture.exchanges != 1 || fixture.identities != 1 || fixture.wrongDuration || out.RotationVerified || out.Rotation != nil {
+				t.Fatalf("wait diagnostic or exchange bound: got %s, exchanges %d, identities %d", safeFailureMessage(err), fixture.exchanges, fixture.identities)
+			}
+			encoded, _ := json.Marshal(out)
+			if strings.Contains(string(encoded)+safeFailureMessage(err), "CANARY") {
+				t.Fatal("sensitive diagnostic output")
+			}
+		})
+	}
+}
+
+func TestRotationWaitTimeoutObservationBoundaries(t *testing.T) {
+	now := time.Now()
+	first := rotationExchange{receivedAt: now.Add(-time.Minute), expires: now.Add(-time.Second)}
+	for _, tc := range []struct {
+		name              string
+		observed, changed bool
+		want              string
+	}{
+		{"before-first-read", false, false, "runtimecheck_rotation_timeout_token_unobserved"},
+		{"expired-between-polls", true, true, "runtimecheck_rotation_timeout_before_refresh"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := safeFailureMessage(rotationWaitFailure(context.DeadlineExceeded, first, now, 0, tc.observed, tc.changed)); got != tc.want {
+				t.Fatalf("got %s, want %s", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestRotationWaitDoesNotKeepAStaleChangedObservation(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "token")
+	if err := os.WriteFile(file, []byte(rotationToken2), 0600); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	first := rotationExchange{receivedAt: now, expires: now.Add(time.Hour), token: sha256.Sum256([]byte(rotationToken1))}
+	r := &rotationObservation{timing: rotationTiming{poll: time.Millisecond}, attempts: 1, exchanges: []rotationExchange{first}}
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	reverted := make(chan error, 1)
+	time.AfterFunc(100*time.Millisecond, func() {
+		if err := os.WriteFile(file+".new", []byte(rotationToken1), 0600); err != nil {
+			reverted <- err
+			return
+		}
+		reverted <- os.Rename(file+".new", file)
+	})
+	err := waitForRotation(ctx, r, file)
+	if writeErr := <-reverted; writeErr != nil {
+		t.Fatal(writeErr)
+	}
+	if got := safeFailureMessage(err); got != "runtimecheck_rotation_timeout_token_unchanged_and_expiry_not_crossed" {
+		t.Fatalf("stale changed observation retained: %s", got)
+	}
+	_, attempts, changed := r.snapshot()
+	if attempts != 1 || changed {
+		t.Fatal("diagnostic observation admitted a rotation")
 	}
 }
 
