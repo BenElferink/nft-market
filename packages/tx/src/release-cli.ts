@@ -74,6 +74,6 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   }
   mkdirSync(dirname(output), { recursive: true });
   writeFileSync(output, JSON.stringify(release, null, 2) + "\n");
-  console.info(`Verified Aiken release ${release.id}; review and version ${output} before installing it in GKE and building Vercel.`);
+  console.info(`Verified Aiken release ${release.id}; review and version ${output}, pin it in packages/contracts/releases/${network}.json, and run pnpm api:generate. Rebuild the backend image and Vercel storefront from those pins, then configure Render CONTRACT_RELEASE_FILE to the mounted reviewed manifest; see packages/contracts/README.md.`);
   }
 }
