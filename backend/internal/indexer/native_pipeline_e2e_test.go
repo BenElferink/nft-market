@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -113,7 +114,7 @@ func startNativePeer(t *testing.T, executable string, wire []byte, mode string) 
 	}
 }
 
-func nativeProof(t *testing.T, previous, current nativePoint, wrong bool) (string, func() []nativePoint) {
+func nativeProof(t *testing.T, previous, current nativePoint, wrong bool, fallback *indexer.Block) (string, func() []nativePoint) {
 	t.Helper()
 	var mu sync.Mutex
 	var points []nativePoint
@@ -125,6 +126,7 @@ func nativeProof(t *testing.T, previous, current nativePoint, wrong bool) (strin
 		defer conn.CloseNow()
 		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 		defer cancel()
+		nextBlock := 0
 		for {
 			_, raw, err := conn.Read(ctx)
 			if err != nil {
@@ -166,6 +168,21 @@ func nativeProof(t *testing.T, previous, current nativePoint, wrong bool) (strin
 					intersection = "origin"
 				}
 				result = store.Document{"intersection": intersection}
+			case "nextBlock":
+				if fallback == nil {
+					t.Error("unexpected Ogmios ingestion fallback")
+					return
+				}
+				txs := []any{}
+				for _, tx := range fallback.Transactions {
+					txs = append(txs, tx)
+				}
+				block := store.Document{"height": fallback.Height, "slot": fallback.Slot, "id": fallback.Hash, "ancestor": fallback.Ancestor, "transactions": txs}
+				if nextBlock > 0 {
+					block = store.Document{"height": fallback.Height + 1, "slot": fallback.Slot + 1, "id": strings.Repeat("f", 64), "ancestor": fallback.Hash, "transactions": []any{}}
+				}
+				result = store.Document{"direction": "forward", "block": block, "tip": store.Document{"slot": fallback.Slot + indexer.StabilitySlots}}
+				nextBlock++
 			default:
 				t.Error("unexpected provider call:", q.Method)
 				return
@@ -195,7 +212,7 @@ func TestNativeAdderProjectionREST(t *testing.T) {
 	if os.Getenv("TEST_DATABASE_URL") == "" {
 		t.Fatal("native integration requires disposable PostgreSQL18; it must not skip")
 	}
-	for _, kind := range []string{"valid", "sql-failure", "wrong-network", "malformed-native", "wrong-proof"} {
+	for _, kind := range []string{"valid", "sql-failure", "wrong-network", "malformed-native", "wrong-proof", "not-found", "not-found-after-reset", "not-found-after-apply", "unavailable"} {
 		t.Run(kind, func(t *testing.T) {
 			db := &store.DB{Pool: testdb.Open(t)}
 			o, b, expected := indexer.NativePipelineFixture(t)
@@ -209,7 +226,13 @@ func TestNativeAdderProjectionREST(t *testing.T) {
 				mode = "valid"
 			}
 			endpoint, state := startNativePeer(t, peer, wire, mode)
-			proof, proofs := nativeProof(t, previous, current, kind == "wrong-proof")
+			var fallback *indexer.Block
+			if kind == "unavailable" {
+				copy := b
+				copy.Transactions = []store.Document{expected}
+				fallback = &copy
+			}
+			proof, proofs := nativeProof(t, previous, current, kind == "wrong-proof", fallback)
 			// These qualification flags admit this controlled loopback peer only.
 			// They are not a receipt or configuration for any hosted provider.
 			cfg := config.Config{HistorySource: "adder", Public: config.Public{Network: "mainnet", NetworkMagic: 764824073}, OgmiosURL: proof, UTxORPCURL: endpoint, UTxORPCKeyHeader: "dmtr-api-key", AdderBridgePath: bridge, UTxORPCOriginalCBOR: true, UTxORPCMeteringVerified: true}
@@ -224,6 +247,28 @@ func TestNativeAdderProjectionREST(t *testing.T) {
 				}
 			}
 			err = indexer.NativePipelineDiscover(t, ctx, e)
+			if kind == "unavailable" {
+				if err != nil {
+					t.Fatal("real transport outage did not retain fallback", err)
+				}
+				verifyNativeProjection(t, ctx, db, b, expected, unitForNativeFixture(), false)
+				s := state()
+				if s.Genesis != 1 || s.Opened != 1 || s.Closed != 1 || !reflect.DeepEqual(s.Points, []nativePoint{previous}) || !reflect.DeepEqual(proofs(), []nativePoint{previous, previous, previous}) {
+					t.Fatal("fallback did not freshly prove the same durable point", s, proofs())
+				}
+				verifyNativeREST(t, db, e, cfg, unitForNativeFixture(), b.Slot)
+				t.Log("real Adder Unavailable -> fresh exact-point Ogmios fallback -> SQL/REST; original components remain unknown")
+				return
+			}
+			if strings.HasPrefix(kind, "not-found") {
+				if !errors.Is(err, provider.ErrChainSourceEvidence) || errors.Is(err, provider.ErrChainSourceUnavailable) || strings.Contains(err.Error(), "private-provider-key-canary") {
+					t.Fatal("explicit history rejection lost its safe non-fallback category", err)
+				}
+				s := state()
+				if s.Genesis != 1 || s.Opened != 1 || s.Closed != 1 || !reflect.DeepEqual(proofs(), []nativePoint{previous}) {
+					t.Fatal("rejected history caused extra opens or fallback proofs", s, proofs())
+				}
+			}
 			if kind != "valid" {
 				if after := nativeProjectionSnapshot(t, ctx, db); !bytes.Equal(initial, after) {
 					t.Fatal("failed pull changed durable projection snapshot")
@@ -259,8 +304,8 @@ func TestNativeAdderProjectionREST(t *testing.T) {
 			} else if err != nil {
 				t.Fatal("native discovery:", err)
 			}
-			unit := strings.Repeat("ee", 28) + "41"
-			verifyNativeProjection(t, ctx, db, b, expected, unit)
+			unit := unitForNativeFixture()
+			verifyNativeProjection(t, ctx, db, b, expected, unit, true)
 			before := nativeProjectionSnapshot(t, ctx, db)
 			e.Close()
 			// A new engine/source/process must read SQL's committed point. Replaying
@@ -273,7 +318,7 @@ func TestNativeAdderProjectionREST(t *testing.T) {
 			if after := nativeProjectionSnapshot(t, ctx, db); !bytes.Equal(before, after) {
 				t.Fatal("duplicate restart changed durable projection")
 			}
-			verifyNativeProjection(t, ctx, db, b, expected, unit)
+			verifyNativeProjection(t, ctx, db, b, expected, unit, true)
 			want := []nativePoint{previous, current}
 			if kind == "sql-failure" {
 				want = []nativePoint{previous, previous, current}
@@ -298,14 +343,20 @@ func nativeProjectionSnapshot(t *testing.T, ctx context.Context, db *store.DB) [
 	return b
 }
 
-func verifyNativeProjection(t *testing.T, ctx context.Context, db *store.DB, b indexer.Block, expected store.Document, unit string) {
+func unitForNativeFixture() string { return strings.Repeat("ee", 28) + "41" }
+
+func verifyNativeProjection(t *testing.T, ctx context.Context, db *store.DB, b indexer.Block, expected store.Document, unit string, originals bool) {
 	t.Helper()
 	var height, slot, covered int64
 	var hash, supply, burn string
-	var txs, records int
-	err := db.Pool.QueryRow(ctx, `SELECT height,slot,covered_slot,block_hash,(SELECT quantity::text FROM chain_history_assets WHERE unit=$1),(SELECT quantity::text FROM chain_history_assets WHERE unit=$2),(SELECT count(*) FROM chain_history_transactions),(SELECT count(*) FROM evidence_archive_outbox) FROM chain_history_cursor WHERE chain='cardano'`, unit, unit[:56]+"42").Scan(&height, &slot, &covered, &hash, &supply, &burn, &txs, &records)
-	if err != nil || height != b.Height || slot != b.Slot || covered != b.Slot || hash != b.Hash || supply != "7" || burn != "1" || txs != 1 || records != 3 {
-		t.Fatal("checkpoint/supply/outbox mismatch", err, height, slot, covered, hash, supply, burn, txs, records)
+	var txs, records, outbox int
+	err := db.Pool.QueryRow(ctx, `SELECT height,slot,covered_slot,block_hash,(SELECT quantity::text FROM chain_history_assets WHERE unit=$1),(SELECT quantity::text FROM chain_history_assets WHERE unit=$2),(SELECT count(*) FROM chain_history_transactions),(SELECT count(*) FROM evidence_archive_records),(SELECT count(*) FROM evidence_archive_outbox) FROM chain_history_cursor WHERE chain='cardano'`, unit, unit[:56]+"42").Scan(&height, &slot, &covered, &hash, &supply, &burn, &txs, &records, &outbox)
+	wantRecords := 0
+	if originals {
+		wantRecords = 3
+	}
+	if err != nil || height != b.Height || slot != b.Slot || covered != b.Slot || hash != b.Hash || supply != "7" || burn != "1" || txs != 1 || records != wantRecords || outbox != wantRecords {
+		t.Fatal("checkpoint/supply/outbox mismatch", err, height, slot, covered, hash, supply, burn, txs, records, outbox)
 	}
 	txid := store.String(expected, "id")
 	var fee string
@@ -335,6 +386,9 @@ func verifyNativeProjection(t *testing.T, ctx context.Context, db *store.DB, b i
 	out := expected["outputs"].([]any)[0].(store.Document)
 	if match.Address != store.String(out, "address") || match.UTxO().Lovelace != "9007199254740993" || match.UTxO().Quantity(unit).String() != "9007199254740993" || match.Created == nil || match.Created.Slot != b.Slot || match.Created.Hash != b.Hash || match.DatumHash != store.String(out, "datumHash") || match.Datum != "d8799f1801ff" {
 		t.Fatal("owner/economics/provenance changed")
+	}
+	if !originals {
+		return
 	}
 	parts := b.OriginalEvidence[txid]
 	if len(parts) != 3 {

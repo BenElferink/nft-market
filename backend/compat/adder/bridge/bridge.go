@@ -60,6 +60,29 @@ type followStream interface {
 	Close() error
 }
 
+var errUpstreamUnavailable = errors.New("upstream unavailable")
+var errIntersectionUnavailable = errors.New("native intersection unavailable")
+
+// An explicit history/intersection rejection is not a transient outage. Keep
+// only a fixed category: provider messages may contain URLs or credentials.
+func followTipFailure(err error) error {
+	if connect.CodeOf(err) == connect.CodeNotFound {
+		return errIntersectionUnavailable
+	}
+	return errUpstreamUnavailable
+}
+
+func pipelineFailure(err error) Frame {
+	switch {
+	case errors.Is(err, errIntersectionUnavailable):
+		return Frame{Error: "intersection-unavailable"}
+	case errors.Is(err, errUpstreamUnavailable):
+		return Frame{Error: "unavailable"}
+	default:
+		return Frame{Error: "invalid-evidence"}
+	}
+}
+
 // nativeInput requests at most one upstream event per consumer demand. No
 // observer, callback or event queue can report progress ahead of the backend.
 type nativeInput struct {
@@ -83,7 +106,7 @@ func (n *nativeInput) Start() error {
 			case <-n.demand:
 			}
 			if !n.stream.Receive() {
-				n.errors <- errors.New("upstream unavailable")
+				n.errors <- followTipFailure(n.stream.Err())
 				return
 			}
 			e, err := mapNative(n.stream.Msg())
@@ -271,7 +294,7 @@ func Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 			s, err := client.FollowTipWithContext(streamCtx, connect.NewRequest(&syncpb.FollowTipRequest{Intersect: intersect}))
 			if err != nil {
 				cancel()
-				f = Frame{Error: "unavailable"}
+				f = pipelineFailure(followTipFailure(err))
 				break
 			}
 			input = &nativeInput{ctx: streamCtx, cancel: cancel, stream: s, demand: make(chan struct{})}
@@ -291,19 +314,15 @@ func Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 			case <-ctx.Done():
 				return ctx.Err()
 			case input.demand <- struct{}{}:
-			case <-p.ErrorChan():
-				f = Frame{Error: "unavailable"}
+			case err := <-p.ErrorChan():
+				f = pipelineFailure(err)
 			}
 			if f.OK {
 				select {
 				case <-ctx.Done():
 					return ctx.Err()
 				case err := <-p.ErrorChan():
-					if err != nil && err.Error() == "upstream unavailable" {
-						f = Frame{Error: "unavailable"}
-					} else {
-						f = Frame{Error: "invalid-evidence"}
-					}
+					f = pipelineFailure(err)
 				case e := <-output.events:
 					var ok bool
 					f, ok = e.Context.(Frame)

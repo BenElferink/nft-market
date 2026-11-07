@@ -84,8 +84,17 @@ func (p *peer) FollowTip(ctx context.Context, r *connect.Request[syncpb.FollowTi
 	if n > 3 {
 		return connect.NewError(connect.CodeResourceExhausted, errors.New("fixture bound"))
 	}
+	if p.mode == "not-found" {
+		return connect.NewError(connect.CodeNotFound, errors.New("fixture rejected intersection; private-provider-key-canary"))
+	}
+	if p.mode == "unavailable" {
+		return connect.NewError(connect.CodeUnavailable, errors.New("fixture transport outage; private-provider-key-canary"))
+	}
 	if err := s.Send(&syncpb.FollowTipResponse{Action: &syncpb.FollowTipResponse_Reset_{Reset_: r.Msg.Intersect[0]}, Tip: p.tip}); err != nil {
 		return err
+	}
+	if p.mode == "not-found-after-reset" {
+		return connect.NewError(connect.CodeNotFound, errors.New("fixture deferred history rejection; private-provider-key-canary"))
 	}
 	wire := p.wire
 	if p.mode == "malformed-native" {
@@ -93,6 +102,9 @@ func (p *peer) FollowTip(ctx context.Context, r *connect.Request[syncpb.FollowTi
 	}
 	if err := s.Send(&syncpb.FollowTipResponse{Action: &syncpb.FollowTipResponse_Apply{Apply: &syncpb.AnyChainBlock{NativeBytes: wire}}, Tip: p.tip}); err != nil {
 		return err
+	}
+	if p.mode == "not-found-after-apply" {
+		return connect.NewError(connect.CodeNotFound, errors.New("fixture rejected retained history after a valid block; private-provider-key-canary"))
 	}
 	// The next internally valid synthetic block lies beyond the stable frontier.
 	// Both initial ingestion and duplicate restart stop before projecting it.
@@ -113,8 +125,13 @@ func run() error {
 	var in input
 	d := json.NewDecoder(bytes.NewReader(data))
 	d.DisallowUnknownFields()
-	if d.Decode(&in) != nil || d.Decode(new(any)) != io.EOF || (in.Mode != "valid" && in.Mode != "wrong-network" && in.Mode != "malformed-native") {
+	if d.Decode(&in) != nil || d.Decode(new(any)) != io.EOF {
 		return errors.New("fixture input")
+	}
+	switch in.Mode {
+	case "valid", "wrong-network", "malformed-native", "not-found", "not-found-after-reset", "not-found-after-apply", "unavailable":
+	default:
+		return errors.New("fixture mode")
 	}
 	var envelope []cbor.RawMessage
 	if _, err = cbor.Decode(in.Native, &envelope); err != nil || len(envelope) != 2 {

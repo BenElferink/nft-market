@@ -97,6 +97,15 @@ or admission yield. Original full-block/transaction components remain unknown
 when the legacy Ogmios JSON path is used. Fresh listing and transaction queries
 retain their separate validated ledger path.
 
+An explicit FollowTip gRPC `NOT_FOUND` is a native history/intersection rejection,
+not an outage. The bridge preserves that distinction both when opening the stream
+and when its status arrives after `Receive` ends. The backend rejects the pull as
+evidence failure, including any buffered prefix, without Ogmios fallback. This
+does not assert a canonical-chain rollback: the endpoint may simply lack the
+requested historical range. Actual `UNAVAILABLE` transport failures retain the
+existing fresh-checkpoint fallback. Only fixed categories cross the private
+bridge protocol; provider error messages are discarded.
+
 ## Local checks
 
 For the joined executable-to-REST check, load the official `golang:1.27.3-bookworm`
