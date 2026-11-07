@@ -188,3 +188,15 @@ restart, source close before SQL waits, and exact-point Ogmios fallback test the
 source implementation. They do not establish live metering, production
 original-byte availability, provider termination behavior after a frozen host,
 deployment, cutover or activation.
+
+### Native frame accounting
+
+The backend checks the exact admission lease before reading each native frame.
+After the read, one SQL statement rechecks the owner/token and records both the
+stream-event and message counters while holding the admission row lock. Both
+counters commit together or roll back together. A failed accounting statement
+is retained as an admission failure, never relabeled as an upstream outage or
+ordinary turn yield. The existing admitted functions and runtime permissions
+are unchanged. This removes three SQL round trips per frame; it does not change
+request quotas, session lifetimes, byte limits, checkpoint proofs or coverage,
+and is not a measured ingestion-throughput claim.
