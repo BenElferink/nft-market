@@ -70,7 +70,7 @@ class ProviderConfigTests(unittest.TestCase):
     def receipt(self, name):
         return json.loads((self.root / (name + '.json')).read_text())
 
-    def test_exact_seven_writes_preserve_other_roles_fields_and_deploys(self):
+    def test_exact_nine_writes_preserve_other_roles_fields_and_deploys(self):
         before = copy.deepcopy((self.fake.services, self.fake.env, self.fake.deploys))
         guard = []
         self.runner.run(lambda: guard.append(True))
@@ -92,6 +92,25 @@ class ProviderConfigTests(unittest.TestCase):
             self.assertNotIn(f.CANARY, file.read_text())
             self.assertEqual(file.stat().st_mode & 0o777, 0o600)
         self.assertEqual(self.root.stat().st_mode & 0o777, 0o700)
+
+    def test_saved_provider_credentials_only_need_missing_archive_flags(self):
+        self.fake.env['broker'].update({k: v for k, v in DESIRED.items() if k not in p.ARCHIVE_SETTINGS})
+        self.runner.run(lambda: None)
+        self.assertEqual(self.fake.puts, list(p.ARCHIVE_SETTINGS))
+        self.assertEqual(self.fake.env['broker']['EVIDENCE_ARCHIVE_ENABLED'], 'true')
+        self.assertEqual(self.fake.env['broker']['EVIDENCE_ARCHIVE_EVICTION_ENABLED'], 'false')
+        self.assertEqual(self.fake.env['broker']['BROKER_MODE'], 'standby')
+        self.assertEqual(self.fake.env['broker']['MARKET_IS_LIVE'], 'false')
+
+    def test_archive_capture_and_no_eviction_are_fixed_before_any_request(self):
+        for key, bad in [('EVIDENCE_ARCHIVE_ENABLED', 'false'), ('EVIDENCE_ARCHIVE_EVICTION_ENABLED', 'true')]:
+            with self.subTest(key=key), tempfile.TemporaryDirectory() as root:
+                fake = FakeRender(self.clock)
+                runner = p.Configure(self.approved, {**DESIRED, key: bad}, Path(root) / 'r', f.SOURCE, fake, self.clock)
+                with self.assertRaises(p.d.Refused):
+                    runner.run(lambda: None)
+                self.assertEqual(fake.calls, [])
+                self.assertEqual(fake.puts, [])
 
     def test_already_equal_fields_need_no_write(self):
         self.fake.env['broker'].update(DESIRED)
