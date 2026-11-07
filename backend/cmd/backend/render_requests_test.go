@@ -72,6 +72,11 @@ func TestRenderRequestsRestrictedPG18OwnerWithoutIngestion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	slot, err := provider.CurrentSlot("mainnet", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	slot--
 	var calls, unexpected atomic.Int32
 	var wrongNetwork atomic.Bool
 	ogmios := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -100,8 +105,30 @@ func TestRenderRequestsRestrictedPG18OwnerWithoutIngestion(t *testing.T) {
 					magic = 2
 				}
 				result = store.Document{"networkMagic": magic}
-			case "findIntersection":
-				result = store.Document{"intersection": store.Document{"slot": 100, "id": hash}}
+			case "queryLedgerState/tip":
+				result = store.Document{"slot": slot, "id": hash}
+			case "acquireLedgerState":
+				params, _ := req["params"].(map[string]any)
+				point, _ := params["point"].(map[string]any)
+				if store.Number(point, "slot") != slot || store.String(point, "id") != hash {
+					unexpected.Add(1)
+					return
+				}
+				result = store.Document{"acquired": "ledgerState", "point": store.Document{"slot": slot, "id": hash}}
+			case "queryLedgerState/utxo":
+				params, _ := req["params"].(map[string]any)
+				refs, _ := params["outputReferences"].([]any)
+				if len(refs) != 1 {
+					unexpected.Add(1)
+					return
+				}
+				ref, _ := refs[0].(map[string]any)
+				tx, _ := ref["transaction"].(map[string]any)
+				if store.String(tx, "id") != hash || store.Number(ref, "index") != 0 {
+					unexpected.Add(1)
+					return
+				}
+				result = []store.Document{{"transaction": store.Document{"id": hash}, "index": 0, "address": wallet, "value": store.Document{"ada": store.Document{"lovelace": 2000000}, unit[:56]: store.Document{unit[56:]: 1}}}}
 			default:
 				unexpected.Add(1)
 				return
@@ -115,9 +142,7 @@ func TestRenderRequestsRestrictedPG18OwnerWithoutIngestion(t *testing.T) {
 	kupo := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
 		switch {
-		case r.URL.Path == "/checkpoints":
-			fmt.Fprintf(w, `[{"slot_no":100,"header_hash":%q}]`, hash)
-		case strings.HasPrefix(r.URL.Path, "/matches/"):
+		case r.URL.Path == "/matches/"+unit[:56]+"."+unit[56:] && len(r.URL.Query()) == 1 && r.URL.Query().Has("unspent"):
 			fmt.Fprintf(w, `[{"transaction_id":%q,"output_index":0,"address":%q,"value":{"coins":2000000,"assets":{%q:1}}}]`, hash, wallet, unit[:56]+"."+unit[56:])
 		default:
 			unexpected.Add(1)

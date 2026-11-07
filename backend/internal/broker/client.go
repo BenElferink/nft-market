@@ -124,6 +124,14 @@ func (c *Client) Verify(ctx context.Context, addresses []string) error {
 	var out struct{}
 	return c.call(ctx, "verify", addressesRequest{addresses}, &out)
 }
+func (c *Client) OwnerSnapshot(ctx context.Context, unit string) ([]cardano.UTxO, error) {
+	if c.role != serviceauth.API {
+		return nil, errDenied
+	}
+	var out []cardano.UTxO
+	err := c.call(ctx, "owner-snapshot", unitRequest{unit}, &out)
+	return out, err
+}
 func (c *Client) HolderSnapshot(ctx context.Context, refs []cardano.Ref, history ...provider.Point) ([]cardano.UTxO, provider.Point, error) {
 	var out holderResponse
 	err := c.call(ctx, "holder-snapshot", holderRequest{refs, history}, &out)

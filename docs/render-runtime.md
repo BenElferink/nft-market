@@ -96,10 +96,12 @@ archive clients, AWS clients or workers. It requires `HISTORY_SOURCE=adder`,
 provider admission. It does not waive the native qualification flags for any
 future `active` mode or direct chain-source construction.
 
-Asset-owner reads still verify the provider network/checkpoint before querying
-the live unspent outputs; they can fail on admission, provider outage or identity
-mismatch. An enterprise/Byron holder can have an address with no stake address.
-An undecodable script holder is unknown. The storefront labels a historical
+Asset-owner reads use Kupo only for bounded exact-unit candidate references and
+verify their current unit, address and datum at one fresh, network-authenticated
+acquired Ogmios ledger point. They do not scan unrelated venue history. Empty
+hints leave ownership unknown; spent/missing or invalid ledger candidates fail
+as unavailable. A payment-only wallet can have an address without a stake key;
+an unrecognized script never becomes a wallet owner. The UI labels its catalogue
 fallback as **Indexed seller**, never as a verified current owner. Trading and
 submission remain disabled; no owner read is permission to sign or trade.
 

@@ -24,6 +24,7 @@ type Remote interface {
 	ByRef(context.Context, []cardano.Ref) ([]cardano.UTxO, error)
 	ByUnit(context.Context, string) ([]cardano.UTxO, error)
 	RawByUnit(context.Context, string) ([]cardano.UTxO, error)
+	OwnerSnapshot(context.Context, string) ([]cardano.UTxO, error)
 	Script(context.Context, string) (*cardano.Script, error)
 	HolderSnapshot(context.Context, []cardano.Ref, ...Point) ([]cardano.UTxO, Point, error)
 	ExpiredUnspent(context.Context, *cardano.Transaction) (bool, error)

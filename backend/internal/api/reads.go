@@ -218,12 +218,9 @@ func (s *Server) owner(r *http.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err = s.verify(r.Context()); err != nil {
-		return nil, err
-	}
-	// Owner display needs an address, not every output's reference script and
-	// inline datum. Fetch a datum only when decoding a recognized venue below.
-	rows, err := s.Provider.RawByUnit(r.Context(), u)
+	// Kupo supplies only exact outref candidates; the broker authenticates their
+	// current unit/address/datum at one fresh acquired Ogmios ledger point.
+	rows, err := s.Provider.OwnerSnapshot(r.Context(), u)
 	if err != nil {
 		return nil, err
 	}
