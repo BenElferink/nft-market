@@ -98,7 +98,7 @@ jobs:
             test -s /app/console/index.html
             pg_dump --version | grep -E "^pg_dump \(PostgreSQL\) 18\.4 "
             pg_restore --version | grep -E "^pg_restore \(PostgreSQL\) 18\.4 "
-            sha256sum /app/backend /app/runtimecheck /app/dbbackup /app/aggro-adder /app/entrypoint
+            sha256sum /app/backend /app/runtimecheck /app/dbbackup /app/aggro-adder /app/entrypoint /app/qualify-broker
           ' > runtime-inventory.txt
       - name: Deliver and verify five inactive roles
         timeout-minutes: 95

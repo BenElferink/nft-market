@@ -50,7 +50,10 @@
       "codex/nft-357-resource-names": false,
       "codex/nft-353-focus-test": false,
       "codex/nft-357-final-names": false,
-      "codex/nft-203-replacement-budget": false
+      "codex/nft-203-replacement-budget": false,
+      "codex/nft-203-timed-broker": false,
+      "codex/nft-203-provider-config": false,
+      "codex/nft-203-finite-replay-tooling": false
     }
   },
   "ignoreCommand": "node --test ../../scripts/vercel-source-only.test.mjs && node ../../scripts/vercel-source-only.mjs",
