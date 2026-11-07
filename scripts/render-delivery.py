@@ -20,7 +20,7 @@ REPOSITORY = 'BenElferink/nft-market'
 IMAGE = 'docker.io/belferink1996/aggro-backend'
 WORKSPACE = 'tea-dbiu4c2jnfac73bkd3n0'
 ENVIRONMENT = 'evm-dbiv2bajnfac73bmtu50'
-REGISTRY = 'rgc-dbiveudg1s2s73ec99g0'
+REGISTRY = 'rgc-dbnf2vajnfac73c75hk0'
 # Order is intentional: keep the broker available before replacing its clients.
 ROLES = {
     'broker': ('srv-dbj2g18473hc73b07vr0', 'private_service', 'standard', 'broker'),
