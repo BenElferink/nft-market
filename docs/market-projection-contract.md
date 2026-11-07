@@ -120,3 +120,7 @@ Native acceptance must separately record per-profile/alias observed coverage,
 unsupported/unknown forms, broad unlisted-catalogue samples, rebuild duration,
 provider consumption and attributable storage/cost. Do not mark that gate passed
 from local fixtures or infer all eras/profiles from one native sample.
+
+The [Render projection qualification contract](render-projection-qualification.md)
+defines the experiment matrix, complete-dataset comparison and exact admission
+records needed to test this contract, including recovery and reversible adoption.

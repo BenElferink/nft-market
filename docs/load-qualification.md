@@ -29,3 +29,8 @@ login and dump/restore checks. Native capacity, provider coverage, replay,
 recoverability, cost and traffic acceptance remain gates in
 [Render operations](render-runtime.md). No historical Google profile grid or
 standalone deployment rehearsal is retained.
+
+The [Render projection qualification contract](render-projection-qualification.md)
+maps these local oracles to the complete profile/query, failure, native recovery
+and cost experiments. Its admission and evidence rules keep fixture results
+separate from target acceptance and trading activation.
