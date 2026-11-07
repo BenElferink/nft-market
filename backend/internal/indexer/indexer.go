@@ -107,6 +107,16 @@ func (e *Engine) Kick(ctx context.Context, pipeline string) error {
 	_, err := queue.Enqueue(ctx, e.DB.Pool, name, Work{Kind: pipeline + "-start"}, pipeline+"-start", 0)
 	return err
 }
+
+// Native history uses retained SQL, so startup proves its node network rather
+// than a live venue index. The market engine intentionally has no ChainSource.
+func (e *Engine) verifyStartup(ctx context.Context) error {
+	if e.Provider.Config.HistorySource == "adder" {
+		return e.Provider.VerifyNativeStartup(ctx)
+	}
+	return e.Provider.Verify(provider.WithAdmissionClass(ctx, provider.AdmissionStartup), e.ProofAddresses())
+}
+
 func (e *Engine) Run(ctx context.Context, pipeline string) error {
 	if pipeline != "chain" && pipeline != "market" {
 		return errors.New("unknown pipeline")
@@ -127,7 +137,7 @@ func (e *Engine) Run(ctx context.Context, pipeline string) error {
 	if err := cardano.VerifyRelease(e.Provider.Config.Public.Release); err != nil {
 		return err
 	}
-	if err := e.Provider.Verify(provider.WithAdmissionClass(ctx, provider.AdmissionStartup), e.ProofAddresses()); err != nil {
+	if err := e.verifyStartup(ctx); err != nil {
 		if ctx.Err() != nil {
 			return nil
 		}
