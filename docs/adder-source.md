@@ -99,6 +99,43 @@ retain their separate validated ledger path.
 
 ## Local checks
 
+For the joined executable-to-REST check, load the official `golang:1.27.3-bookworm`
+and `postgres:18-bookworm` Docker images, then run:
+
+```sh
+sh scripts/test-native-projection.sh
+```
+
+The script refuses implicit image pulls. `NATIVE_TEST_GO_IMAGE` and
+`NATIVE_TEST_PG_IMAGE` can select already reviewed local images; Go must report
+exactly 1.27.3 and the disposable database must report PostgreSQL 18. It builds
+the real `aggro-adder` and an explicitly test-only UTxO RPC peer from the isolated
+Adder module, then separately compiles the backend integration test with the
+race detector. Builds can fetch the pinned modules; execution has no external
+network route and publishes no host ports. Cleanup removes the disposable database
+container and verifies absence of each owned container; unresolved cleanup fails
+the command and retains its work directory. The local module/build cache is
+reusable via `NATIVE_TEST_CACHE`. `python3 scripts/test_native_projection_runner.py`
+checks cleanup failure handling with a fake Docker executable; it is not the
+Adder/SQL integration check.
+
+The test connects real Adder transport to original-CBOR decoding, fenced SQL
+projection and checkpoint commit, a new Engine/child after restart, and populated
+asset/collection REST handlers. It checks exact mint/burn supply, output address,
+values and fees above JavaScript's safe integer range, datum bytes, transaction
+ordinal and archived original body/witness/auxiliary slices. A synthetic unstable
+successor stops each pull before its effects can become durable. Duplicate
+restart leaves the durable projection unchanged. SQL rejection rolls back the
+whole projection and a fresh attempt resumes the earlier checkpoint. Wrong
+native network, malformed originals and an independently rejected checkpoint
+leave the projection unchanged.
+
+This reuses the constructed PR51 fixture, including its explicitly synthetic
+points and seeded prior burn supply. It is not a valid on-chain transaction,
+sale/settlement acceptance, browser QA, provider quota/physical-session proof,
+or proof that a hosted endpoint retains the required historical range. The
+fixture-only qualification flags never configure a production source.
+
 Use a fresh loopback PostgreSQL 18 `aggro_go_ci` database for the SQL fixtures.
 Never point `TEST_DATABASE_URL` at development or production data.
 
