@@ -153,14 +153,15 @@ func TestNativeReinclusionChangesBlockAndOrdinalWithoutDuplicatingEffects(t *tes
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	retained := &provider.Point{Slot: oldBlock.Slot - 1, Hash: oldBlock.Ancestor}
-	tip := provider.Point{Slot: block.Slot + StabilitySlots, Hash: block.Hash}
+	tip := provider.Point{Slot: block.Slot, Hash: block.Hash}
 	stream := &recordingNativeStream{nativeFixtureStream: nativeFixtureStream{events: []provider.ChainEvent{
-		{Direction: provider.ChainForward, Block: &old, Tip: tip},
-		{Direction: provider.ChainBackward, RollbackTo: retained, Tip: tip},
+		{Direction: provider.ChainForward, Block: &old, Tip: old.Point},
+		{Direction: provider.ChainBackward, RollbackTo: retained, Tip: *retained},
 		{Direction: provider.ChainForward, Block: &canonical, Tip: tip},
 	}, terminal: provider.ErrChainSourceYield}}
 	source := &recordingNativeSource{stream: stream}
 	e.ChainSource = source
+	installNativeStabilityPeer(t, e, canonical.Point, stream)
 	if err := e.Process(ctx, claimWork(t, e, Work{Kind: "chain-discover"})); err != nil {
 		t.Fatal(err)
 	}
@@ -251,7 +252,7 @@ func TestNativeReinclusionChangesBlockAndOrdinalWithoutDuplicatingEffects(t *tes
 		events := []provider.ChainEvent{{Direction: provider.ChainForward, Block: &canonical, Tip: tip}}
 		want := provider.ErrChainSourceYield
 		if deep {
-			events = []provider.ChainEvent{{Direction: provider.ChainBackward, RollbackTo: retained, Tip: tip}, {Direction: provider.ChainForward, Block: &old, Tip: tip}}
+			events = []provider.ChainEvent{{Direction: provider.ChainBackward, RollbackTo: retained, Tip: *retained}, {Direction: provider.ChainForward, Block: &old, Tip: old.Point}}
 			want = errHistoryRollback
 		}
 		replay := &recordingNativeStream{nativeFixtureStream: nativeFixtureStream{events: events, terminal: provider.ErrChainSourceYield}}
@@ -275,7 +276,9 @@ func TestNativeReinclusionChangesBlockAndOrdinalWithoutDuplicatingEffects(t *tes
 				w.WriteHeader(400)
 				return
 			}
-			_ = json.NewEncoder(w).Encode(store.Document{"result": store.Document{"slot": tip.Slot}})
+			// This independent network head is distinct from the retained native
+			// action cursor above; market-window stability uses this head slot.
+			_ = json.NewEncoder(w).Encode(store.Document{"result": store.Document{"slot": block.Slot + StabilitySlots}})
 			return
 		}
 		conn, err := websocket.Accept(w, r, nil)

@@ -120,7 +120,7 @@ func (s *nativeFixtureStream) Close() error                                     
 func TestNativePullStablePrefixDuplicateRollbackAndFailure(t *testing.T) {
 	o, b := nativeFixture(t, "conway", ledger.BlockTypeConway)
 	cp := provider.Checkpoint{Network: "mainnet", Height: b.Height - 1, Point: &provider.Point{Slot: b.Slot - 1, Hash: b.Ancestor}}
-	forward := provider.ChainEvent{Direction: provider.ChainForward, Block: &o, Tip: provider.Point{Slot: b.Slot + StabilitySlots, Hash: b.Hash}}
+	forward := provider.ChainEvent{Direction: provider.ChainForward, Block: &o, Tip: o.Point}
 	for _, kind := range []string{"yield", "disconnect", "invalid", "shallow-reset", "deep-reset", "unstable", "duplicate"} {
 		t.Run(kind, func(t *testing.T) {
 			s := &nativeFixtureStream{events: []provider.ChainEvent{forward}, terminal: provider.ErrChainSourceYield}
@@ -135,12 +135,19 @@ func TestNativePullStablePrefixDuplicateRollbackAndFailure(t *testing.T) {
 			case "deep-reset":
 				s.events = append(s.events, provider.ChainEvent{Direction: provider.ChainBackward, RollbackTo: &provider.Point{Slot: 1, Hash: strings.Repeat("f", 64)}, Tip: forward.Tip})
 			case "unstable":
-				s.events[0].Tip.Slot--
+				// The independent confirmation head, not the event cursor, is short.
 			case "duplicate":
 				start.Height = b.Height
 				start.Point = &o.Point
 			}
 			pull, err := pullNativeHistory(context.Background(), s, start, nil, 48)
+			if err == nil {
+				head := provider.Point{Slot: b.Slot + StabilitySlots, Hash: strings.Repeat("d", 64)}
+				if kind == "unstable" {
+					head.Slot--
+				}
+				pull, err = selectStableNative(pull, start, head)
+			}
 			switch kind {
 			case "invalid":
 				if !errors.Is(err, provider.ErrChainSourceEvidence) || len(pull.blocks) != 0 {
@@ -348,6 +355,12 @@ func TestNativeByronBoundaryNeverInventsOrdinaryCheckpoint(t *testing.T) {
 	pull, err := pullNativeHistory(context.Background(), s, cp, nil, 48)
 	if !errors.Is(err, provider.ErrChainSourceYield) || len(pull.blocks) != 0 {
 		t.Fatal("boundary checkpoint would be committed", pull, err)
+	}
+	stream := &recordingNativeStream{nativeFixtureStream: nativeFixtureStream{events: s.events, terminal: provider.ErrChainSourceYield}}
+	e := &Engine{Provider: &provider.Client{}, ChainSource: &recordingNativeSource{stream: stream}}
+	calls := installNativeStabilityPeer(t, e, o.Point, stream)
+	if p, handle, err := e.pullChainSource(context.Background(), cp, nil); !errors.Is(err, provider.ErrChainSourceYield) || handle != nil || len(p.blocks) != 0 || p.atTip || calls.Load() != 0 {
+		t.Fatal("EBB-only tail supplied a proof endpoint", p, err, calls.Load())
 	}
 }
 

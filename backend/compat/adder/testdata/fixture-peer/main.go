@@ -46,12 +46,12 @@ type stats struct {
 type peer struct {
 	queryconnect.UnimplementedQueryServiceHandler
 	syncconnect.UnimplementedSyncServiceHandler
-	mu                     sync.Mutex
-	stats                  stats
-	wire                   []byte
-	nextWire               []byte
-	mode                   string
-	previous, current, tip *syncpb.BlockRef
+	mu                      sync.Mutex
+	stats                   stats
+	wire                    []byte
+	nextWire                []byte
+	mode                    string
+	previous, current, next *syncpb.BlockRef
 }
 
 func (p *peer) ReadGenesis(context.Context, *connect.Request[querypb.ReadGenesisRequest]) (*connect.Response[querypb.ReadGenesisResponse], error) {
@@ -90,7 +90,7 @@ func (p *peer) FollowTip(ctx context.Context, r *connect.Request[syncpb.FollowTi
 	if p.mode == "unavailable" {
 		return connect.NewError(connect.CodeUnavailable, errors.New("fixture transport outage; private-provider-key-canary"))
 	}
-	if err := s.Send(&syncpb.FollowTipResponse{Action: &syncpb.FollowTipResponse_Reset_{Reset_: r.Msg.Intersect[0]}, Tip: p.tip}); err != nil {
+	if err := s.Send(&syncpb.FollowTipResponse{Action: &syncpb.FollowTipResponse_Reset_{Reset_: r.Msg.Intersect[0]}, Tip: r.Msg.Intersect[0]}); err != nil {
 		return err
 	}
 	if p.mode == "not-found-after-reset" {
@@ -100,7 +100,7 @@ func (p *peer) FollowTip(ctx context.Context, r *connect.Request[syncpb.FollowTi
 	if p.mode == "malformed-native" {
 		wire = []byte{0xff}
 	}
-	if err := s.Send(&syncpb.FollowTipResponse{Action: &syncpb.FollowTipResponse_Apply{Apply: &syncpb.AnyChainBlock{NativeBytes: wire}}, Tip: p.tip}); err != nil {
+	if err := s.Send(&syncpb.FollowTipResponse{Action: &syncpb.FollowTipResponse_Apply{Apply: &syncpb.AnyChainBlock{NativeBytes: wire}}, Tip: p.current}); err != nil {
 		return err
 	}
 	if p.mode == "not-found-after-apply" {
@@ -108,7 +108,7 @@ func (p *peer) FollowTip(ctx context.Context, r *connect.Request[syncpb.FollowTi
 	}
 	// The next internally valid synthetic block lies beyond the stable frontier.
 	// Both initial ingestion and duplicate restart stop before projecting it.
-	return s.Send(&syncpb.FollowTipResponse{Action: &syncpb.FollowTipResponse_Apply{Apply: &syncpb.AnyChainBlock{NativeBytes: p.nextWire}}, Tip: p.tip})
+	return s.Send(&syncpb.FollowTipResponse{Action: &syncpb.FollowTipResponse_Apply{Apply: &syncpb.AnyChainBlock{NativeBytes: p.nextWire}}, Tip: p.next})
 }
 func run() error {
 	hardStop := time.AfterFunc(65*time.Second, func() { os.Exit(124) })
@@ -168,9 +168,13 @@ func run() error {
 	header[0] = encode(body)
 	parts[0] = encode(header)
 	nextWire := encode([]any{typ, encode(parts)})
+	nextBlock, err := ledger.NewBlockFromCbor(typ, encode(parts))
+	if err != nil {
+		return errors.New("fixture successor")
+	}
 	previous := b.PrevHash()
 	current := b.Hash()
-	p := &peer{wire: in.Native, nextWire: nextWire, mode: in.Mode, previous: &syncpb.BlockRef{Slot: b.SlotNumber() - 1, Hash: previous.Bytes()}, current: &syncpb.BlockRef{Slot: b.SlotNumber(), Hash: current.Bytes()}, tip: &syncpb.BlockRef{Slot: b.SlotNumber() + 2160, Hash: current.Bytes()}}
+	p := &peer{wire: in.Native, nextWire: nextWire, mode: in.Mode, previous: &syncpb.BlockRef{Slot: b.SlotNumber() - 1, Hash: previous.Bytes()}, current: &syncpb.BlockRef{Slot: b.SlotNumber(), Hash: current.Bytes()}, next: &syncpb.BlockRef{Slot: nextBlock.SlotNumber(), Hash: nextBlock.Hash().Bytes()}}
 	mux := http.NewServeMux()
 	path, handler := queryconnect.NewQueryServiceHandler(p)
 	mux.Handle(path, handler)
@@ -179,7 +183,10 @@ func run() error {
 	mux.HandleFunc("GET /fixture-state", func(w http.ResponseWriter, r *http.Request) {
 		p.mu.Lock()
 		defer p.mu.Unlock()
-		_ = json.NewEncoder(w).Encode(p.stats)
+		_ = json.NewEncoder(w).Encode(struct {
+			stats
+			Next point `json:"next"`
+		}{p.stats, point{p.next.Slot, hex.EncodeToString(p.next.Hash)}})
 	})
 	ln, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {

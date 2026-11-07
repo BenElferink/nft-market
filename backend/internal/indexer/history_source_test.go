@@ -24,10 +24,11 @@ import (
 
 type recordingNativeStream struct {
 	nativeFixtureStream
-	closed  bool
-	acks    []provider.Checkpoint
-	onAck   func(provider.Checkpoint) error
-	onClose func()
+	closed   bool
+	closeErr error
+	acks     []provider.Checkpoint
+	onAck    func(provider.Checkpoint) error
+	onClose  func()
 }
 
 func (s *recordingNativeStream) Close() error {
@@ -35,7 +36,7 @@ func (s *recordingNativeStream) Close() error {
 	if s.onClose != nil {
 		s.onClose()
 	}
-	return nil
+	return s.closeErr
 }
 func (s *recordingNativeStream) Acknowledge(ctx context.Context, cp provider.Checkpoint) error {
 	if !s.closed {
@@ -122,9 +123,10 @@ func TestNativeDiscoveryCommitBeforeAckAndFailureRecovery(t *testing.T) {
 				}
 				ctx = store.WithWorkerLease(ctx, sourceLease)
 			}
-			stream := &recordingNativeStream{nativeFixtureStream: nativeFixtureStream{events: []provider.ChainEvent{{Direction: provider.ChainForward, Block: &o, Tip: provider.Point{Slot: b.Slot + StabilitySlots, Hash: b.Hash}}}, terminal: provider.ErrChainSourceYield}}
+			stream := &recordingNativeStream{nativeFixtureStream: nativeFixtureStream{events: []provider.ChainEvent{{Direction: provider.ChainForward, Block: &o, Tip: provider.Point{Slot: b.Slot, Hash: b.Hash}}}, terminal: provider.ErrChainSourceYield}}
 			source := &recordingNativeSource{stream: stream}
 			e.ChainSource = source
+			installNativeStabilityPeer(t, e, o.Point, stream)
 			stream.onAck = func(cp provider.Checkpoint) error {
 				var height, slot int64
 				var hash string
@@ -181,7 +183,7 @@ func TestNativeDiscoveryCommitBeforeAckAndFailureRecovery(t *testing.T) {
 				}
 				// Restart replays the last committed block; it must neither insert a
 				// duplicate transaction nor advance to a stale configured start.
-				replay := &recordingNativeStream{nativeFixtureStream: nativeFixtureStream{events: []provider.ChainEvent{{Direction: provider.ChainForward, Block: &o, Tip: provider.Point{Slot: b.Slot + StabilitySlots, Hash: b.Hash}}}, terminal: provider.ErrChainSourceYield}}
+				replay := &recordingNativeStream{nativeFixtureStream: nativeFixtureStream{events: []provider.ChainEvent{{Direction: provider.ChainForward, Block: &o, Tip: provider.Point{Slot: b.Slot, Hash: b.Hash}}}, terminal: provider.ErrChainSourceYield}}
 				source.stream = replay
 				err = e.Process(ctx, claimWork(t, e, Work{Kind: "chain-discover"}))
 				if !errors.Is(err, provider.ErrChainSourceYield) || len(replay.acks) != 0 || source.opened[1].Height != b.Height || *source.opened[1].Point != o.Point {
@@ -230,8 +232,9 @@ func TestNativeProviderClosedWhileSQLFenceWaits(t *testing.T) {
 	}
 	defer release()
 	closed := make(chan struct{})
-	stream := &recordingNativeStream{nativeFixtureStream: nativeFixtureStream{events: []provider.ChainEvent{{Direction: provider.ChainForward, Block: &o, Tip: provider.Point{Slot: b.Slot + StabilitySlots, Hash: b.Hash}}}, terminal: provider.ErrChainSourceYield}, onClose: func() { close(closed) }}
+	stream := &recordingNativeStream{nativeFixtureStream: nativeFixtureStream{events: []provider.ChainEvent{{Direction: provider.ChainForward, Block: &o, Tip: provider.Point{Slot: b.Slot, Hash: b.Hash}}}, terminal: provider.ErrChainSourceYield}, onClose: func() { close(closed) }}
 	e.ChainSource = &recordingNativeSource{stream: stream}
+	installNativeStabilityPeer(t, e, o.Point, stream)
 	job := claimWork(t, e, Work{Kind: "chain-discover"})
 	done := make(chan error, 1)
 	go func() { done <- e.Process(ctx, job) }()

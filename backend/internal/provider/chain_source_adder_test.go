@@ -46,9 +46,9 @@ func chainSourceFixture(t *testing.T) ([]byte, ledger.Block) {
 
 func TestNativeChainFrameUndoRetainsPostActionAncestor(t *testing.T) {
 	wire, b := chainSourceFixture(t)
-	for _, kind := range []string{"apply", "undo", "reset", "removed-header", "missing-bytes", "unwrapped", "suffix", "missing-tip"} {
+	for _, kind := range []string{"apply", "undo", "reset", "removed-header", "missing-bytes", "unwrapped", "suffix", "missing-tip", "tip-hash-slot", "tip-slot-hash", "reset-tip"} {
 		t.Run(kind, func(t *testing.T) {
-			tip := &Point{Slot: int64(b.SlotNumber()) + 2160, Hash: b.Hash().String()}
+			tip := &Point{Slot: int64(b.SlotNumber()), Hash: b.Hash().String()}
 			f := bridgeFrame{OK: true, Action: "apply", Native: wire, Tip: tip}
 			switch kind {
 			case "undo":
@@ -67,6 +67,13 @@ func TestNativeChainFrameUndoRetainsPostActionAncestor(t *testing.T) {
 				f.Native = append(bytes.Clone(wire), 0)
 			case "missing-tip":
 				f.Tip = nil
+			case "tip-hash-slot":
+				f.Tip.Slot++
+			case "tip-slot-hash":
+				f.Tip.Hash = strings.Repeat("d", 64)
+			case "reset-tip":
+				f.Action = "reset"
+				f.Reset = &Point{Slot: f.Tip.Slot + 1, Hash: f.Tip.Hash}
 			}
 			e, err := decodeNativeFrame(f, "mainnet")
 			if kind != "apply" && kind != "undo" && kind != "reset" {
@@ -135,7 +142,7 @@ func TestNativeAcknowledgementBindsDeliveredProgressAndFence(t *testing.T) {
 
 func TestNativeBridgeFramePreservesOriginalBytes(t *testing.T) {
 	wire, b := chainSourceFixture(t)
-	f := bridgeFrame{OK: true, Action: "apply", Native: wire, Tip: &Point{Slot: int64(b.SlotNumber()) + 2160, Hash: b.Hash().String()}}
+	f := bridgeFrame{OK: true, Action: "apply", Native: wire, Tip: &Point{Slot: int64(b.SlotNumber()), Hash: b.Hash().String()}}
 	raw, err := json.Marshal(f)
 	if err != nil {
 		t.Fatal(err)
@@ -235,7 +242,7 @@ func TestNativeProcessCloseAndIndependentNetworkCheckpointProof(t *testing.T) {
 				}
 			}))
 			defer server.Close()
-			frame, _ := json.Marshal(bridgeFrame{OK: true, Action: "apply", Native: wire, Tip: &Point{Slot: int64(b.SlotNumber()) + 2160, Hash: b.Hash().String()}})
+			frame, _ := json.Marshal(bridgeFrame{OK: true, Action: "apply", Native: wire, Tip: &Point{Slot: int64(b.SlotNumber()), Hash: b.Hash().String()}})
 			verify := "{\"ok\":true}"
 			if kind == "native-unavailable" {
 				verify = "{\"error\":\"unavailable\"}"

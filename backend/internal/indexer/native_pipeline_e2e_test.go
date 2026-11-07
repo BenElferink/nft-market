@@ -41,6 +41,7 @@ type nativePeerState struct {
 	Opened  int           `json:"opened"`
 	Closed  int           `json:"closed"`
 	Points  []nativePoint `json:"points"`
+	Next    nativePoint   `json:"next"`
 }
 
 func startNativePeer(t *testing.T, executable string, wire []byte, mode string) (string, func() nativePeerState) {
@@ -114,7 +115,7 @@ func startNativePeer(t *testing.T, executable string, wire []byte, mode string) 
 	}
 }
 
-func nativeProof(t *testing.T, previous, current nativePoint, wrong bool, fallback *indexer.Block) (string, func() []nativePoint) {
+func nativeProof(t *testing.T, previous, current, successor nativePoint, wrong bool, fallback *indexer.Block) (string, func() []nativePoint) {
 	t.Helper()
 	var mu sync.Mutex
 	var points []nativePoint
@@ -156,7 +157,7 @@ func nativeProof(t *testing.T, previous, current nativePoint, wrong bool, fallba
 					return
 				}
 				p := nativePoint{q.Params.Points[0].Slot, q.Params.Points[0].ID}
-				if p != previous && p != current {
+				if p != previous && p != current && p != successor {
 					t.Error("unknown synthetic proof point")
 					return
 				}
@@ -167,7 +168,7 @@ func nativeProof(t *testing.T, previous, current nativePoint, wrong bool, fallba
 				if wrong {
 					intersection = "origin"
 				}
-				result = store.Document{"intersection": intersection}
+				result = store.Document{"intersection": intersection, "tip": store.Document{"slot": current.Slot + indexer.StabilitySlots, "id": strings.Repeat("d", 64)}}
 			case "nextBlock":
 				if fallback == nil {
 					t.Error("unexpected Ogmios ingestion fallback")
@@ -232,7 +233,11 @@ func TestNativeAdderProjectionREST(t *testing.T) {
 				copy.Transactions = []store.Document{expected}
 				fallback = &copy
 			}
-			proof, proofs := nativeProof(t, previous, current, kind == "wrong-proof", fallback)
+			successor := state().Next
+			if successor.Slot != current.Slot+1 || !cardano.Hash.MatchString(successor.Hash) || successor.Hash == current.Hash {
+				t.Fatal("invalid synthetic successor", successor)
+			}
+			proof, proofs := nativeProof(t, previous, current, successor, kind == "wrong-proof", fallback)
 			// These qualification flags admit this controlled loopback peer only.
 			// They are not a receipt or configuration for any hosted provider.
 			cfg := config.Config{HistorySource: "adder", Public: config.Public{Network: "mainnet", NetworkMagic: 764824073}, OgmiosURL: proof, UTxORPCURL: endpoint, UTxORPCKeyHeader: "dmtr-api-key", AdderBridgePath: bridge, UTxORPCOriginalCBOR: true, UTxORPCMeteringVerified: true}
@@ -323,8 +328,12 @@ func TestNativeAdderProjectionREST(t *testing.T) {
 			if kind == "sql-failure" {
 				want = []nativePoint{previous, previous, current}
 			}
+			wantProofs := []nativePoint{previous, successor, current, successor}
+			if kind == "sql-failure" {
+				wantProofs = []nativePoint{previous, successor, previous, successor, current, successor}
+			}
 			s := state()
-			if s.Genesis != len(want) || s.Opened != len(want) || s.Closed != s.Opened || !reflect.DeepEqual(s.Points, want) || !reflect.DeepEqual(proofs(), want) {
+			if s.Genesis != len(want) || s.Opened != len(want) || s.Closed != s.Opened || !reflect.DeepEqual(s.Points, want) || !reflect.DeepEqual(proofs(), wantProofs) {
 				t.Fatal("exact restart points/loopback request bounds differ", s, proofs(), want)
 			}
 			verifyNativeREST(t, db, restarted, cfg, unit, b.Slot)

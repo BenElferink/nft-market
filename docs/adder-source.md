@@ -47,8 +47,10 @@ The accepted `NativeBytes` format is one exact node-to-client CBOR wrapper
 unwrapped bytes, trailing data and eras after Conway fail closed. In particular,
 the local Dingo qualification's unwrapped format is not implicitly accepted.
 UTxO RPC must provide `ReadGenesis` with the configured network magic and a
-post-action `Tip` on each FollowTip action. The independent Ogmios source must
-also prove the configured network and exact saved slot/hash on each open.
+post-action `Tip` on each FollowTip action. That point can be the historical
+action cursor; it is preserved verbatim and is not a confirmation head. The
+independent Ogmios source must also prove the configured network and exact saved
+slot/hash on each open.
 
 ## Commit, rollback and recovery
 
@@ -72,7 +74,27 @@ components. Only transactions selected by the existing history retention rules
 enqueue original components into the SQL archive outbox. The complete chain is
 not archived.
 
-The provider process and session close before waiting for SQL. History evidence,
+The provider process and session close before a final independent Ogmios proof.
+On one new sequential admitted socket, the broker verifies network identity and
+the exact final retained ordinary candidate with `findIntersection`, then
+validates that response's complete head point. The final request/admission step
+has an eight-second deadline, shortened by the caller; existing admission
+cleanup uses separate bounded cleanup contexts and must succeed. The socket
+closes before waiting for SQL. Only the authenticated contiguous prefix at least
+2160 slots behind this independent head can publish. An observed canonical
+ordinary successor beyond the cutoff is required for empty-slot coverage; a
+bootstrap, duplicate, EBB, timeout or head observation alone cannot prove it.
+Candidates inside already covered intervals fail closed. An uncommitted
+candidate that no longer intersects defers without declaring the durable
+checkpoint invalid. Failed final proofs publish nothing and cannot trigger the
+native-unavailable ingestion fallback.
+
+This adds one sequential Ogmios proof session per candidate batch, normally
+genesis plus intersection calls. Shared admission/recovery can add its existing
+bounded handshake/recovery work. Earlier native sample call counts do not
+qualify this new flow; physical-session and metering qualification remain open.
+
+History evidence,
 projections, jobs and the existing watch-bound checkpoint then commit in one
 queue/source-fenced transaction. The source acknowledges only the exact durable
 row after commit; FollowTip itself has no remote commit-ACK operation. A failed
@@ -92,8 +114,8 @@ recovery process; it does not authorize a SQL rewind.
 An unavailable native transport may fall back at the discovery boundary to
 freshly verified Ogmios from the same durable slot/hash. Malformed native
 evidence, wrong network/point and unsupported format do not trigger silent
-fallback. A validated stable prefix may commit after an ordinary transport end
-or admission yield. Original full-block/transaction components remain unknown
+fallback. A candidate prefix may be independently authenticated and confirmed
+after an ordinary transport end or admission yield. Original full-block/transaction components remain unknown
 when the legacy Ogmios JSON path is used. Fresh listing and transaction queries
 retain their separate validated ledger path.
 
