@@ -17,6 +17,7 @@ on:
       - vitest.config.ts
       - vitest.setup.ts
       - playwright.go-api.config.ts
+      - playwright.readonly-wallet.config.ts
       - .github/actions/setup-pnpm/**
       - .github/actions/setup-go/**
       - .github/workflows/integration.yml
@@ -34,6 +35,7 @@ on:
       - vitest.config.ts
       - vitest.setup.ts
       - playwright.go-api.config.ts
+      - playwright.readonly-wallet.config.ts
       - .github/actions/setup-pnpm/**
       - .github/actions/setup-go/**
       - .github/workflows/integration.yml
@@ -140,6 +142,12 @@ jobs:
       - name: Warm fresh-baseline QA server (PostgreSQL 18)
         run: go -C backend test -race -count=1 -run '^$' ./internal/api
       - run: pnpm test:e2e:go
+        env:
+          CI: true
+      - name: Verify inactive wallet and fee browser reads
+        run: |
+          node --test scripts/storefront-qa/readonly-runner.test.mjs
+          pnpm exec playwright test --config playwright.readonly-wallet.config.ts
         env:
           CI: true
       - name: Upload Playwright report

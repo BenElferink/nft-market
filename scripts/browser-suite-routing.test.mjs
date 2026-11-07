@@ -10,6 +10,7 @@ const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const require = createRequire(import.meta.url);
 const cli = resolve(dirname(require.resolve("@playwright/test/package.json")), "cli.js");
 const dedicated = new Map([
+  ["playwright.readonly-wallet.config.ts", ["wallet-fees.spec.ts"]],
   ["playwright.venues.config.ts", ["foreign-venues.spec.ts"]],
   ["playwright.native-venues.config.ts", ["complete-value-venues.spec.ts", "native-venues.spec.ts"]],
   ["playwright.composed-venues.config.ts", ["composed-venues.spec.ts"]],

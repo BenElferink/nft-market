@@ -40,6 +40,7 @@
       "codex/nft-354-github-render-delivery": false,
       "codex/nft-354-cron-deploy-reference": false,
       "codex/nft-356-dependency-audit-fixes": false,
+      "codex/nft-351-wallet-delivery": false,
       "codex/nft-351-console-delivery": false
     }
   },
