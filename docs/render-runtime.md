@@ -176,44 +176,15 @@ loads a signer. Wallet authentication and passive validation remain available
 without a signer while inactive. Follow the separate
 [activation boundary](market-activation.md); do not sign or submit as a deploy test.
 
-### One-use provider recovery owner upgrade
+### Forward upgrade verification after delivery
 
-The GitHub delivery stage in `scripts/render_owner_upgrade.py` is narrowly scoped
-to `provider-recovery-budget-v1`. With its SQL artifact absent, it records a
-read-only dormant result and never reads an owner credential. The preparation
-admission file is deliberately unarmed. The introducing runtime PR must pin the
-reviewed SQL SHA, the exact verified preparation image/platform pair, and a fresh
-budget in `scripts/render-owner-upgrade-admission.json`. Budget values are decimal
-USD strings; the quote must be at most one hour old, include the cron's $1 minimum
-plus twenty minutes of the quoted Starter rate, reserve at most $2, and keep total
-qualification admission within $50. Unarmed or expired admission blocks delivery.
+GitHub delivery updates only the five existing role images; it does not read a
+database owner credential or create a temporary owner workload. The one-use
+provider recovery installation stage is not repeated on later releases.
 
-After trusted-main/CI/registry and all-five inactive-role checks, delivery creates
-one temporary Ohio cron in the existing workspace/environment. It copies only the
-validated internal owner URL into `/etc/secrets/database-owner.url`; it never sends
-the Render API key into the workload or adds owner credentials to runtime services.
-The exact command is `/app/entrypoint operator upgrade-provider-recovery-v1` with a
-required `DATABASE_UPGRADE_DEADLINE_UNIX` twenty minutes ahead. The command accepts
-no arbitrary SQL and the forthcoming runtime refuses a missing forward upgrade.
-The existing base bootstrap/grants stay immutable; old inactive binaries must
-remain compatible with the atomic same-signature SQL update.
-
-The controller admits one create and one trigger, reconciles lost responses with
-GETs, verifies exact deployment/run/SQL receipt attribution, and removes the owned
-cron on success or failure before allowing the five-role rollout. A lost deletion
-response requires actual absence; unknown creation or unresolved cleanup fails the
-workflow. Sanitized stage receipts join the existing delivery artifact. No raw
-credentials, response bodies or arbitrary log messages enter that artifact.
-GitHub runner loss can still leave a temporary resource: the deadline prevents a
-later scheduled SQL application, but is not a resource TTL. Preserve the run/name/
-service IDs and reconcile cleanup before any subsequent attempt; do not blindly
-retrigger a potentially committed upgrade. Production database deletion is never
-part of this stage. Existing GitHub environment and delivery concurrency controls
-remain in force; there is no local or arbitrary-dispatch execution mode.
-
-This is intentionally one-use staging. A same-image already-live delivery remains
-read-only. Other later releases refuse `one_use_upgrade_cleanup_required` once the
-old-image allowlist no longer matches. After successful upgrade and rollout, merge
-the focused cleanup PR removing this temporary stage; do not turn it into recurring
-owner access. Cleanup does not undo the forward SQL upgrade. Trading and provider
-activation flags remain off throughout.
+The installed `operations.forward_upgrades` receipt and exact function verification
+remain permanent runtime requirements. The fixed owner command is retained for
+explicitly admitted restoration of older backups; see the
+[forward upgrade and restore procedure](render-database-baseline.md#explicit-provider-recovery-forward-upgrade).
+Removing delivery staging neither removes the SQL upgrade nor weakens runtime
+verification, and it does not enable trading or provider ingestion.
