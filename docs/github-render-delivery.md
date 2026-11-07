@@ -15,8 +15,8 @@ Use these **environment secrets**, never repository files or Docker build argume
 
 | Secret | Authority |
 | --- | --- |
-| `DOCKER_HUB_PUSH_TOKEN` | Dedicated CI personal token for `belferink1996` with Repo Read & Write; this applies to all repositories the account can access, not only `aggro-backend`. Do not grant Delete or Cloud Sandboxes access. |
-| `RENDER_DEPLOY_API_KEY` | Read the five named services, deployments, environment variables, secret files, environment groups and job/events metadata; update their image and trigger deployments |
+| `DOCKER_HUB_PUSH_TOKEN` | Dedicated CI personal token for `belferink1996` with Repo Read & Write; this applies to all repositories the account can access, not only `nft-market`. Do not grant Delete or Cloud Sandboxes access. |
+| `RENDER_DEPLOY_API_KEY` | Read the five named services, deployments, environment variables, secret files, environment groups and job/events metadata; update only their image/display name and trigger deployments; read the fixed PostgreSQL instance and update only its display name |
 
 Docker personal tokens cannot be restricted to one repository; their Read & Write
 permission includes pushing to repositories the account manages. See the
@@ -33,7 +33,7 @@ requests; it does not reduce the credential's platform permissions.
 Branch protection and review of workflow/deployment changes are recommended;
 this implementation neither configures them nor treats them as verified setup.
 The helper independently requires a merged PR and successful exact-revision CI.
-It does not change environment policy, registry visibility or API permissions.
+It does not change environment policy, the visibility of an existing repository or API permissions.
 Preserve existing required reviewers and the main-only environment restriction;
 do not bypass configured controls to make a release run.
 
@@ -51,6 +51,18 @@ cover the same shared-image inputs; their ordinary PR checks remain separate.
 The focused test protects this fixed filter contract. Docs-only edits do not
 build or deploy an image. New main-push CI workflows should be considered when
 reviewing this admission contract.
+
+Before any image push, GitHub exchanges the existing CI PAT for a short-lived Hub
+bearer token, then checks exactly `belferink1996/nft-market`. If absent (HTTP 404),
+it issues one creation request with `is_private=true`, records an exclusive intent,
+and independently reads the repository back. The repository must be private and
+an image repository in that exact namespace, with read/write access. Public,
+foreign, denied, ambiguous or mismatched responses stop before publication or
+Render changes. Both preexisting and newly created repositories produce a sanitized
+verification receipt bound to the source revision and UTC readback time. No plan
+upgrade, purchase, visibility change or automatic creation
+retry occurs. Credentials and response bodies remain in memory. A failed create
+requires reconciliation against the intent before retrying the workflow.
 
 GitHub builds one `linux/amd64` runtime image, publishes it by immutable digest,
 and reads the exact manifest back from Docker Hub. It does not move a mutable tag.
@@ -72,12 +84,36 @@ commands must be their exact authenticated identity checks; the other three
 pre-deploy commands must be empty. It refuses static AWS
 credentials. It snapshots configuration, environment and secret-file fingerprints.
 
-Only image fields and deploy triggers are written, in this order: broker, API,
-console, authorizer, backup. Commands, pre-deploy commands, IAM, environment,
+The publisher writes only `docker.io/belferink1996/nft-market`. During the bounded
+rename migration, existing images may come from that repository or the previous
+`docker.io/belferink1996/aggro-backend`, and existing display names must be exactly
+`aggro-render-ROLE` or `nft-market-ROLE` for each pinned service ID. No arbitrary
+repository, namespace or name is admitted.
+
+Only the new display name, image fields and deploy triggers are written, in this
+order: broker, API, console, authorizer, backup. Commands, pre-deploy commands, IAM, environment,
 certificates, secret mounts and cron schedule are preserved. No migration,
 registry initialization, KMS test, signing, manual backup or trading activation is
 introduced. Each deploy must become live with the exact image and amd64 manifest,
-with unchanged configuration. The complete set is read again after the last role.
+with the strict new name and unchanged configuration, including the existing slug
+and public/private URLs. A changed address stops before that role's deploy; it is
+not silently repaired by changing DNS, origin variables or certificates. The
+complete set is read again after the last role.
+
+After all five roles verify, the same workflow updates only the display name of
+PostgreSQL `dpg-dbiv2bcs728c738d67f0-a` to `nft-market-pg18`, if needed. It checks
+Ohio/workspace/environment, PostgreSQL 18, private-only access, the original
+`aggro` database and `aggro_owner` user, and unchanged metadata before/after this
+name-only PATCH. Each runtime's private database hostname must remain the exact
+existing database ID; its environment and credentials remain fingerprinted and
+unchanged. This step creates no deployment and executes no SQL. An uncertain
+response stops with its intent retained; no automatic retry or rollback occurs.
+
+Keep GoDaddy CNAMEs and the existing onrender/private hostnames unchanged. AWS
+roles/OIDC IDs, SPIFFE role identities, S3/KMS resources and the persisted
+`aggro-render-v1` baseline identity are not display names and are not renamed.
+The old registry remains available for rollback. Remove the old-name/repository
+admission in a focused follow-up only after native migration verification.
 The cron exclusion is 02:30–03:30 UTC; delivery reserves its entire 90-minute
 rollout plus a five-minute margin before that window, refusing to start from
 00:55 through 03:30. Mutation guards also reserve a 30-second margin for each
@@ -102,11 +138,13 @@ provider errors, response bodies, environment or file values are uploaded.
 There is no automatic mutation retry or rollback. An unknown PATCH/POST outcome
 stops immediately; inspect the saved intent and Render's current service/deploy
 readback before authorizing recovery. Do not blindly re-run a failed workflow.
-When invoked with an exact digest already live on all five roles, the helper
-performs read-only verification. A partially deployed requested digest is refused.
+When the exact digest and new names are already live on all five roles and the
+database already has its new display name, the helper performs read-only
+verification. If only the database display name remains old, its guarded name-only
+step can complete without redeploying services. A partially deployed requested digest is refused.
 An explicit reviewed recovery must happen through GitHub, never a local deploy;
 a new corrected merge can then run the same guarded pipeline. Retain all deployed
-image digests for rollback; deleting registry images can break Render restarts and
+image digests in both repositories for rollback; deleting registry images can break Render restarts and
 future cron runs.
 
 Implementation and offline mocks do not prove GitHub secret setup, hosted workflow
@@ -121,3 +159,9 @@ References: [Render deploy lifecycle](https://render.com/docs/deploys),
 [API credential scope](https://render.com/docs/api).
 
 Render cron deployment responses can return an empty `image.ref`. For the backup role only, delivery binds the configured image digest through the service response and still requires the exact resolved platform digest before accepting a live deployment. Other roles and nonempty conflicting references remain strict.
+
+Repository preflight uses Docker's [short-lived token API](https://docs.docker.com/reference/api/hub/latest/operations/AuthCreateAccessToken/),
+[repository read API](https://docs.docker.com/reference/api/hub/latest/operations/GetRepository/)
+and [private repository creation API](https://docs.docker.com/reference/api/hub/latest/operations/CreateRepository/).
+Docker Hub repositories [cannot be renamed](https://docs.docker.com/docker-hub/repos/create/).
+PostgreSQL display names use Render's [update API](https://api-docs.render.com/reference/update-postgres).

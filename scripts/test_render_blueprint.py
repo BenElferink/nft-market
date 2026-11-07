@@ -9,7 +9,7 @@ spec.loader.exec_module(module)
 
 class BlueprintTest(unittest.TestCase):
     def test_roles_boundaries_and_single_digest(self):
-        image = 'docker.io/example/aggro-backend@sha256:' + '1' * 64
+        image = 'docker.io/example/nft-market@sha256:' + '1' * 64
         result = module.blueprint(image, 'Aggro pull', 'dpg-example-a')
         self.assertNotIn('databases', result)
         self.assertEqual(result['previews']['generation'], 'off')
@@ -41,11 +41,11 @@ class BlueprintTest(unittest.TestCase):
         self.assertEqual([s['type'] for s in services], ['web', 'pserv', 'pserv', 'web', 'cron'])
 
     def test_rejects_mutable_or_wrong_registry_and_database(self):
-        for image in ['docker.io/example/aggro-backend:latest', 'ghcr.io/example/aggro-backend@sha256:' + '1' * 64]:
+        for image in ['docker.io/example/nft-market:latest', 'ghcr.io/example/nft-market@sha256:' + '1' * 64]:
             with self.assertRaises(ValueError):
                 module.blueprint(image, 'pull', 'dpg-example-a')
         with self.assertRaises(ValueError):
-            module.blueprint('docker.io/example/aggro-backend@sha256:' + '1' * 64, 'pull', 'dpg-example-a.ohio-postgres.render.com')
+            module.blueprint('docker.io/example/nft-market@sha256:' + '1' * 64, 'pull', 'dpg-example-a.ohio-postgres.render.com')
 
 
 if __name__ == '__main__':

@@ -39,6 +39,11 @@ jobs:
       - name: Admit only current merged main with successful exact-revision CI
         timeout-minutes: 50
         run: python3 scripts/render-delivery.py gate --source "$SOURCE_SHA"
+      - name: Ensure the exact private Docker Hub destination
+        timeout-minutes: 2
+        env:
+          DOCKER_HUB_TOKEN: ${{ secrets.DOCKER_HUB_PUSH_TOKEN }}
+        run: python3 scripts/render-delivery.py repository --source "$SOURCE_SHA"
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Authenticate the isolated publisher
         env:
@@ -56,7 +61,7 @@ jobs:
           target: render-runtime
           platforms: linux/amd64
           # No mutable tag is moved. Services receive only the returned digest.
-          outputs: type=image,name=docker.io/belferink1996/aggro-backend,push-by-digest=true,name-canonical=true,push=true
+          outputs: type=image,name=docker.io/belferink1996/nft-market,push-by-digest=true,name-canonical=true,push=true
           labels: org.opencontainers.image.revision=${{ env.SOURCE_SHA }}
           provenance: mode=max
           cache-from: type=gha,scope=render-runtime
@@ -66,13 +71,13 @@ jobs:
           IMAGE_DIGEST: ${{ steps.build.outputs.digest }}
         run: |
           python3 -c 'import os,re; assert re.fullmatch(r"sha256:[a-f0-9]{64}",os.environ["IMAGE_DIGEST"])'
-          docker buildx imagetools inspect "docker.io/belferink1996/aggro-backend@$IMAGE_DIGEST" --raw > image-index.json
+          docker buildx imagetools inspect "docker.io/belferink1996/nft-market@$IMAGE_DIGEST" --raw > image-index.json
           python3 scripts/render-delivery.py manifest --source "$SOURCE_SHA" --digest "$IMAGE_DIGEST" --manifest image-index.json
       - name: Verify the isolated published runtime
         env:
           IMAGE_DIGEST: ${{ steps.build.outputs.digest }}
         run: |
-          IMAGE_REF="docker.io/belferink1996/aggro-backend@$IMAGE_DIGEST"
+          IMAGE_REF="docker.io/belferink1996/nft-market@$IMAGE_DIGEST"
           docker pull --platform linux/amd64 "$IMAGE_REF"
           docker image inspect "$IMAGE_REF" > image-config.json
           python3 - <<'PYCODE'
@@ -110,6 +115,7 @@ jobs:
           name: render-delivery-${{ env.SOURCE_SHA }}-${{ github.run_attempt }}
           path: |
             delivery-receipts/*.json
+            repository-receipts/*.json
             image-index.json
             runtime-inventory.txt
           if-no-files-found: ignore
