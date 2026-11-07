@@ -119,3 +119,5 @@ References: [Render deploy lifecycle](https://render.com/docs/deploys),
 [service update API](https://api-docs.render.com/reference/update-service),
 [deploy API](https://api-docs.render.com/reference/create-deploy),
 [API credential scope](https://render.com/docs/api).
+
+Render cron deployment responses can return an empty `image.ref`. For the backup role only, delivery binds the configured image digest through the service response and still requires the exact resolved platform digest before accepting a live deployment. Other roles and nonempty conflicting references remain strict.

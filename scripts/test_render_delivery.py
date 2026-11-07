@@ -228,6 +228,38 @@ class DeliveryTests(unittest.TestCase):
         with self.assertRaisesRegex(d.Refused, 'newer_deploy'):
             self.runner.latest('broker', NEW, 'dep-' + 'z' * 20, PLATFORM)
 
+    def test_cron_empty_reference_uses_service_digest_and_exact_platform(self):
+        self.fake.deploys['backup']['image']['ref'] = ''
+        def omit_cron_ref(role):
+            if role == 'backup': self.fake.deploys[role]['image']['ref'] = ''
+        self.fake.on_post = omit_cron_ref
+        self.runner.run(lambda: None)
+        self.assertTrue((self.runner.root / 'complete.json').exists())
+        self.assertEqual(list(self.runner.completed), list(d.ROLES))
+
+    def test_cron_reference_fallback_rejects_drift_missing_digest_and_wrong_platform(self):
+        deploy = self.fake.deploys['backup']
+        deploy['image'] = {'ref': '', 'sha': PLATFORM}
+        self.fake.services['backup']['imagePath'] = NEW
+        self.runner.latest('backup', NEW, deploy['id'], PLATFORM)
+        for field, value in [('imagePath', OLD), ('id', 'wrong-service')]:
+            with self.subTest(field=field):
+                previous = self.fake.services['backup'][field]
+                self.fake.services['backup'][field] = value
+                with self.assertRaisesRegex(d.Refused, 'deploy_identity'):
+                    self.runner.latest('backup', NEW, deploy['id'], PLATFORM)
+                self.fake.services['backup'][field] = previous
+        for sha in ('', None, 'sha256:' + '9' * 64):
+            deploy['image']['sha'] = sha
+            with self.assertRaises(d.Refused): self.runner.latest('backup', NEW, deploy['id'], PLATFORM)
+        deploy['image'] = {'ref': OLD, 'sha': PLATFORM}
+        with self.assertRaisesRegex(d.Refused, 'deploy_identity'):
+            self.runner.latest('backup', NEW, deploy['id'], PLATFORM)
+        for role in ('api', 'broker', 'console', 'authorizer'):
+            self.fake.deploys[role]['image']['ref'] = ''
+            with self.assertRaisesRegex(d.Refused, 'deploy_identity'):
+                self.runner.latest(role, OLD)
+
     def test_already_live_digest_is_read_only_and_partial_rollout_refused(self):
         for role in d.ROLES:
             self.fake.services[role]['imagePath'] = NEW
