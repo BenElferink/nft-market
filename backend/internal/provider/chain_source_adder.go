@@ -134,6 +134,13 @@ func (a *AdderSource) Open(ctx context.Context, cp Checkpoint) (ChainStream, err
 	if err := config.ValidateChainSource(&c.Config); err != nil {
 		return nil, err
 	}
+	return a.openValidated(ctx, cp)
+}
+
+// openValidated shares the transport implementation with the isolated test
+// binary. Production enters only through Open's full qualification checks.
+func (a *AdderSource) openValidated(ctx context.Context, cp Checkpoint) (ChainStream, error) {
+	c := a.Client
 	ctx = WithAdmissionClass(ctx, AdmissionIngestion)
 	if err := c.VerifyChainCheckpoint(ctx, cp); err != nil {
 		return nil, err

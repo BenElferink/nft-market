@@ -25,13 +25,15 @@ import (
 	"github.com/utxorpc/go-codegen/utxorpc/v1beta/query/queryconnect"
 	syncpb "github.com/utxorpc/go-codegen/utxorpc/v1beta/sync"
 	"github.com/utxorpc/go-codegen/utxorpc/v1beta/sync/syncconnect"
+	"golang.org/x/crypto/blake2b"
 	"golang.org/x/net/http2"
 	"golang.org/x/net/http2/h2c"
 )
 
 type input struct {
-	Native []byte `json:"native"`
-	Mode   string `json:"mode"`
+	Native       []byte `json:"native"`
+	Mode         string `json:"mode"`
+	PreviousSlot uint64 `json:"previousSlot,omitempty"`
 }
 type point struct {
 	Slot uint64 `json:"slot"`
@@ -50,6 +52,8 @@ type peer struct {
 	stats                   stats
 	wire                    []byte
 	nextWire                []byte
+	afterNextWire           []byte
+	afterNext               *syncpb.BlockRef
 	mode                    string
 	previous, current, next *syncpb.BlockRef
 }
@@ -105,6 +109,21 @@ func (p *peer) FollowTip(ctx context.Context, r *connect.Request[syncpb.FollowTi
 	if p.mode == "not-found-after-reset" {
 		return connect.NewError(connect.CodeNotFound, errors.New("fixture deferred history rejection; private-provider-key-canary"))
 	}
+	if p.mode == "finite-progress" {
+		first, last, firstPoint, lastPoint := p.wire, p.nextWire, p.current, p.next
+		if same(r.Msg.Intersect[0], p.current) {
+			first, last, firstPoint, lastPoint = p.nextWire, p.afterNextWire, p.next, p.afterNext
+		}
+		if err := s.Send(&syncpb.FollowTipResponse{Action: &syncpb.FollowTipResponse_Apply{Apply: &syncpb.AnyChainBlock{NativeBytes: first}}, Tip: firstPoint}); err != nil {
+			return err
+		}
+		// The test-only diagnostic source stops after two delivered originals.
+		if err := s.Send(&syncpb.FollowTipResponse{Action: &syncpb.FollowTipResponse_Apply{Apply: &syncpb.AnyChainBlock{NativeBytes: last}}, Tip: lastPoint}); err != nil {
+			return err
+		}
+		<-ctx.Done()
+		return ctx.Err()
+	}
 	wire := p.wire
 	if p.mode == "malformed-native" {
 		wire = []byte{0xff}
@@ -141,7 +160,7 @@ func run() error {
 		return errors.New("fixture input")
 	}
 	switch in.Mode {
-	case "quota-genesis", "quota-open", "quota-after-reset", "quota-after-apply", "valid", "wrong-network", "malformed-native", "not-found", "not-found-after-reset", "not-found-after-apply", "unavailable":
+	case "quota-genesis", "quota-open", "quota-after-reset", "quota-after-apply", "valid", "wrong-network", "malformed-native", "not-found", "not-found-after-reset", "not-found-after-apply", "unavailable", "finite-progress":
 	default:
 		return errors.New("fixture mode")
 	}
@@ -177,6 +196,26 @@ func run() error {
 	}
 	currentHash := b.Hash()
 	body[0], body[1], body[2] = encode(b.BlockNumber()+1), encode(b.SlotNumber()+1), encode(currentHash.Bytes())
+	if in.Mode == "finite-progress" {
+		parts[1] = encode([]any{})
+		parts[2] = encode([]any{})
+		parts[3] = encode(map[uint]any{})
+		if len(parts) > 4 {
+			parts[4] = encode([]any{})
+		}
+		if len(body) < 9 {
+			return errors.New("fixture body fields")
+		}
+		var hashes []byte
+		size := 0
+		for _, part := range parts[1:] {
+			h := blake2b.Sum256(part)
+			hashes = append(hashes, h[:]...)
+			size += len(part)
+		}
+		hash := blake2b.Sum256(hashes)
+		body[7], body[8] = encode(uint64(size)), encode(hash[:])
+	}
 	header[0] = encode(body)
 	parts[0] = encode(header)
 	nextWire := encode([]any{typ, encode(parts)})
@@ -184,9 +223,30 @@ func run() error {
 	if err != nil {
 		return errors.New("fixture successor")
 	}
+	var afterNextWire []byte
+	var afterNext *syncpb.BlockRef
+	if in.Mode == "finite-progress" {
+		body[0], body[1], body[2] = encode(nextBlock.BlockNumber()+1), encode(nextBlock.SlotNumber()+1), encode(nextBlock.Hash().Bytes())
+		header[0] = encode(body)
+		parts[0] = encode(header)
+		afterNextWire = encode([]any{typ, encode(parts)})
+		after, err := ledger.NewBlockFromCbor(typ, encode(parts))
+		if err != nil {
+			return errors.New("fixture second successor")
+		}
+		afterNext = &syncpb.BlockRef{Slot: after.SlotNumber(), Hash: after.Hash().Bytes()}
+	}
 	previous := b.PrevHash()
 	current := b.Hash()
 	p := &peer{wire: in.Native, nextWire: nextWire, mode: in.Mode, previous: &syncpb.BlockRef{Slot: b.SlotNumber() - 1, Hash: previous.Bytes()}, current: &syncpb.BlockRef{Slot: b.SlotNumber(), Hash: current.Bytes()}, next: &syncpb.BlockRef{Slot: nextBlock.SlotNumber(), Hash: nextBlock.Hash().Bytes()}}
+	if in.Mode == "finite-progress" {
+		if in.PreviousSlot >= b.SlotNumber() {
+			return errors.New("fixture prior slot")
+		}
+		p.previous.Slot = in.PreviousSlot
+		p.afterNextWire = afterNextWire
+		p.afterNext = afterNext
+	}
 	mux := http.NewServeMux()
 	path, handler := queryconnect.NewQueryServiceHandler(p)
 	mux.Handle(path, handler)
@@ -197,8 +257,14 @@ func run() error {
 		defer p.mu.Unlock()
 		_ = json.NewEncoder(w).Encode(struct {
 			stats
-			Next point `json:"next"`
-		}{p.stats, point{p.next.Slot, hex.EncodeToString(p.next.Hash)}})
+			Next      point  `json:"next"`
+			AfterNext *point `json:"afterNext,omitempty"`
+		}{p.stats, point{p.next.Slot, hex.EncodeToString(p.next.Hash)}, func() *point {
+			if p.afterNext == nil {
+				return nil
+			}
+			return &point{p.afterNext.Slot, hex.EncodeToString(p.afterNext.Hash)}
+		}()})
 	})
 	ln, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
