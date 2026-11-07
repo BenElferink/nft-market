@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/service/kms"
+	"github.com/benelferink/nft-market/backend/baseline"
 	"github.com/benelferink/nft-market/backend/internal/admin"
 	"github.com/benelferink/nft-market/backend/internal/api"
 	"github.com/benelferink/nft-market/backend/internal/awsidentity"
@@ -172,6 +173,11 @@ func runRenderBroker(ctx, startup context.Context, db *store.DB, c config.Config
 	}
 	if c.BrokerMode == config.BrokerRequests {
 		return runRenderRequestBroker(ctx, db, c)
+	}
+	// Require bounded local metadata repair before constructing any ingestion
+	// source. Standby and request-only serving do not need this index.
+	if err := baseline.VerifyMetadataDatumIndex(startup, db.Pool); err != nil {
+		return err
 	}
 	newProvider := func(workload string) *provider.Client {
 		p := provider.New(c)

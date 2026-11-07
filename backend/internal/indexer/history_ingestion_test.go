@@ -74,7 +74,7 @@ func TestHistoryNULDisplayMetadataCannotPoisonAtomicCursor(t *testing.T) {
 	unit := p + "00"
 	display := store.Document{"Name": "a\x00b", "Description": []any{"c", "\x00", "d"}, "image": "ipfs://bad\x00cid", "files": []any{store.Document{"src": "https://example.com/a", "name": "e\x00f", "mediaType": "g\x00h"}}, "attributes": store.Document{"i\x00j": "k\x00l"}}
 	raw := historyRawTx(strings.Repeat("b", 64), []any{}, []any{}, store.Document{p: store.Document{"00": json.Number("1")}})
-	raw["metadata"] = store.Document{"labels": store.Document{"721": store.Document{"json": store.Document{p: store.Document{"00": display}}}}}
+	raw["metadata"] = store.Document{"labels": store.Document{"721": store.Document{"json": store.Document{p: store.Document{"\x00": display}}}}}
 	err := e.DB.WithTx(ctx, func(tx pgx.Tx) error {
 		if err := e.persistHistoryBlock(ctx, tx, Block{Slot: 100, Hash: strings.Repeat("c", 64), Transactions: []store.Document{raw}}); err != nil {
 			return err
@@ -173,7 +173,7 @@ func TestHistoryUnsupportedCIP25MetadataKeepsCatalogIncomplete(t *testing.T) {
 	ctx := context.Background()
 	p := strings.Repeat("a", 56)
 	unit := p + "01"
-	supported, _ := cardano.Encode(store.Document{p: store.Document{"01": store.Document{"name": "replacement"}}})
+	supported, _ := cardano.Encode(store.Document{p: store.Document{"\x01": store.Document{"name": "replacement"}}})
 	for i, label := range []string{historyDeepData(), "a0", hex.EncodeToString(supported)} {
 		raw := historyRawTx(strings.Repeat(string(rune('b'+i)), 64), []any{}, []any{}, store.Document{p: store.Document{"01": "1"}})
 		raw["metadata"] = store.Document{"labels": store.Document{"721": store.Document{"cbor": label}}}
@@ -181,6 +181,9 @@ func TestHistoryUnsupportedCIP25MetadataKeepsCatalogIncomplete(t *testing.T) {
 		a, err := e.DB.Asset(ctx, unit)
 		if err != nil || a["complete"] != (i == 2) || store.String(a, "quantity") != map[int]string{0: "1", 1: "2", 2: "3"}[i] {
 			t.Fatal(a, err)
+		}
+		if i == 2 && store.String(a, "name") != "replacement" {
+			t.Fatal("supported metadata did not replace the incomplete display", a)
 		}
 	}
 }

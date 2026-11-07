@@ -327,6 +327,9 @@ func (e *Engine) reduceHistoryBlock(ctx context.Context, tx pgx.Tx, plan decoded
 			if err = wakeMarketDatumJobs(ctx, tx, inserted); err != nil {
 				return err
 			}
+			if err = enqueueDatumMetadata(ctx, tx, Work{TxHash: inserted}); err != nil {
+				return err
+			}
 		}
 		units := []string{}
 		for unit := range t.Mints {
@@ -487,12 +490,11 @@ func (e *Engine) historyAssetDocument(ctx context.Context, q store.Querier, unit
 					return nil, err
 				}
 			}
-			decoded, decodeErr := cardano.Datum(datum)
-			interpreted := mapOf(plutusJSON(decoded))
-			if datum != nil && decodeErr == nil && interpreted != nil {
+			interpreted, supported := cip68Metadata(datum, unit)
+			if supported {
 				// A valid reference update can repair earlier unsupported metadata.
 				delete(metadata, "complete")
-				metadata = MergeMetadata(Metadata(interpreted), metadata)
+				metadata = MergeMetadata(interpreted, metadata)
 			} else {
 				metadata["complete"] = false
 			}

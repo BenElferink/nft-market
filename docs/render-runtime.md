@@ -77,7 +77,11 @@ It does not authorize routing production traffic to the incomplete backend.
 behavior and mandatory Adder qualification. Standby requires
 `MARKET_IS_LIVE=false`; trading activation and broker mode are independent.
 After native provider acceptance, explicitly set the broker to `active` with
-the verified target configuration. Never mark qualification flags true merely
+the verified target configuration. Active startup also verifies the additive
+metadata datum paging index before constructing any ingestion source. Install it
+with the temporary-owner `operator install-metadata-datum-index-v1` command as
+described in [history metadata operations](ogmios-history.md); standby and
+request-only serving do not require it. Never mark qualification flags true merely
 to start a service. Switching back to standby stops provider-dependent service
 and ingestion after the prior revision drains; it does not prove remote session
 retirement or undo previously committed projections.

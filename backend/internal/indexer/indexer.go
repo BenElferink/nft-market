@@ -343,6 +343,8 @@ func (e *Engine) Process(ctx context.Context, j *queue.Job) error {
 		return e.discover(ctx, j)
 	case "chain-metadata-repair":
 		return e.repairHistoryMetadata(ctx, j)
+	case "chain-datum-metadata":
+		return e.repairDatumMetadata(ctx, j, w)
 	case "policy-window":
 		return e.policyWindow(ctx, j, w)
 	case "sync-asset":
