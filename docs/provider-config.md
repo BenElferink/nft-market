@@ -1,7 +1,7 @@
 # Broker provider configuration
 
 `Render provider configuration` is a manually dispatched GitHub workflow for
-storing the existing broker's three provider credentials. It does not qualify a
+storing the existing broker's three provider credentials and fixed archive settings. It does not qualify a
 provider, start ingestion, enable trading, or request a deployment. The committed
 admission file is dormant: dispatch refuses before reading provider credentials
 or making Render requests until a reviewed change explicitly arms it.
@@ -17,7 +17,7 @@ current live deploy ID. `BROKER_MODE=standby`, `MARKET_IS_LIVE=false`,
 `UTXORPC_ORIGINAL_CBOR_VERIFIED=false` and `UTXORPC_METERING_VERIFIED=false` must
 remain unchanged throughout the pass.
 
-Only these seven direct service variables can be written:
+Only these nine direct service variables can be written:
 
 | Variable | Value source |
 | --- | --- |
@@ -28,6 +28,12 @@ Only these seven direct service variables can be written:
 | `KUPO_URL` | Fixed `https://cardano-mainnet-v2.kupo-m1.dmtr.host` |
 | `KUPO_API_KEY` | `kupo.key` |
 | `UTXORPC_KEY_HEADER` | Fixed `dmtr-api-key` |
+| `EVIDENCE_ARCHIVE_ENABLED` | Fixed `true` |
+| `EVIDENCE_ARCHIVE_EVICTION_ENABLED` | Fixed `false` |
+
+Archive capture must be configured before the bounded worker starts. Capture
+remains idle while the broker is in standby; archive eviction stays disabled.
+Existing matching credentials are skipped when only these flags are missing.
 
 Ogmios and Kupo already use the `dmtr-api-key` header in the application. This
 workflow does not change their header implementation, rates, account plans,
@@ -71,7 +77,7 @@ receipt. The source and tests contain no actual credentials.
 Credential transfer into GitHub and Render needs its own applicable authority;
 merging this dormant tooling does not grant it. The existing
 `RENDER_DEPLOY_API_KEY` is a Render management credential, not a provider key.
-Its permissions are broader than the seven operations this controller allows.
+Its permissions are broader than the nine operations this controller allows.
 
 After authorization and source review, update
 [`deploy/render-provider-config-admission.json`](../deploy/render-provider-config-admission.json)
@@ -91,7 +97,7 @@ The [Render per-variable API](https://api-docs.render.com/reference/update-env-v
 accepts `PUT /services/{serviceId}/env-vars/{envVarKey}` with `{"value":"..."}`.
 This controller never calls the collection replacement API, service PATCH,
 deploy POST, secret-file operations or environment-group mutations. Identical
-existing values are skipped. **Any differing nonempty value among the seven
+existing values are skipped. **Any differing nonempty value among the nine
 fields refuses the entire pass before its first write**, including public URLs.
 Replacing an existing credential requires a separate reviewed operation.
 
@@ -110,7 +116,7 @@ deployment can occur or that the new runtime configuration is active.
 Each PUT has a private, exclusive intent receipt written first. After a lost
 response, wrong response or failed readback, the field remains marked uncertain;
 no automatic retry, rollback, deletion or replay is attempted. Earlier verified
-fields remain recorded. The seven changes are **not atomic** and GitHub
+fields remain recorded. The nine changes are **not atomic** and GitHub
 concurrency cannot prevent unrelated Dashboard/API changes. The final full
 comparison preserves service configuration (apart from its modification
 timestamp), all unrelated environment variables and secret-file contents.

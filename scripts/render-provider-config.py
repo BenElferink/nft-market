@@ -24,7 +24,9 @@ ENDPOINTS = {
     'kupo': 'https://cardano-mainnet-v2.kupo-m1.dmtr.host',
 }
 KEYS = ('UTXORPC_URL', 'UTXORPC_API_KEY', 'OGMIOS_URL', 'OGMIOS_API_KEY',
-        'KUPO_URL', 'KUPO_API_KEY', 'UTXORPC_KEY_HEADER')
+        'KUPO_URL', 'KUPO_API_KEY', 'UTXORPC_KEY_HEADER',
+        'EVIDENCE_ARCHIVE_ENABLED', 'EVIDENCE_ARCHIVE_EVICTION_ENABLED')
+ARCHIVE_SETTINGS = {'EVIDENCE_ARCHIVE_ENABLED': 'true', 'EVIDENCE_ARCHIVE_EVICTION_ENABLED': 'false'}
 SECRET_KEYS = {'UTXORPC_API_KEY', 'OGMIOS_API_KEY', 'KUPO_API_KEY'}
 require = d.require
 
@@ -44,6 +46,7 @@ def credentials(raw):
         result[provider.upper() + '_URL'] = url
         result[provider.upper() + '_API_KEY'] = key
     result['UTXORPC_KEY_HEADER'] = 'dmtr-api-key'
+    result.update(ARCHIVE_SETTINGS)
     return result
 
 
@@ -153,6 +156,7 @@ class Configure:
         try:
             admission(self.approved, self.clock())
             require(set(self.desired) == set(KEYS), 'desired_fields')
+            require(all(self.desired[key] == value for key, value in ARCHIVE_SETTINGS.items()), 'archive_settings')
             self.phase = 'before'
             expected = self.snapshot()
             for key in KEYS:
