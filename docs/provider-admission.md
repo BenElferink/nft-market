@@ -107,7 +107,11 @@ Failures persist fixed categories (`throttled`, `transport`, `auth`, `protocol`,
 counts and the next eligible database time. Retry delays grow from one second to
 five minutes; a 429 imposes at least the shared thirty-second cooldown. At eight
 attempts, or on authentication/protocol failure, the episode is visibly escalated
-and continues at most once per five minutes. Repeated callbacks for one token
+and remains subject to five-minute backoff plus six replacement reservations per
+rolling hour and 24 per rolling 24 hours. The durable budget spans resolved episodes
+and restarts, excludes the predecessor token, and is checked under the port lock
+before reservation/dial. Full windows automatically defer unchanged work.
+Repeated callbacks for one token
 cannot spend another attempt or shorten its backoff. A new process/client resumes
 that persisted schedule. No provider response body, endpoint or key is stored.
 
@@ -136,11 +140,14 @@ bad job data retains the normal bounded failure/dead-letter policy. None of thes
 paths retries an uncertain transaction submission or changes its body/hash.
 
 Automatic logical recovery does **not** guarantee one remote physical socket
-while an old host is frozen or partitioned. Before live rollout, qualify the
-selected endpoint's enforced account-wide session admission or revocation,
-accounting delay, all consumers and actual freshness/capacity. Independent SQL
-stores cannot coordinate a shared upstream account. The local hard-cap peer
-fixtures are simulations, not evidence of that provider contract. See
+while an old host is frozen or partitioned. The accepted logical recovery boundary
+requires SQL-fenced owner/stale-work rejection and the durable 6/hour and 24/day ceiling.
+Provider retirement and accounting remain unknown unless independently observed;
+they are not inferred from logical recovery. All consumers sharing an upstream
+port must share one SQL admission scope. Local hard-cap peer fixtures remain
+simulations, not evidence of provider enforcement. Install the explicit forward
+upgrade before new-runtime rollout and qualify actual target freshness separately.
+See
 [provider-recovery.md](provider-recovery.md). No live probe, spending, paid
 fallback, deployment, source shutdown or cutover is authorized by this runbook.
 

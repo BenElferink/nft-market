@@ -170,6 +170,9 @@ func Verify(ctx context.Context, q Querier, expectedGroup string) error {
 	if err := VerifyIdentity(ctx, q); err != nil {
 		return err
 	}
+	if err := VerifyForwardUpgrade(ctx, q); err != nil {
+		return err
+	}
 	spec, err := LoginForGroup(expectedGroup)
 	if err != nil {
 		return err
