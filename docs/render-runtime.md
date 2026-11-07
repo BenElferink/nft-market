@@ -55,9 +55,11 @@ baseline receipt and its exact restricted login/group. See
 
 ## Build and provision
 
-Deployment remains blocked until the Blink/Maestro refactor and retired-platform
-cleanup are complete and verified. These steps are a runbook, not authorization
-to provision or publish. The [ingestion architecture](indexer-architecture.md)
+Routine releases use [GitHub delivery to Render](github-render-delivery.md): merge
+a reviewed PR, pass exact-revision CI, then publish and deploy through GitHub.
+Do not publish or deploy locally. The initial provisioning steps below are
+reference material, not authorization to create or replace resources. The
+[ingestion architecture](indexer-architecture.md)
 requires Adder and target-specific native-byte/metering qualification. Blueprint
 qualification flags remain false until that evidence exists.
 
@@ -82,7 +84,8 @@ retirement or undo previously committed projections.
    checks and review the final change. All SQL fixtures use the fresh PG18
    baseline. Do not bypass required hosted
    checks when Actions billing or access prevents them.
-2. Build once from the reviewed revision:
+2. GitHub builds once from the reviewed merged revision. For local qualification
+   only, the equivalent non-publishing build is:
    `docker buildx build --platform linux/amd64 --target render-runtime -f backend/Dockerfile --load -t NAMESPACE/aggro-backend:REVISION .`.
    The target contains the backend, isolated Adder bridge, console assets and
    PostgreSQL18 dump/restore clients. It runs as UID 65532 with GID 1000 so Render-mounted secret files are
@@ -93,8 +96,8 @@ retirement or undo previously committed projections.
    The runtime explicitly installs `ca-certificates` for AWS and provider HTTPS;
    verify `/etc/ssl/certs/ca-certificates.crt` exists and public TLS verification
    succeeds. The PostgreSQL base alone does not provide those public trust roots.
-3. Create a **private** `aggro-backend` Docker Hub repository before publishing.
-   Push the reviewed revision tag, resolve its registry digest, and verify
+3. The publisher requires a **private** `aggro-backend` Docker Hub repository.
+   GitHub publishes the immutable image, reads back its registry digest, and verifies
    the platform/entrypoint and installed binary versions. Every service and
    cron must reference that exact digest, never a mutable tag. Give Render a
    separate read-only pull credential; it does not belong in service env vars.

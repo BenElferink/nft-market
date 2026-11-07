@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - apps/console/**
+      - patches/**
       - package.json
       - pnpm-lock.yaml
       - pnpm-workspace.yaml
@@ -16,6 +17,7 @@ on:
     branches: [main]
     paths:
       - apps/console/**
+      - patches/**
       - package.json
       - pnpm-lock.yaml
       - pnpm-workspace.yaml
@@ -24,6 +26,9 @@ on:
       - deploy/render/entrypoint.sh
       - .dockerignore
       - .github/workflows/docker.yml
+      - .github/workflows/render-delivery.yml
+      - scripts/render-delivery.py
+      - scripts/test_render_delivery.py
   workflow_dispatch:
 
 permissions:

@@ -1,0 +1,119 @@
+name: Render delivery
+
+# Only the trusted main-push Docker workflow can admit a release. PR completions
+# never receive credentials; no dispatch/local deployment entry point exists.
+on:
+  workflow_run:
+    workflows: [Docker images]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: read
+  actions: read
+  pull-requests: read
+
+concurrency:
+  group: render-production-delivery
+  cancel-in-progress: false
+
+jobs:
+  deliver:
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 200
+    environment: render-production
+    env:
+      SOURCE_SHA: ${{ github.event.workflow_run.head_sha }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Isolate Docker credentials
+        run: printf 'DOCKER_CONFIG=%s/aggro-docker\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          persist-credentials: false
+      - name: Admit only current merged main with successful exact-revision CI
+        timeout-minutes: 50
+        run: python3 scripts/render-delivery.py gate --source "$SOURCE_SHA"
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Authenticate the isolated publisher
+        env:
+          DOCKER_HUB_TOKEN: ${{ secrets.DOCKER_HUB_PUSH_TOKEN }}
+        run: |
+          test -n "$DOCKER_HUB_TOKEN"
+          printf '%s' "$DOCKER_HUB_TOKEN" | docker login docker.io --username belferink1996 --password-stdin
+      - name: Build and publish one immutable shared image
+        id: build
+        timeout-minutes: 45
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: backend/Dockerfile
+          target: render-runtime
+          platforms: linux/amd64
+          # No mutable tag is moved. Services receive only the returned digest.
+          outputs: type=image,name=docker.io/belferink1996/aggro-backend,push-by-digest=true,name-canonical=true,push=true
+          labels: org.opencontainers.image.revision=${{ env.SOURCE_SHA }}
+          provenance: mode=max
+          cache-from: type=gha,scope=render-runtime
+          cache-to: type=gha,mode=max,scope=render-runtime
+      - name: Read back the exact published registry digest
+        env:
+          IMAGE_DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          python3 -c 'import os,re; assert re.fullmatch(r"sha256:[a-f0-9]{64}",os.environ["IMAGE_DIGEST"])'
+          docker buildx imagetools inspect "docker.io/belferink1996/aggro-backend@$IMAGE_DIGEST" --raw > image-index.json
+          python3 scripts/render-delivery.py manifest --source "$SOURCE_SHA" --digest "$IMAGE_DIGEST" --manifest image-index.json
+      - name: Verify the isolated published runtime
+        env:
+          IMAGE_DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          IMAGE_REF="docker.io/belferink1996/aggro-backend@$IMAGE_DIGEST"
+          docker pull --platform linux/amd64 "$IMAGE_REF"
+          docker image inspect "$IMAGE_REF" > image-config.json
+          python3 - <<'PYCODE'
+          import json, os
+          image = json.load(open('image-config.json'))[0]
+          config = image['Config']
+          if not (image['Architecture'] == 'amd64' and image['Os'] == 'linux'
+                  and config['User'] == '65532:1000' and config['Entrypoint'] == ['/app/entrypoint']
+                  and config['Cmd'] == ['api'] and config['Labels']['org.opencontainers.image.revision'] == os.environ['SOURCE_SHA']):
+              raise SystemExit('Published runtime configuration mismatch')
+          PYCODE
+          docker run --rm --pull=never --network none --read-only --cap-drop ALL \
+            --security-opt no-new-privileges --entrypoint /bin/sh "$IMAGE_REF" -ec '
+            test "$(id -u)" = 65532
+            test "$(id -g)" = 1000
+            test "$MARKET_IS_LIVE" = false
+            test -s /etc/ssl/certs/ca-certificates.crt
+            test -s /app/console/index.html
+            pg_dump --version | grep -E "^pg_dump \(PostgreSQL\) 18\.4 "
+            pg_restore --version | grep -E "^pg_restore \(PostgreSQL\) 18\.4 "
+            sha256sum /app/backend /app/runtimecheck /app/dbbackup /app/aggro-adder /app/entrypoint
+          ' > runtime-inventory.txt
+      - name: Deploy and verify the five inactive roles
+        timeout-minutes: 95
+        env:
+          RENDER_API_KEY: ${{ secrets.RENDER_DEPLOY_API_KEY }}
+          IMAGE_DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          test -n "$RENDER_API_KEY"
+          python3 scripts/render-delivery.py deploy --source "$SOURCE_SHA" --digest "$IMAGE_DIGEST" --manifest image-index.json
+      - name: Preserve sanitized release and partial-failure evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: render-delivery-${{ env.SOURCE_SHA }}-${{ github.run_attempt }}
+          path: |
+            delivery-receipts/*.json
+            image-index.json
+            runtime-inventory.txt
+          if-no-files-found: ignore
+          retention-days: 30
+      - name: Remove the runner registry login
+        if: always()
+        run: docker logout docker.io
