@@ -80,6 +80,11 @@ to start a service. Switching back to standby stops provider-dependent service
 and ingestion after the prior revision drains; it does not prove remote session
 retirement or undo previously committed projections.
 
+For a bounded experiment that leaves the persistent broker in standby, see
+[timed broker qualification](render-broker-qualification.md). Its GitHub-only
+one-off job uses the normal broker under a fixed process timeout and is shipped
+unarmed; it does not change trading activation or credential configuration.
+
 1. Run the relevant backend, fresh-PG18, console, compatibility and deployment
    checks and review the final change. All SQL fixtures use the fresh PG18
    baseline. Do not bypass required hosted

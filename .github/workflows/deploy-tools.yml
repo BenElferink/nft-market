@@ -9,6 +9,11 @@ on:
       - scripts/test_render_blueprint.py
       - scripts/render-delivery.py
       - scripts/test_render_delivery.py
+      - scripts/render-broker-qualification.py
+      - scripts/test_render_broker_qualification.py
+      - scripts/render-broker-qualification-remote.sh
+      - scripts/render-broker-qualification-admission.json
+      - .github/workflows/render-broker-qualification.yml
       - .github/workflows/render-delivery.yml
       - scripts/qualify-render-baseline.py
       - Makefile
@@ -29,6 +34,11 @@ on:
       - .github/workflows/render-delivery.yml
       - scripts/render-delivery.py
       - scripts/test_render_delivery.py
+      - scripts/render-broker-qualification.py
+      - scripts/test_render_broker_qualification.py
+      - scripts/render-broker-qualification-remote.sh
+      - scripts/render-broker-qualification-admission.json
+      - .github/workflows/render-broker-qualification.yml
       - deploy/**
       - backend/baseline/**
       - scripts/render-blueprint.py
@@ -59,4 +69,5 @@ jobs:
         run: |
           python3 -m unittest discover -s scripts -p 'test_render*.py'
           sh -n deploy/render/entrypoint.sh
+          sh -n scripts/render-broker-qualification-remote.sh
           python3 -m py_compile scripts/qualify-render-baseline.py
