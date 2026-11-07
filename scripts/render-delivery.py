@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""GitHub-only, image and display-name delivery of the existing inactive Render foundation.
+"""GitHub-only, image-only delivery of the existing inactive Render foundation.
 
 No credentials or response bodies are written to receipts. An uncertain mutation
 stops delivery; this program never retries a PATCH/POST or initiates rollback.
@@ -18,8 +18,6 @@ import urllib.request
 
 REPOSITORY = 'BenElferink/nft-market'
 IMAGE = 'docker.io/belferink1996/nft-market'
-# Bounded migration admission only; publication always targets IMAGE.
-PREVIOUS_IMAGE = 'docker.io/belferink1996/aggro-backend'
 WORKSPACE = 'tea-dbiu4c2jnfac73bkd3n0'
 ENVIRONMENT = 'evm-dbiv2bajnfac73bmtu50'
 REGISTRY = 'rgc-dbnf2vajnfac73c75hk0'
@@ -275,12 +273,11 @@ class Delivery:
         sid, kind, plan, command = ROLES[role]
         service = self.api('GET', self.path(role))
         details = service['serviceDetails']
-        require(service['id'] == sid and service['name'] in ('aggro-render-' + role, 'nft-market-' + role)
+        require(service['id'] == sid and service['name'] == 'nft-market-' + role
                 and service['ownerId'] == WORKSPACE and service['environmentId'] == ENVIRONMENT
                 and service['type'] == kind and service['registryCredential']['id'] == REGISTRY
                 and service['autoDeployTrigger'] == 'off', 'service_identity')
-        require(any(re.fullmatch(re.escape(repo) + r'@sha256:[a-f0-9]{64}', service['imagePath'])
-                    for repo in (PREVIOUS_IMAGE, IMAGE)), 'current_image')
+        require(re.fullmatch(re.escape(IMAGE) + r'@sha256:[a-f0-9]{64}', service['imagePath']), 'current_image')
         require(isinstance(service['slug'], str) and bool(service['slug']), 'service_slug')
         if name:
             require(service['name'] == name, 'service_name_drift')
@@ -352,24 +349,11 @@ class Delivery:
                 and value['databaseUser'] == 'aggro_owner' and value['plan'] == '1c-4g'
                 and value['ipAllowList'] == [] and value['status'] == 'available'
                 and value['role'] == 'primary' and value['suspended'] == 'not_suspended'
-                and value['name'] in ('aggro-render-pg18', 'nft-market-pg18'), 'database_identity')
+                and value['name'] == 'nft-market-pg18', 'database_identity')
         return {'name': value['name'], 'config': digest({k: v for k, v in value.items() if k not in ('name', 'updatedAt')})}
 
-    def rename_database(self):
-        before = self.database_state()
-        require(before == self.database_before, 'database_drift')
-        if before['name'] == 'nft-market-pg18':
-            return False
-        self.window()
-        self.quiet('backup')
-        self.window()
-        self.receipt('database-name-intent', {'databaseId': DATABASE, 'previousName': before['name'],
-                                            'targetName': 'nft-market-pg18', 'config': before['config']})
-        self.api('PATCH', '/postgres/' + DATABASE, {'name': 'nft-market-pg18'})
-        after = self.database_state()
-        require(after['name'] == 'nft-market-pg18' and after['config'] == before['config'], 'database_rename_drift')
-        self.receipt('database-name-verified', {'databaseId': DATABASE, 'configurationPreserved': True})
-        return True
+    def unchanged_database(self):
+        require(self.database_state() == self.database_before, 'database_drift')
 
     def run(self, revision_guard):
         self.window(initial=True)
@@ -384,10 +368,9 @@ class Delivery:
         # abandon an in-flight rollout halfway merely because main advanced.
         revision_guard()
         if all(self.before[r]['image'] == self.image and self.before[r]['platform'] == self.platform for r in ROLES):
-            require(all(self.before[r]['name'] == 'nft-market-' + r for r in ROLES), 'incomplete_name_migration')
             public_health()
-            renamed = self.rename_database()
-            self.receipt('already-live', {'deployments': {r: self.before[r]['deployId'] for r in ROLES}, 'noMutation': not renamed, 'privateAuthenticatedReadinessVerified': False})
+            self.unchanged_database()
+            self.receipt('already-live', {'deployments': {r: self.before[r]['deployId'] for r in ROLES}, 'noMutation': True, 'privateAuthenticatedReadinessVerified': False})
             return
         require(all(self.before[r]['image'] != self.image for r in ROLES), 'partial_previous_rollout')
         for role in ROLES:
@@ -395,8 +378,8 @@ class Delivery:
             self.unchanged(role, self.before[role]['image'], self.before[role]['name'])
             self.latest(role, self.before[role]['image'], self.before[role]['deployId'], self.before[role]['platform'])
             self.window()
-            self.receipt(role + '-patch-intent', {'serviceId': ROLES[role][0], 'previousImage': self.before[role]['image'], 'previousName': self.before[role]['name'], 'targetName': 'nft-market-' + role})
-            self.api('PATCH', self.path(role), {'name': 'nft-market-' + role, 'image': {'imagePath': self.image, 'ownerId': WORKSPACE, 'registryCredentialId': REGISTRY}})
+            self.receipt(role + '-patch-intent', {'serviceId': ROLES[role][0], 'previousImage': self.before[role]['image']})
+            self.api('PATCH', self.path(role), {'image': {'imagePath': self.image, 'ownerId': WORKSPACE, 'registryCredentialId': REGISTRY}})
             self.unchanged(role, self.image, 'nft-market-' + role)
             self.window()
             self.receipt(role + '-deploy-intent', {'serviceId': ROLES[role][0]})
@@ -425,7 +408,7 @@ class Delivery:
             self.unchanged(role, self.image, 'nft-market-' + role)
             require(self.latest(role, self.image, identifier, self.platform)['status'] == 'live', 'final_deploy_status')
         public_health()
-        self.rename_database()
+        self.unchanged_database()
         self.receipt('complete', {'deployments': self.completed, 'publicReadinessVerified': True,
                                  'privateAuthenticatedReadinessVerified': False, 'backupRunTriggered': False,
                                  'activationVerified': False, 'tradingEnabled': False})
