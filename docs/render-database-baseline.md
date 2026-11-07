@@ -102,12 +102,15 @@ commit together; an identical repeat verifies and does nothing. Runtime roles
 can read the receipt but cannot change it. The sanitized result contains
 `upgrade`, `artifactSHA256`, `applied`, `baseIdentity` and `tradingEnabled:false`.
 
-Delivery order is immutable image publication, explicitly admitted owner upgrade,
-exact receipt/function readback, then runtime rollout. Old images continue checking
+For initial installation, the order is immutable image publication, explicitly
+admitted owner upgrade, exact receipt/function readback, then runtime rollout.
+Old images continue checking
 the unchanged base identity and are compatible with the function signature; new
 images refuse connections until the forward upgrade is present. Do not roll out
 new images first or silently adopt a retired migration ledger. This runbook does
-not itself authorize execution or grant owner authority.
+not itself authorize execution or grant owner authority. After successful
+installation, routine image-only delivery verifies the existing upgrade through runtime startup;
+it does not recreate the temporary owner workload.
 
 Backup dumps include the forward receipt and function; the manifest's base schema
 checksum still identifies the immutable base, not the forward revision. After

@@ -9,9 +9,6 @@ on:
       - scripts/test_render_blueprint.py
       - scripts/render-delivery.py
       - scripts/test_render_delivery.py
-      - scripts/render_owner_upgrade.py
-      - scripts/render-owner-upgrade-admission.json
-      - scripts/test_render_owner_upgrade.py
       - .github/workflows/render-delivery.yml
       - scripts/qualify-render-baseline.py
       - Makefile
@@ -32,9 +29,6 @@ on:
       - .github/workflows/render-delivery.yml
       - scripts/render-delivery.py
       - scripts/test_render_delivery.py
-      - scripts/render_owner_upgrade.py
-      - scripts/render-owner-upgrade-admission.json
-      - scripts/test_render_owner_upgrade.py
       - deploy/**
       - backend/baseline/**
       - scripts/render-blueprint.py

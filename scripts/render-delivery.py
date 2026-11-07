@@ -1,7 +1,5 @@
 #!/usr/bin/env python3
-"""GitHub-only delivery of the existing inactive Render foundation.
-
-Role updates are image-only; one exact admitted owner upgrade may precede them.
+"""GitHub-only, image-only delivery of the existing inactive Render foundation.
 
 No credentials or response bodies are written to receipts. An uncertain mutation
 stops delivery; this program never retries a PATCH/POST or initiates rollback.
@@ -17,8 +15,6 @@ import sys
 import time
 import urllib.error
 import urllib.request
-
-from render_owner_upgrade import stage as owner_upgrade_stage
 
 REPOSITORY = 'BenElferink/nft-market'
 IMAGE = 'docker.io/belferink1996/nft-market'
@@ -94,8 +90,6 @@ def request(method, url, token=None, body=None, expected=200, allow_missing=Fals
             require(response.status == expected or (not exact_status and method == 'POST' and response.status in (201, 202)), 'http_status')
             raw = response.read(2 * 1024 * 1024 + 1)
             require(len(raw) <= 2 * 1024 * 1024, 'http_response_limit')
-            if response.status == 204 and raw == b'':
-                return None
             return strict_json(raw)
     except urllib.error.HTTPError as exc:
         try:
@@ -226,7 +220,7 @@ class Delivery:
         self.platform = platform
         self.root = Path(directory)
         self.root.mkdir(mode=0o700, parents=True, exist_ok=False)
-        self.api = api or (lambda method, path, body=None: request(method, 'https://api.render.com/v1' + path, os.environ['RENDER_API_KEY'], body, expected=204 if method == 'DELETE' else 200, allow_missing=method == 'GET'))
+        self.api = api or (lambda method, path, body=None: request(method, 'https://api.render.com/v1' + path, os.environ['RENDER_API_KEY'], body))
         self.sleep, self.clock = sleep, clock
         self.started = clock()
         self.before = {}
@@ -379,7 +373,6 @@ class Delivery:
             self.receipt('already-live', {'deployments': {r: self.before[r]['deployId'] for r in ROLES}, 'noMutation': True, 'privateAuthenticatedReadinessVerified': False})
             return
         require(all(self.before[r]['image'] != self.image for r in ROLES), 'partial_previous_rollout')
-        owner_upgrade_stage(self, require, timestamp, strict_json)
         for role in ROLES:
             self.window()
             self.unchanged(role, self.before[role]['image'], self.before[role]['name'])
