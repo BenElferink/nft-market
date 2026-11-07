@@ -11,7 +11,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -47,9 +46,9 @@ func chainSourceFixture(t *testing.T) ([]byte, ledger.Block) {
 
 func TestNativeChainFrameUndoRetainsPostActionAncestor(t *testing.T) {
 	wire, b := chainSourceFixture(t)
-	for _, kind := range []string{"apply", "undo", "reset", "removed-header", "missing-bytes", "unwrapped", "suffix", "missing-tip"} {
+	for _, kind := range []string{"apply", "undo", "reset", "removed-header", "missing-bytes", "unwrapped", "suffix", "missing-tip", "tip-hash-slot", "tip-slot-hash", "reset-tip"} {
 		t.Run(kind, func(t *testing.T) {
-			tip := &Point{Slot: int64(b.SlotNumber()) + 2160, Hash: b.Hash().String()}
+			tip := &Point{Slot: int64(b.SlotNumber()), Hash: b.Hash().String()}
 			f := bridgeFrame{OK: true, Action: "apply", Native: wire, Tip: tip}
 			switch kind {
 			case "undo":
@@ -68,6 +67,13 @@ func TestNativeChainFrameUndoRetainsPostActionAncestor(t *testing.T) {
 				f.Native = append(bytes.Clone(wire), 0)
 			case "missing-tip":
 				f.Tip = nil
+			case "tip-hash-slot":
+				f.Tip.Slot++
+			case "tip-slot-hash":
+				f.Tip.Hash = strings.Repeat("d", 64)
+			case "reset-tip":
+				f.Action = "reset"
+				f.Reset = &Point{Slot: f.Tip.Slot + 1, Hash: f.Tip.Hash}
 			}
 			e, err := decodeNativeFrame(f, "mainnet")
 			if kind != "apply" && kind != "undo" && kind != "reset" {
@@ -136,7 +142,7 @@ func TestNativeAcknowledgementBindsDeliveredProgressAndFence(t *testing.T) {
 
 func TestNativeBridgeFramePreservesOriginalBytes(t *testing.T) {
 	wire, b := chainSourceFixture(t)
-	f := bridgeFrame{OK: true, Action: "apply", Native: wire, Tip: &Point{Slot: int64(b.SlotNumber()) + 2160, Hash: b.Hash().String()}}
+	f := bridgeFrame{OK: true, Action: "apply", Native: wire, Tip: &Point{Slot: int64(b.SlotNumber()), Hash: b.Hash().String()}}
 	raw, err := json.Marshal(f)
 	if err != nil {
 		t.Fatal(err)
@@ -194,14 +200,14 @@ func TestNativeProcessCloseAndIndependentNetworkCheckpointProof(t *testing.T) {
 	wire, b := chainSourceFixture(t)
 	for _, kind := range []string{"valid", "wrong-network", "wrong-intersection", "native-unavailable"} {
 		t.Run(kind, func(t *testing.T) {
-			var proofClosed atomic.Bool
+			proofClosed := make(chan struct{})
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				conn, err := websocket.Accept(w, r, nil)
 				if err != nil {
 					return
 				}
 				defer conn.CloseNow()
-				defer proofClosed.Store(true)
+				defer close(proofClosed)
 				for {
 					_, raw, err := conn.Read(r.Context())
 					if err != nil {
@@ -236,7 +242,7 @@ func TestNativeProcessCloseAndIndependentNetworkCheckpointProof(t *testing.T) {
 				}
 			}))
 			defer server.Close()
-			frame, _ := json.Marshal(bridgeFrame{OK: true, Action: "apply", Native: wire, Tip: &Point{Slot: int64(b.SlotNumber()) + 2160, Hash: b.Hash().String()}})
+			frame, _ := json.Marshal(bridgeFrame{OK: true, Action: "apply", Native: wire, Tip: &Point{Slot: int64(b.SlotNumber()), Hash: b.Hash().String()}})
 			verify := "{\"ok\":true}"
 			if kind == "native-unavailable" {
 				verify = "{\"error\":\"unavailable\"}"
@@ -254,13 +260,25 @@ func TestNativeProcessCloseAndIndependentNetworkCheckpointProof(t *testing.T) {
 				t.Fatal(err)
 			}
 			cp := Checkpoint{Network: "mainnet", WatchHash: strings.Repeat("a", 64), SchemaVersion: evidence.SchemaVersion, Point: &Point{Slot: int64(b.SlotNumber()) - 1, Hash: b.PrevHash().String()}, Height: int64(b.BlockNumber()) - 1, CoveredSlot: 1, Fence: Fence{JobID: "fixture", Token: 1}}
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			// This is a process/protocol test, not a five-second startup SLA.
+			// Allow race-instrumented suite contention around the independent
+			// proof and process launch; Open retains its production process bound.
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer cancel()
 			stream, err := source.Open(ctx, cp)
+			if stream != nil {
+				t.Cleanup(func() {
+					if err := stream.Close(); err != nil {
+						t.Error("close native fixture stream:", err)
+					}
+				})
+			}
 			if kind != "valid" {
 				if err == nil {
-					stream.Close()
 					t.Fatal("invalid/unavailable source admitted")
+				}
+				if kind == "wrong-network" && !errors.Is(err, ErrChainSourceEvidence) {
+					t.Fatal("wrong network rejection:", err)
 				}
 				if kind == "wrong-intersection" && !errors.Is(err, ErrChainCheckpointContradiction) {
 					t.Fatal(err)
@@ -269,6 +287,12 @@ func TestNativeProcessCloseAndIndependentNetworkCheckpointProof(t *testing.T) {
 					t.Fatal(err)
 				}
 				return
+			}
+			if err != nil {
+				t.Fatalf("open valid native fixture: %v (context: %v)", err, ctx.Err())
+			}
+			if stream == nil {
+				t.Fatal("open valid native fixture returned no stream")
 			}
 			event, err := stream.Next(ctx)
 			if err != nil || event.Block == nil || event.Block.Point.Hash != b.Hash().String() {
@@ -288,11 +312,9 @@ func TestNativeProcessCloseAndIndependentNetworkCheckpointProof(t *testing.T) {
 			if err = stream.Acknowledge(ctx, cp); err != nil {
 				t.Fatal(err)
 			}
-			deadline := time.Now().Add(time.Second)
-			for !proofClosed.Load() && time.Now().Before(deadline) {
-				time.Sleep(time.Millisecond)
-			}
-			if !proofClosed.Load() {
+			select {
+			case <-proofClosed:
+			case <-ctx.Done():
 				t.Fatal("independent proof connection retained")
 			}
 		})

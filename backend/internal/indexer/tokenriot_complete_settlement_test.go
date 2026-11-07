@@ -308,7 +308,7 @@ func TestTokenRiotCompleteHistoryCanonicalSQLRollbackReplayAndRawMembership(t *t
 			}
 			tokenRiotHistoryOnlyUpstream(t, e, 131)
 			work := Work{Kind: "spend-tx", Venue: "tokenriot", Address: f.ask.Address, TxHash: source.Spent.TxHash, Match: &source}
-			if _, err = e.DB.Pool.Exec(ctx, `CREATE FUNCTION tr_complete_fail_sale() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'forced Token Riot aggregate rollback'; END $$; CREATE TRIGGER tr_complete_fail_sale BEFORE INSERT ON sales FOR EACH STATEMENT EXECUTE FUNCTION tr_complete_fail_sale()`); err != nil {
+			if _, err = e.DB.Pool.Exec(ctx, `CREATE FUNCTION application.tr_complete_fail_sale() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'forced Token Riot aggregate rollback'; END $$; CREATE TRIGGER tr_complete_fail_sale BEFORE INSERT ON sales FOR EACH STATEMENT EXECUTE FUNCTION application.tr_complete_fail_sale()`); err != nil {
 				t.Fatal(err)
 			}
 			if err = e.Process(ctx, claimWork(t, e, work)); err == nil {
@@ -318,7 +318,7 @@ func TestTokenRiotCompleteHistoryCanonicalSQLRollbackReplayAndRawMembership(t *t
 			if err = e.DB.Pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM sales)+(SELECT count(*) FROM sale_members)+(SELECT count(*) FROM activity)+(SELECT count(*) FROM activity_members)+(SELECT count(*) FROM market_volume_totals WHERE volume_lovelace>0)`).Scan(&count); err != nil || count != 0 {
 				t.Fatal("complete accounting rollback leaked", count, err)
 			}
-			if _, err = e.DB.Pool.Exec(ctx, `DROP TRIGGER tr_complete_fail_sale ON sales; DROP FUNCTION tr_complete_fail_sale()`); err != nil {
+			if _, err = e.DB.Pool.Exec(ctx, `DROP TRIGGER tr_complete_fail_sale ON sales; DROP FUNCTION application.tr_complete_fail_sale()`); err != nil {
 				t.Fatal(err)
 			}
 			for range 2 {

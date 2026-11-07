@@ -14,14 +14,18 @@ import (
 )
 
 func TestInitializedRegistryGateIsSharedByConfigOwnershipAndTransactions(t *testing.T) {
-	for _, mode := range []string{"valid", "no-release", "no-root", "duplicate-root", "root-spent", "wrong-quantity", "wrong-address", "bad-thread", "hashed-root"} {
+	for _, mode := range []string{"valid", "activation-off", "no-release", "no-root", "duplicate-root", "root-spent", "wrong-quantity", "wrong-address", "bad-thread", "hashed-root"} {
 		t.Run(mode, func(t *testing.T) {
 			db := integrationDB(t)
 			f := newOwnershipFixture(t, db, true)
+			f.server.Config.Activation.MarketIsLive = true
 			f.seedCollection()
 			configStatus, ownerStatus, transactionStatus := 200, 200, 400
 			f.mu.Lock()
 			switch mode {
+			case "activation-off":
+				f.server.Config.Activation.MarketIsLive = false
+				transactionStatus = 503
 			case "no-release":
 				f.server.Config.Public.Release = nil
 				ownerStatus = 503

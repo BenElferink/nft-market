@@ -10,7 +10,7 @@ import (
 	"golang.org/x/net/http/httpguts"
 )
 
-// ValidateChainSource keeps the new adapter opt-in. These flags record the
+// ValidateChainSource refuses unqualified native endpoints. These flags record the
 // operator's target-specific capability/metering receipts; defaults never enable
 // a source or assert production qualification.
 func ValidateChainSource(c *Config) error {

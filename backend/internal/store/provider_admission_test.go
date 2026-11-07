@@ -8,22 +8,17 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"github.com/benelferink/nft-market/backend/internal/config"
 )
 
 func admissionFixture(t *testing.T) (*DB, string, AdmissionPort) {
 	t.Helper()
 	db, raw := integrationDB(t)
-	if _, err := db.Migrate(context.Background()); err != nil {
-		t.Fatal(err)
-	}
 	return db, raw, AdmissionPort{Network: "mainnet", Provider: "kupo", ID: strings.Repeat("a", 64)}
 }
 func TestProviderRequestsAreGlobalSlidingAndSurviveRestart(t *testing.T) {
-	db, raw, p := admissionFixture(t)
+	db, _, p := admissionFixture(t)
 	ctx := context.Background()
-	replica, err := Open(ctx, config.Config{DatabaseURL: raw})
+	replica, err := reopenIntegrationDB(ctx, db)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -51,7 +46,7 @@ func TestProviderRequestsAreGlobalSlidingAndSurviveRestart(t *testing.T) {
 	if admitted.Load() != 5 {
 		t.Fatalf("global Free RPS limit: %d", admitted.Load())
 	}
-	restarted, err := Open(ctx, config.Config{DatabaseURL: raw})
+	restarted, err := reopenIntegrationDB(ctx, db)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -130,11 +125,11 @@ func takeSession(t *testing.T, db *DB, r ProviderSessionRequest) ProviderSession
 	return r
 }
 func TestProviderSessionsFenceExpiryCrashAndStaleRelease(t *testing.T) {
-	db, raw, p := admissionFixture(t)
+	db, _, p := admissionFixture(t)
 	ctx := context.Background()
 	first := takeSession(t, db, sessionRequest(p, 1, 0))
 	second := sessionRequest(p, 2, 1)
-	replica, e := Open(ctx, config.Config{DatabaseURL: raw})
+	replica, e := reopenIntegrationDB(ctx, db)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -267,34 +262,7 @@ func TestProviderAdmissionMetricsAreSeparateAndBillingUnknown(t *testing.T) {
 func TestProviderAdmissionServiceRolesCannotRewriteOrRecoverLeases(t *testing.T) {
 	db, _, p := admissionFixture(t)
 	ctx := context.Background()
-	created := []string{}
-	t.Cleanup(func() {
-		if _, e := db.Pool.Exec(ctx, `DROP SCHEMA IF EXISTS console_auth CASCADE; DROP SCHEMA IF EXISTS console_observe CASCADE; DROP SCHEMA public CASCADE; CREATE SCHEMA public`); e != nil {
-			t.Error(e)
-			return
-		}
-		for _, role := range created {
-			if _, e := db.Pool.Exec(ctx, "DROP ROLE "+role); e != nil {
-				t.Error(e)
-			}
-		}
-	})
-	for _, role := range []string{"aggro_api", "aggro_indexer", "aggro_authorizer", "aggro_console_collector"} {
-		var exists bool
-		if e := db.Pool.QueryRow(ctx, `SELECT EXISTS(SELECT FROM pg_roles WHERE rolname=$1)`, role).Scan(&exists); e != nil {
-			t.Fatal(e)
-		}
-		if !exists {
-			if _, e := db.Pool.Exec(ctx, "CREATE ROLE "+role+" NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE"); e != nil {
-				t.Fatal(e)
-			}
-			created = append(created, role)
-		}
-	}
-	if _, e := db.Pool.Exec(ctx, `SELECT provider_admission_reconcile_grants()`); e != nil {
-		t.Fatal(e)
-	}
-	for _, role := range []string{"aggro_api", "aggro_indexer", "aggro_authorizer", "aggro_console_collector"} {
+	for _, role := range []string{"aggro_render_api", "aggro_render_broker", "aggro_render_authorizer", "aggro_render_console"} {
 		conn, e := db.Pool.Acquire(ctx)
 		if e != nil {
 			t.Fatal(e)
@@ -303,16 +271,16 @@ func TestProviderAdmissionServiceRolesCannotRewriteOrRecoverLeases(t *testing.T)
 			conn.Release()
 			t.Fatal(e)
 		}
-		for _, sql := range []string{`UPDATE provider_admission_ports SET lease_owner=''`, `DELETE FROM provider_admission_waiters`, `INSERT INTO provider_session_recoveries VALUES('mainnet','ogmios','invalid',1,'forged','forged',now(),'forged')`, `SELECT provider_session_confirm_terminated('mainnet','ogmios','` + p.ID + `','` + strings.Repeat("b", 32) + `',1,true,'` + strings.Repeat("c", 64) + `')`, `SELECT provider_admission_reconcile_grants()`} {
+		for _, sql := range []string{`UPDATE provider_admission_ports SET lease_owner=''`, `DELETE FROM provider_admission_waiters`, `INSERT INTO provider_session_recoveries VALUES('mainnet','ogmios','invalid',1,'forged','forged',now(),'forged')`, `SELECT provider_session_confirm_terminated('mainnet','ogmios','` + p.ID + `','` + strings.Repeat("b", 32) + `',1,true,'` + strings.Repeat("c", 64) + `')`} {
 			if _, err := conn.Exec(ctx, sql); err == nil {
 				t.Errorf("%s bypassed provider admission role boundary: %s", role, sql)
 			}
 		}
-		if _, e = conn.Exec(ctx, `SELECT * FROM provider_admission_metrics()`); e != nil {
+		if _, e = conn.Exec(ctx, `SELECT * FROM provider_admission_metrics()`); (e == nil) != (role == "aggro_render_broker") {
 			t.Error("read-only redacted metrics denied", role, e)
 		}
 		_, mutation := conn.Exec(ctx, `SELECT * FROM provider_request_reserve('mainnet','kupo','`+p.ID+`',0::smallint,5)`)
-		if (mutation == nil) != (role != "aggro_console_collector") {
+		if (mutation == nil) != (role == "aggro_render_broker") {
 			t.Error("reservation role scope wrong", role, mutation)
 		}
 		conn.Exec(ctx, "RESET ROLE")

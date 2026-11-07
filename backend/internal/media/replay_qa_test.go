@@ -2,6 +2,8 @@ package media
 
 import (
 	"context"
+	"fmt"
+	"github.com/benelferink/nft-market/backend/internal/objectstore"
 	"io"
 	"net/http/httptest"
 	"strings"
@@ -11,7 +13,7 @@ import (
 
 func TestApprovedContentReuseIsScopedByPolicyAndKind(t *testing.T) {
 	db := integrationDB(t)
-	objects := &fakeObjects{generation: 19}
+	objects := &fakeObjects{versionID: "opaque-19"}
 	s := Service{DB: db, Objects: objects, Origin: "https://api.aggro.pro"}
 	b := image("image/png", 100)
 	p := strings.Repeat("a", 56)
@@ -35,37 +37,30 @@ func TestApprovedContentReuseIsScopedByPolicyAndKind(t *testing.T) {
 }
 
 type concurrentObjects struct {
-	mu              sync.Mutex
-	writes, deletes []objectCall
-	barrier         chan struct{}
+	mu      sync.Mutex
+	writes  []objectCall
+	barrier chan struct{}
 }
 
-func (f *concurrentObjects) Write(ctx context.Context, key string, _ []byte, _ string) (int64, error) {
+func (f *concurrentObjects) Write(ctx context.Context, key string, b []byte, _ string) (objectstore.Locator, error) {
 	f.mu.Lock()
-	generation := int64(len(f.writes) + 1)
-	f.writes = append(f.writes, objectCall{key, generation})
+	versionID := fmt.Sprintf("opaque-%d", len(f.writes)+1)
+	f.writes = append(f.writes, objectCall{key, versionID})
 	if len(f.writes) == 2 {
 		close(f.barrier)
 	}
 	f.mu.Unlock()
 	select {
 	case <-f.barrier:
-		return generation, nil
+		return objectstore.Locator{Bucket: "test-media", Key: key, VersionID: versionID, SHA256: hash(b), Size: int64(len(b))}, nil
 	case <-ctx.Done():
-		return 0, ctx.Err()
+		return objectstore.Locator{}, ctx.Err()
 	}
 }
-func (f *concurrentObjects) Read(context.Context, string, int64) (io.ReadCloser, error) {
+func (f *concurrentObjects) Read(context.Context, objectstore.Locator) (io.ReadCloser, error) {
 	panic("unexpected read")
 }
-func (f *concurrentObjects) Delete(_ context.Context, key string, generation int64) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.deletes = append(f.deletes, objectCall{key, generation})
-	return nil
-}
-
-func TestConcurrentContentUploadsKeepOneApprovedGenerationAndCleanOnlyLoser(t *testing.T) {
+func TestConcurrentContentUploadsKeepOneApprovedVersionIDAndRetainBothVersions(t *testing.T) {
 	db := integrationDB(t)
 	objects := &concurrentObjects{barrier: make(chan struct{})}
 	s := Service{DB: db, Objects: objects, Origin: "https://api.aggro.pro"}
@@ -86,19 +81,16 @@ func TestConcurrentContentUploadsKeepOneApprovedGenerationAndCleanOnlyLoser(t *t
 		t.Fatalf("concurrent duplicate results %+v %+v", a, c)
 	}
 	var key string
-	var generation int64
-	if err := db.Pool.QueryRow(ctx, "SELECT object_key,object_generation FROM media").Scan(&key, &generation); err != nil {
+	var versionID string
+	if err := db.Pool.QueryRow(ctx, "SELECT object_key,object_version_id FROM media").Scan(&key, &versionID); err != nil {
 		t.Fatal(err)
 	}
 	objects.mu.Lock()
 	defer objects.mu.Unlock()
-	if len(objects.writes) != 2 || len(objects.deletes) != 1 {
-		t.Fatalf("writes=%v cleanup=%v", objects.writes, objects.deletes)
+	if len(objects.writes) != 2 {
+		t.Fatalf("uploaded versions=%v", objects.writes)
 	}
-	loser := objects.deletes[0]
-	if loser.key == key || loser.generation == generation || loser != objects.writes[0] && loser != objects.writes[1] {
-		t.Fatalf("cleanup did not pin only loser: approved=%s/%d deleted=%v", key, generation, loser)
-	}
+
 }
 
 func TestServeDistinguishesAbsentApprovalFromDatabaseFailure(t *testing.T) {

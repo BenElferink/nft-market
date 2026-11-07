@@ -10,9 +10,6 @@ import (
 func TestActivitySparseUnitsUseIndexAndCombinedFiltersIntersect(t *testing.T) {
 	db, _ := integrationDB(t)
 	ctx := context.Background()
-	if _, err := db.Migrate(ctx); err != nil {
-		t.Fatal(err)
-	}
 	_, err := db.Pool.Exec(ctx, `INSERT INTO activity(chain,id,policy_id,unit,at_ms,kind,body) SELECT 'cardano',i::text,repeat('a',56),repeat('a',56)||lpad(to_hex(i),8,'0'),i,'list',jsonb_build_object('id',i::text,'kind','list','atMs',i,'unit',repeat('a',56)||lpad(to_hex(i),8,'0')) FROM generate_series(1,20000) i`)
 	if err != nil {
 		t.Fatal(err)
@@ -40,9 +37,6 @@ func TestActivitySparseUnitsUseIndexAndCombinedFiltersIntersect(t *testing.T) {
 func TestMarketRollupPreservesCatalogSnapshot(t *testing.T) {
 	db, _ := integrationDB(t)
 	ctx := context.Background()
-	if _, err := db.Migrate(ctx); err != nil {
-		t.Fatal(err)
-	}
 	p := strings.Repeat("a", 56)
 	if err := EnsureCollection(ctx, db.Pool, p); err != nil {
 		t.Fatal(err)

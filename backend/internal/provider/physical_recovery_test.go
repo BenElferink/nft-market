@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/benelferink/nft-market/backend/internal/testdb"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -172,10 +173,7 @@ func TestPhysicalQualificationProcessHelper(t *testing.T) {
 	if err != nil || !config.Loopback(u.Hostname()) || u.Path != "/aggro_go_ci" || u.RawQuery != "" || peerErr != nil || !config.Loopback(peer.Hostname()) || peer.User != nil || peer.RawQuery != "" {
 		t.Fatal("unsafe physical qualification target")
 	}
-	db, err := store.Open(context.Background(), config.Config{DatabaseURL: raw})
-	if err != nil {
-		t.Fatal(err)
-	}
+	db := &store.DB{Pool: testdb.OpenExisting(t)}
 	defer db.Close()
 	client := admittedClient(db, endpoint, 2*time.Second)
 	paused := &pausedPhysicalAdmission{DB: db, resume: make(chan struct{})}
@@ -310,7 +308,7 @@ func seedPhysicalCheckpoint(t *testing.T, db *store.DB) []byte {
 func readPhysicalCheckpoint(t *testing.T, db *store.DB) []byte {
 	t.Helper()
 	var raw []byte
-	if err := db.Pool.QueryRow(context.Background(), `SELECT row_to_json(c) FROM public.chain_history_cursor c WHERE chain='cardano'`).Scan(&raw); err != nil {
+	if err := db.Pool.QueryRow(context.Background(), `SELECT row_to_json(c) FROM operations.chain_history_cursor c WHERE chain='cardano'`).Scan(&raw); err != nil {
 		t.Fatal(err)
 	}
 	return raw

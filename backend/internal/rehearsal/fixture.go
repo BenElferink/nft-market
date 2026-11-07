@@ -2,76 +2,38 @@ package rehearsal
 
 import (
 	"context"
-	"crypto/sha256"
+
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"sort"
-	"strconv"
+
 	"strings"
 	"time"
 
 	"github.com/benelferink/nft-market/backend/internal/archive"
 	"github.com/benelferink/nft-market/backend/internal/evidence"
 	"github.com/benelferink/nft-market/backend/internal/store"
-	"github.com/benelferink/nft-market/backend/migrations"
+
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"golang.org/x/crypto/blake2b"
 )
 
 var invariantQueries = map[string]string{
-	"activity":                   `SELECT to_jsonb(a)::text FROM activity a UNION ALL SELECT to_jsonb(m)::text FROM activity_members m ORDER BY 1`,
-	"books":                      `SELECT jsonb_build_array('listing',id,price_num::text,body)::text FROM listings UNION ALL SELECT jsonb_build_array('offer',id,amount_lovelace,body)::text FROM offers ORDER BY 1`,
-	"memberships":                `SELECT to_jsonb(m)::text FROM market_order_members m ORDER BY to_jsonb(m)::text`,
-	"sales":                      `SELECT to_jsonb(s)::text FROM sales s UNION ALL SELECT to_jsonb(m)::text FROM sale_members m UNION ALL SELECT to_jsonb(v)::text FROM market_volume_totals v ORDER BY 1`,
-	"loyalty":                    `SELECT to_jsonb(p)::text FROM loyalty_programs p UNION ALL SELECT to_jsonb(q)::text FROM loyalty_quotes q UNION ALL SELECT to_jsonb(c)::text FROM loyalty_candidates c UNION ALL SELECT to_jsonb(c)::text FROM loyalty_credits c ORDER BY 1`,
-	"paymentsAndSignedIntent":    `SELECT to_jsonb(s)::text FROM loyalty_sessions s UNION ALL SELECT to_jsonb(p)::text FROM loyalty_payment_receipts p UNION ALL SELECT to_jsonb(c)::text FROM loyalty_payment_challenges c UNION ALL SELECT to_jsonb(a)::text FROM fee_authorizations a ORDER BY 1`,
-	"signedResyncAndCursors":     `SELECT to_jsonb(s)::text FROM signed_write_receipts s UNION ALL SELECT to_jsonb(m)::text FROM market_resync_windows m UNION ALL SELECT to_jsonb(c)::text FROM chain_history_cursor c UNION ALL SELECT to_jsonb(c)::text FROM block_cursors c UNION ALL SELECT to_jsonb(c)::text FROM index_cursors c ORDER BY 1`,
-	"claimsAndWindows":           `SELECT jsonb_build_array(id,queue,payload,idempotency_key,claim_token,locked_until,attempts,finished_at,waiting_datum_hash,waiting_datum_outref)::text FROM indexer_jobs UNION ALL SELECT jsonb_build_array(id,pipeline,pending,body,completed_at)::text FROM work_windows UNION ALL SELECT to_jsonb(w)::text FROM window_completions w ORDER BY 1`,
-	"legacyUnknownAndKnownEmpty": `SELECT jsonb_build_array(transaction_id,transaction_index,reference_inputs,required_extra_signatories,spending_inputs,spending_redeemers,transaction_mint,minting_redeemers,validity_interval,transaction_fee)::text FROM chain_history_transactions ORDER BY transaction_id`,
+	"activity":                `SELECT to_jsonb(a)::text FROM activity a UNION ALL SELECT to_jsonb(m)::text FROM activity_members m ORDER BY 1`,
+	"books":                   `SELECT jsonb_build_array('listing',id,price_num::text,body)::text FROM listings UNION ALL SELECT jsonb_build_array('offer',id,amount_lovelace,body)::text FROM offers ORDER BY 1`,
+	"memberships":             `SELECT to_jsonb(m)::text FROM market_order_members m ORDER BY to_jsonb(m)::text`,
+	"sales":                   `SELECT to_jsonb(s)::text FROM sales s UNION ALL SELECT to_jsonb(m)::text FROM sale_members m UNION ALL SELECT to_jsonb(v)::text FROM market_volume_totals v ORDER BY 1`,
+	"loyalty":                 `SELECT to_jsonb(p)::text FROM loyalty_programs p UNION ALL SELECT to_jsonb(q)::text FROM loyalty_quotes q UNION ALL SELECT to_jsonb(c)::text FROM loyalty_candidates c UNION ALL SELECT to_jsonb(c)::text FROM loyalty_credits c ORDER BY 1`,
+	"paymentsAndSignedIntent": `SELECT to_jsonb(s)::text FROM loyalty_sessions s UNION ALL SELECT to_jsonb(p)::text FROM loyalty_payment_receipts p UNION ALL SELECT to_jsonb(c)::text FROM loyalty_payment_challenges c UNION ALL SELECT to_jsonb(a)::text FROM fee_authorizations a ORDER BY 1`,
+	"signedResyncAndCursors":  `SELECT to_jsonb(s)::text FROM signed_write_receipts s UNION ALL SELECT to_jsonb(m)::text FROM market_resync_windows m UNION ALL SELECT to_jsonb(c)::text FROM chain_history_cursor c UNION ALL SELECT to_jsonb(c)::text FROM block_cursors c UNION ALL SELECT to_jsonb(c)::text FROM index_cursors c ORDER BY 1`,
+	"claimsAndWindows":        `SELECT jsonb_build_array(id,queue,payload,idempotency_key,claim_token,locked_until,attempts,finished_at,waiting_datum_hash,waiting_datum_outref)::text FROM indexer_jobs UNION ALL SELECT jsonb_build_array(id,pipeline,pending,body,completed_at)::text FROM work_windows UNION ALL SELECT to_jsonb(w)::text FROM window_completions w ORDER BY 1`,
+	"unknownAndKnownEmpty":    `SELECT jsonb_build_array(transaction_id,transaction_index,reference_inputs,required_extra_signatories,spending_inputs,spending_redeemers,transaction_mint,minting_redeemers,validity_interval,transaction_fee)::text FROM chain_history_transactions ORDER BY transaction_id`,
 }
 
-// SeedThrough029 is only a fresh-fixture initializer. It executes immutable
-// embedded bytes and records their exact hashes. The actual DB.Migrate runner
-// then proves the additive upgrade and concurrent-index phases on existing data.
-func SeedThrough029(ctx context.Context, p *pgxpool.Pool) error {
-	entries, err := migrations.Files.ReadDir(".")
-	if err != nil {
-		return err
-	}
-	for _, f := range entries {
-		if f.IsDir() || !strings.HasSuffix(f.Name(), ".sql") {
-			continue
-		}
-		n, e := strconv.Atoi(f.Name()[:3])
-		if e != nil || n > 29 {
-			continue
-		}
-		body, e := migrations.Files.ReadFile(f.Name())
-		if e != nil {
-			return e
-		}
-		sum := sha256.Sum256(body)
-		tx, e := p.Begin(ctx)
-		if e != nil {
-			return e
-		}
-		_, e = tx.Exec(ctx, string(body))
-		if e == nil {
-			_, e = tx.Exec(ctx, `INSERT INTO schema_migrations(id,checksum) VALUES($1,$2)`, strings.TrimSuffix(f.Name(), ".sql"), hex.EncodeToString(sum[:]))
-		}
-		if e != nil {
-			tx.Rollback(ctx)
-			return fmt.Errorf("initial phase %s: %w", f.Name(), e)
-		}
-		if e = tx.Commit(ctx); e != nil {
-			return e
-		}
-	}
-	return seedApplication(ctx, p)
-}
-func seedApplication(ctx context.Context, p *pgxpool.Pool) error {
+// Seed installs a bounded economic and recovery cohort in an already fresh baseline.
+func Seed(ctx context.Context, p *pgxpool.Pool) error {
 	policy, other, pay := strings.Repeat("a", 56), strings.Repeat("b", 56), strings.Repeat("c", 56)
 	hash := strings.Repeat("d", 64)
 	block := strings.Repeat("e", 64)
@@ -173,26 +135,6 @@ func seedSQLObserver(ctx context.Context, p *pgxpool.Pool) error {
 	return err
 }
 
-func legacyDigests(ctx context.Context, p *pgxpool.Pool) (map[string]Digest, error) {
-	r := map[string]Digest{}
-	for n, q := range invariantQueries {
-		d, e := fingerprint(ctx, p, q)
-		if e != nil {
-			return nil, e
-		}
-		r[n] = d
-	}
-	return r, nil
-}
-func sameLegacy(a, b map[string]Digest) error {
-	for n, d := range a {
-		if other, ok := b[n]; !ok || d != other {
-			return fmt.Errorf("additive upgrade changed %s", n)
-		}
-	}
-	return nil
-}
-
 type originalCase struct {
 	kind evidence.Kind
 	raw  []byte
@@ -254,7 +196,7 @@ func seedArchive(ctx context.Context, db *store.DB, objects *FileObjects) error 
 		}
 	}
 	// A pinned original transaction component retains its complete dependency
-	// identity while older cold datum packs continue to use their old generations.
+	// identity while older cold datum packs continue to use their opaque versions.
 	if e := db.WithTx(ctx, func(tx pgx.Tx) error {
 		if e := a.Depend(ctx, tx, ids[2], ids[3]); e != nil {
 			return e

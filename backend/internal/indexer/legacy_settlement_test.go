@@ -549,7 +549,7 @@ func TestLegacyQualifiedSyntheticProjectionRollback(t *testing.T) {
 			e := integrationEngine(t)
 			ctx := context.Background()
 			source, _, _ := legacySettlementHistory(t, e, form.profile, form.kind)
-			if _, err := e.DB.Pool.Exec(ctx, `CREATE FUNCTION nft175_fail_sale() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'forced sale rollback'; END $$; CREATE TRIGGER nft175_fail_sale BEFORE INSERT ON sales FOR EACH STATEMENT EXECUTE FUNCTION nft175_fail_sale()`); err != nil {
+			if _, err := e.DB.Pool.Exec(ctx, `CREATE FUNCTION application.nft175_fail_sale() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'forced sale rollback'; END $$; CREATE TRIGGER nft175_fail_sale BEFORE INSERT ON sales FOR EACH STATEMENT EXECUTE FUNCTION application.nft175_fail_sale()`); err != nil {
 				t.Fatal(err)
 			}
 			job := claimWork(t, e, Work{Kind: "spend-tx", Address: source.Address, Venue: e.Venues[0].Venue, TxHash: source.Spent.TxHash, Match: &source})
@@ -560,7 +560,7 @@ func TestLegacyQualifiedSyntheticProjectionRollback(t *testing.T) {
 			if err := e.DB.Pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM sales)+(SELECT count(*) FROM activity)+(SELECT count(*) FROM market_volume_totals WHERE volume_lovelace>0)`).Scan(&count); err != nil || count != 0 {
 				t.Fatal("partial legacy sale/activity/volume survived rollback", count, err)
 			}
-			if _, err := e.DB.Pool.Exec(ctx, `DROP TRIGGER nft175_fail_sale ON sales; DROP FUNCTION nft175_fail_sale()`); err != nil {
+			if _, err := e.DB.Pool.Exec(ctx, `DROP TRIGGER nft175_fail_sale ON sales; DROP FUNCTION application.nft175_fail_sale()`); err != nil {
 				t.Fatal(err)
 			}
 			if err := e.Process(ctx, job); err != nil {

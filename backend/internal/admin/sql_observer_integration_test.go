@@ -44,7 +44,7 @@ func TestSQLObserverConcurrentWorkersAndRestartPreserveDueTimes(t *testing.T) {
 	start := make(chan struct{})
 	failures := make(chan error, 16)
 	for i := 1; i <= 16; i++ {
-		collector := diagnosticRoleDB(t, db, "aggro_console_collector")
+		collector := diagnosticRoleDB(t, db, "aggro_render_broker")
 		workers.Add(1)
 		go func(owner string) {
 			defer workers.Done()
@@ -77,7 +77,7 @@ func TestSQLObserverConcurrentWorkersAndRestartPreserveDueTimes(t *testing.T) {
 	if _, err := db.Pool.Exec(ctx, `UPDATE console_observe.sql_observer SET lease_until=clock_timestamp()-interval '1 second'`); err != nil {
 		t.Fatal(err)
 	}
-	collector := diagnosticRoleDB(t, db, "aggro_console_collector")
+	collector := diagnosticRoleDB(t, db, "aggro_render_broker")
 	next := observerLeaseForTest(t, collector, observerOwner(99))
 	if next.fence <= before.fence {
 		t.Fatal("takeover reused fence")
@@ -97,7 +97,7 @@ func TestSQLObserverConcurrentWorkersAndRestartPreserveDueTimes(t *testing.T) {
 
 func TestSQLObserverStalePublicationAndExpiredTransactionRollBack(t *testing.T) {
 	db := adminIntegrationDB(t)
-	collector := diagnosticRoleDB(t, db, "aggro_console_collector")
+	collector := diagnosticRoleDB(t, db, "aggro_render_broker")
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	old := observerLeaseForTest(t, collector, observerOwner(1))
@@ -151,7 +151,7 @@ func TestSQLObserverStalePublicationAndExpiredTransactionRollBack(t *testing.T) 
 
 func TestSQLObserverCancellationAndFailedSourceKeepLastGoodClock(t *testing.T) {
 	db := adminIntegrationDB(t)
-	collector := diagnosticRoleDB(t, db, "aggro_console_collector")
+	collector := diagnosticRoleDB(t, db, "aggro_render_broker")
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	var calls atomic.Int32
@@ -209,21 +209,21 @@ func TestSQLObserverCancellationAndFailedSourceKeepLastGoodClock(t *testing.T) {
 
 func TestSQLObserverCleanupBatchesResumeAndPreserveValidHistory(t *testing.T) {
 	db := adminIntegrationDB(t)
-	collector := diagnosticRoleDB(t, db, "aggro_console_collector")
+	collector := diagnosticRoleDB(t, db, "aggro_render_broker")
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
 	var calls atomic.Int32
 	if err := runSQLObserverPass(ctx, collector, observerOwner(1), observerFixtureSample(&calls)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Pool.Exec(ctx, `INSERT INTO console_observe.history(section,sampled_at,data)
- SELECT 'kubernetes',date_trunc('minute',now())-interval '10078 minutes'+g*interval '1 minute','{"keep":true}'::jsonb FROM generate_series(0,10083)g;
+	if _, err := db.Pool.Exec(ctx, `DELETE FROM console_observe.history; INSERT INTO console_observe.history(section,sampled_at,data)
+ SELECT 'database',date_trunc('minute',now())-interval '10078 minutes'+g*interval '1 minute','{"keep":true}'::jsonb FROM generate_series(0,10083)g;
  INSERT INTO console_observe.history(section,sampled_at,data)
- SELECT 'backups',date_trunc('minute',now())-g*interval '1 minute','{"sentinel":true}'::jsonb FROM generate_series(0,9)g;
+ SELECT 'pipeline',date_trunc('minute',now())-g*interval '1 minute','{"sentinel":true}'::jsonb FROM generate_series(0,9)g;
  INSERT INTO console_observe.history(section,sampled_at,data)
- SELECT 'exporter',date_trunc('minute',now())-interval '8 days'-g*interval '1 minute','{}'::jsonb FROM generate_series(0,1799)g;
+ SELECT 'databaseActivity',date_trunc('minute',now())-interval '8 days'-g*interval '1 minute','{}'::jsonb FROM generate_series(0,1799)g;
  INSERT INTO console_observe.history(section,sampled_at,data)
- SELECT 'exporter',date_trunc('minute',now())+interval '1 day'+g*interval '1 minute','{}'::jsonb FROM generate_series(0,699)g;`); err != nil {
+ SELECT 'databaseActivity',date_trunc('minute',now())+interval '1 day'+g*interval '1 minute','{}'::jsonb FROM generate_series(0,699)g;`); err != nil {
 		t.Fatal(err)
 	}
 	var totalDeleted int64
@@ -276,30 +276,30 @@ func TestSQLObserverCleanupBatchesResumeAndPreserveValidHistory(t *testing.T) {
 	if calls.Load() != 5 {
 		t.Fatal("cleanup starved due samples or duplicated idle work", calls.Load())
 	}
-	var keep, backups, bad int
-	if err := db.Pool.QueryRow(ctx, `SELECT count(*) FROM console_observe.history WHERE section='kubernetes' AND data='{"keep":true}'`).Scan(&keep); err != nil || keep != 10080 {
+	var keep, sentinel, bad int
+	if err := db.Pool.QueryRow(ctx, `SELECT count(*) FROM console_observe.history WHERE section='database' AND data='{"keep":true}'`).Scan(&keep); err != nil || keep != 10080 {
 		t.Fatal("valid newest samples lost", keep, err)
 	}
-	if err := db.Pool.QueryRow(ctx, `SELECT count(*) FROM console_observe.history WHERE section='backups' AND data='{"sentinel":true}'`).Scan(&backups); err != nil || backups != 10 {
-		t.Fatal("valid other section lost", backups, err)
+	if err := db.Pool.QueryRow(ctx, `SELECT count(*) FROM console_observe.history WHERE section='pipeline' AND data='{"sentinel":true}'`).Scan(&sentinel); err != nil || sentinel != 10 {
+		t.Fatal("valid other section lost", sentinel, err)
 	}
 	if err := db.Pool.QueryRow(ctx, `SELECT count(*) FROM console_observe.history WHERE sampled_at<now()-interval '7 days' OR sampled_at>now()+interval '5 minutes'`).Scan(&bad); err != nil || bad != 0 {
 		t.Fatal("expired/future backlog remains", bad, err)
 	}
 	var old int
-	if err := db.Pool.QueryRow(ctx, `SELECT count(*) FROM console_observe.history WHERE section='kubernetes' AND sampled_at<date_trunc('minute',now())-interval '10074 minutes'`).Scan(&old); err != nil || old != 0 {
+	if err := db.Pool.QueryRow(ctx, `SELECT count(*) FROM console_observe.history WHERE section='database' AND sampled_at<date_trunc('minute',now())-interval '10074 minutes'`).Scan(&old); err != nil || old != 0 {
 		t.Fatal("over-cap cleanup removed newest rather than oldest", old, err)
 	}
 }
 
 func TestSQLObserverExpiredCleanupRollsBack(t *testing.T) {
 	db := adminIntegrationDB(t)
-	collector := diagnosticRoleDB(t, db, "aggro_console_collector")
+	collector := diagnosticRoleDB(t, db, "aggro_render_broker")
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	lease := observerLeaseForTest(t, collector, observerOwner(1))
 	if _, err := db.Pool.Exec(ctx, `INSERT INTO console_observe.history(section,sampled_at,data)
- SELECT 'exporter',date_trunc('minute',now())-interval '8 days'-g*interval '1 minute','{}'::jsonb FROM generate_series(0,599)g;
+ SELECT 'database',date_trunc('minute',now())-interval '8 days'-g*interval '1 minute','{}'::jsonb FROM generate_series(0,599)g;
  UPDATE console_observe.sql_observer SET lease_until=clock_timestamp()+interval '100 milliseconds'`); err != nil {
 		t.Fatal(err)
 	}
@@ -333,29 +333,9 @@ func TestSQLObserverExpiredCleanupRollsBack(t *testing.T) {
 	}
 }
 
-func TestSQLObserverLateRoleGrantAndWebIsolation(t *testing.T) {
-	db := adminIntegrationDB(t)
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-	defer cancel()
-	if _, err := db.Pool.Exec(ctx, `DROP OWNED BY aggro_console_collector;DROP ROLE aggro_console_collector;
- CREATE ROLE aggro_console_collector NOSUPERUSER NOCREATEDB NOCREATEROLE;
- SELECT console_observe.reconcile_grants()`); err != nil {
-		t.Fatal(err)
-	}
-	collector := diagnosticRoleDB(t, db, "aggro_console_collector")
-	observerLeaseForTest(t, collector, observerOwner(1))
-	for _, query := range []string{`SELECT * FROM console_auth.sessions`, `UPDATE public.indexer_jobs SET attempts=0`, `DELETE FROM console_observe.sql_observer`, `SELECT console_observe.reconcile_grants()`} {
-		diagnosticDenied(t, collector, query)
-	}
-	web := diagnosticRoleDB(t, db, "aggro_console_web")
-	for _, query := range []string{`SELECT * FROM console_observe.sql_observer`, `UPDATE console_observe.sql_observer SET fence=fence+1`, `INSERT INTO console_observe.sql_observer(owner,fence,lease_until) VALUES(repeat('a',64),1,clock_timestamp())`} {
-		diagnosticDenied(t, web, query)
-	}
-}
-
 func TestSQLObserverCoordinationFailureHoldsWithoutStoppingCollector(t *testing.T) {
 	db := adminIntegrationDB(t)
-	collector := diagnosticRoleDB(t, db, "aggro_console_collector")
+	collector := diagnosticRoleDB(t, db, "aggro_render_broker")
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	if _, err := db.Pool.Exec(ctx, `ALTER TABLE console_observe.sql_observer RENAME TO held_sql_observer`); err != nil {
@@ -396,23 +376,22 @@ func TestSQLObserverCoordinationFailureHoldsWithoutStoppingCollector(t *testing.
 	}
 }
 
-func TestSQLObserverLegacyAndManagedProfilesShareOwnership(t *testing.T) {
+func TestSQLObserverBrokerRevisionsShareOwnership(t *testing.T) {
 	db := adminIntegrationDB(t)
-	t.Setenv("KUBERNETES_SERVICE_HOST", "")
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	if _, err := db.Pool.Exec(ctx, `CREATE TABLE console_observe.test_publications(section text NOT NULL);
- GRANT INSERT ON console_observe.test_publications TO aggro_console_collector;
+ GRANT INSERT ON console_observe.test_publications TO aggro_render_broker;
  CREATE FUNCTION console_observe.test_record_publication() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
  INSERT INTO console_observe.test_publications(section) VALUES(NEW.section);RETURN NEW;END $$;
  CREATE TRIGGER test_publication AFTER INSERT OR UPDATE ON console_observe.snapshots FOR EACH ROW EXECUTE FUNCTION console_observe.test_record_publication()`); err != nil {
 		t.Fatal(err)
 	}
 	done := make(chan error, 2)
-	legacy := diagnosticRoleDB(t, db, "aggro_console_collector")
-	managed := diagnosticRoleDB(t, db, "aggro_console_collector")
-	go func() { done <- RunCollector(ctx, legacy) }()
-	go func() { done <- RunSQLCollector(ctx, managed) }()
+	first := diagnosticRoleDB(t, db, "aggro_render_broker")
+	second := diagnosticRoleDB(t, db, "aggro_render_broker")
+	go func() { done <- RunSQLCollector(ctx, first) }()
+	go func() { done <- RunSQLCollector(ctx, second) }()
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		var count int
@@ -445,23 +424,20 @@ func TestSQLObserverTaskFailureDoesNotStarveOtherWork(t *testing.T) {
 	for _, failure := range []string{"source-payload", "history-payload"} {
 		t.Run(failure, func(t *testing.T) {
 			db := adminIntegrationDB(t)
-			collector := diagnosticRoleDB(t, db, "aggro_console_collector")
+			collector := diagnosticRoleDB(t, db, "aggro_render_broker")
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 			defer cancel()
 			if _, err := db.Pool.Exec(ctx, `INSERT INTO console_observe.history(section,sampled_at,data)
-   SELECT 'exporter',date_trunc('minute',now())-interval '8 days'-g*interval '1 minute','{}'::jsonb FROM generate_series(0,649)g`); err != nil {
+   SELECT 'database',date_trunc('minute',now())-interval '8 days'-g*interval '1 minute','{}'::jsonb FROM generate_series(0,649)g`); err != nil {
 				t.Fatal(err)
-			}
-			if failure == "history-payload" {
-				if _, err := db.Pool.Exec(ctx, `INSERT INTO console_observe.snapshots(section,source,status,sampled_at,last_success_at,interval_seconds,data)
-    VALUES('kubernetes','fixture','ok',clock_timestamp(),clock_timestamp(),30,'[]')`); err != nil {
-					t.Fatal(err)
-				}
 			}
 			sample := func(_ context.Context, _ *store.DB, section string) sqlObservation {
 				value := sqlObservation{source: "fixture", status: "ok", data: map[string]any{"ready": 1}}
 				if failure == "source-payload" && section == "pipeline" {
 					value.data = make(chan struct{})
+				}
+				if failure == "history-payload" && section == "pipeline" {
+					value.data = []any{}
 				}
 				return value
 			}

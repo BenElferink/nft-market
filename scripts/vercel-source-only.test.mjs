@@ -22,7 +22,7 @@ const evidence = (changes = {}) => ({ head, clean: true, config: structuredClone
 const fingerprint = (entries = tree, config = policy) => fingerprintTree(entries, config).fingerprint;
 
 for (const path of [
-  "apps/console/src/App.tsx", "apps/console/package.json", "docs/runbook.md", "deploy/gke/cron.yaml",
+  "apps/console/src/App.tsx", "apps/console/package.json", "docs/runbook.md", "deploy/render/entrypoint.sh",
   "backend/main.go", "backend/internal/admin/server.go", "backend/migrations/040_console_periodic.sql",
   "backend/console.openapi.json", "scripts/vercel-source-only.mjs", "scripts/vercel-source-only.test.mjs",
 ]) test(`only approved source input is excluded: ${path}`, () => assert.equal(excludedInput(path), true));

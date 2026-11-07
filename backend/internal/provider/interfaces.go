@@ -83,8 +83,9 @@ type OriginalBlock struct {
 
 // On backward events RollbackTo is the RETAINED ancestor (nil means origin),
 // never the header of a removed block. The Adder adapter translates Undo/Reset
-// distinctly and preserves the independent current chain tip. A rollback across committed
-// evidence freezes affected work for explicit recovery; no silent SQL rewind.
+// distinctly and preserves the source post-action Tip, which can be a historical
+// cursor. The independent stability head is proved separately. A rollback across
+// committed evidence freezes affected work for explicit recovery; no silent SQL rewind.
 type ChainEvent struct {
 	Direction  ChainDirection
 	Block      *OriginalBlock

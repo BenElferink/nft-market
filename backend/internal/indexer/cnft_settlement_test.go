@@ -451,7 +451,7 @@ func TestCNFTHistoricalProjectionRollbackAndRetry(t *testing.T) {
 	ctx := context.Background()
 	source, _, _, _ := cnftHistoryFixture(t, e, "mixed", nil)
 	tokenRiotHistoryOnlyUpstream(t, e, 100_000_200)
-	if _, err := e.DB.Pool.Exec(ctx, `CREATE FUNCTION cnft_fail_sale() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'CNFT forced projection rollback'; END $$; CREATE TRIGGER cnft_fail_sale BEFORE INSERT ON sales FOR EACH STATEMENT EXECUTE FUNCTION cnft_fail_sale()`); err != nil {
+	if _, err := e.DB.Pool.Exec(ctx, `CREATE FUNCTION application.cnft_fail_sale() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'CNFT forced projection rollback'; END $$; CREATE TRIGGER cnft_fail_sale BEFORE INSERT ON sales FOR EACH STATEMENT EXECUTE FUNCTION application.cnft_fail_sale()`); err != nil {
 		t.Fatal(err)
 	}
 	job := claimWork(t, e, Work{Kind: "spend-tx", Venue: "cnftio", Address: source.Address, TxHash: source.Spent.TxHash, Match: &source})
@@ -462,7 +462,7 @@ func TestCNFTHistoricalProjectionRollbackAndRetry(t *testing.T) {
 	if err := e.DB.Pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM sales)+(SELECT count(*) FROM activity)+(SELECT count(*) FROM market_volume_totals WHERE volume_lovelace>0)`).Scan(&count); err != nil || count != 0 {
 		t.Fatal("partial CNFT accounting escaped rollback", count, err)
 	}
-	if _, err := e.DB.Pool.Exec(ctx, `DROP TRIGGER cnft_fail_sale ON sales; DROP FUNCTION cnft_fail_sale()`); err != nil {
+	if _, err := e.DB.Pool.Exec(ctx, `DROP TRIGGER cnft_fail_sale ON sales; DROP FUNCTION application.cnft_fail_sale()`); err != nil {
 		t.Fatal(err)
 	}
 	if err := e.Process(ctx, job); err != nil {
@@ -482,11 +482,8 @@ func TestCNFTHistoryRetentionAtomicRollbackAndNoBackfill(t *testing.T) {
 	if err := e.DB.Pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM chain_history_outputs WHERE address=$1),(SELECT count(*) FROM chain_history_datums WHERE hash IN (SELECT body->>'datum_hash' FROM chain_history_outputs WHERE address=$1))`, cnftScriptAddressForIndexer(cardano.CNFTExchangerHash)).Scan(&dependencies, &preimages); err != nil || dependencies != 2 || preimages != 2 {
 		t.Fatal("Exchanger protocol dependencies omitted", dependencies, preimages, err)
 	}
-	// Re-running migrations must preserve old NULL rows; no live inference/backfill.
+	// Unavailable historical evidence remains NULL; no live inference/backfill.
 	if _, err := e.DB.Pool.Exec(ctx, `UPDATE chain_history_transactions SET transaction_mint=NULL,minting_redeemers=NULL,validity_interval=NULL WHERE transaction_id=$1`, source.Spent.TxHash); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := e.DB.Migrate(ctx); err != nil {
 		t.Fatal(err)
 	}
 	var unavailable bool

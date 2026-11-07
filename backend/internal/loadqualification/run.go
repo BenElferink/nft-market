@@ -373,12 +373,8 @@ func queueWork(ctx context.Context, q queue.Queue) (int, error) {
 	return QueueJobs, nil
 }
 
-func Run(parent context.Context, raw string) (r Report) {
-	return RunFixture(parent, raw, SmokeFixture)
-}
-
-func RunFixture(parent context.Context, raw string, name Fixture) (r Report) {
-	r = Report{SchemaVersion: 1, Kind: "local-sql-api-load-smoke", StartedAt: time.Now().UTC(), Build: BuildInfo(), Limits: HardLimits(), FixtureScope: "fixed synthetic local dataset; not production/full-index size, Cloud Run or Cloud SQL hardware", MissingMetrics: MissingMetrics(), LocalSLO: map[string]string{}, LocalSQL: sqlScope()}
+func RunFixture(parent context.Context, owner *pgxpool.Pool, name Fixture) (r Report) {
+	r = Report{SchemaVersion: 1, Kind: "local-sql-api-load-smoke", StartedAt: time.Now().UTC(), Build: BuildInfo(), Limits: HardLimits(), FixtureScope: "fixed synthetic local dataset; not production/full-index size, Render hardware", MissingMetrics: MissingMetrics(), LocalSLO: map[string]string{}, LocalSQL: sqlScope()}
 	defer func() { r.CompletedAt = time.Now().UTC() }()
 	fail := func(code string) Report { r.FailureCode = code; return r }
 	spec, err := specification(name)
@@ -394,22 +390,11 @@ func RunFixture(parent context.Context, raw string, name Fixture) (r Report) {
 	r.Limits, _ = LimitsForFixture(name)
 	ctx, cancel := context.WithTimeout(parent, time.Duration(r.Limits.TotalSeconds)*time.Second)
 	defer cancel()
-	if _, err := rehearsal.LocalURL(raw); err != nil {
-		return fail("unsafe_database_url")
+	if owner == nil {
+		return fail("disposable_database_required")
 	}
-	if err := rehearsal.Bootstrap(ctx, raw); err != nil {
-		return fail("fresh_cluster_bootstrap_failed")
-	}
-	owner, err := localPool(ctx, raw, "aggro_migrator", 1)
-	if err != nil {
-		return fail("migration_pool_failed")
-	}
-	defer owner.Close()
-	if err = rehearsal.SeedThrough029(ctx, owner); err != nil {
+	if err = rehearsal.Seed(ctx, owner); err != nil {
 		return fail("original_fixture_failed")
-	}
-	if _, err = (&store.DB{Pool: owner}).Migrate(ctx); err != nil {
-		return fail("additive_migrations_failed")
 	}
 	wallets, err := seedFixtureRows(ctx, owner, spec)
 	if err != nil {
@@ -438,10 +423,6 @@ func RunFixture(parent context.Context, raw string, name Fixture) (r Report) {
 		return fail("original_claim_guards_failed")
 	}
 	r.OriginalClaimGuardsTested = true
-	r.Migrations, err = rehearsal.Inventory()
-	if err != nil {
-		return fail("migration_inventory_failed")
-	}
 	before, err := rehearsal.Capture(ctx, owner)
 	if err != nil {
 		return fail("fixture_digest_failed")
@@ -458,9 +439,9 @@ func RunFixture(parent context.Context, raw string, name Fixture) (r Report) {
 	var apiPool *pgxpool.Pool
 	if mixed != nil {
 		profiler = NewQueryProfiler()
-		apiPool, err = localPoolWithTracer(ctx, raw, "aggro_api", 2, profiler)
+		apiPool, err = localPoolWithTracer(ctx, owner, "aggro_render_api", 2, profiler)
 	} else {
-		apiPool, err = localPool(ctx, raw, "aggro_api", 2)
+		apiPool, err = localPool(ctx, owner, "aggro_render_api", 2)
 	}
 	if err != nil {
 		return fail("api_pool_failed")
@@ -471,7 +452,7 @@ func RunFixture(parent context.Context, raw string, name Fixture) (r Report) {
 			r.ActualAPISQLProfile = profiler.Snapshot()
 		}
 	}()
-	jobPool, err := localPool(ctx, raw, "aggro_indexer", 1)
+	jobPool, err := localPool(ctx, owner, "aggro_render_broker", 1)
 	if err != nil {
 		return fail("queue_pool_failed")
 	}

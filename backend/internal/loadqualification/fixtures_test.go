@@ -148,7 +148,7 @@ func TestFixedFixtureEnumsAndNativeBoundaries(t *testing.T) {
 		if _, err := ProfileMapForFixture(nil, false, Fixture(input)); err == nil {
 			t.Fatal("invalid profile fixture accepted")
 		}
-		r := RunFixture(context.Background(), "secret-never-log", Fixture(input))
+		r := RunFixture(context.Background(), nil, Fixture(input))
 		body, _ := json.Marshal(r)
 		if r.LocalExecutionPassed || r.FailureCode != "unknown_fixture" || r.FixtureName != "" || strings.Contains(string(body), "secret-never-log") || strings.Contains(string(body), "provider-secret-sentinel") {
 			t.Fatal("invalid enum reached a database or leaked input")
@@ -157,7 +157,7 @@ func TestFixedFixtureEnumsAndNativeBoundaries(t *testing.T) {
 	for _, name := range []Fixture{SmokeFixture, VolumeFixture, SkewedFixture} {
 		m, err := ProfileMapForFixture(nil, false, name)
 		limits, _ := LimitsForFixture(name)
-		if err != nil || m.LocalFixtureName != name || m.Plan.Limits != limits || m.ControllerPublication != nil {
+		if err != nil || m.LocalFixtureName != name || m.Plan.Limits != limits {
 			t.Fatal("selected fixture limits not bound to profile map")
 		}
 		for _, profile := range m.Profiles {

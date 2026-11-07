@@ -437,7 +437,7 @@ func TestJPGV2PairProjectionRollbackAndRetry(t *testing.T) {
 	ctx := context.Background()
 	ask, _, _ := jpgPairFixture(t, e, false, false)
 	jpgPairHistoryOnly(t, e)
-	if _, err := e.DB.Pool.Exec(ctx, `CREATE FUNCTION nft173_fail_sale() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'forced pair rollback'; END $$; CREATE TRIGGER nft173_fail_sale BEFORE INSERT ON sales FOR EACH STATEMENT EXECUTE FUNCTION nft173_fail_sale()`); err != nil {
+	if _, err := e.DB.Pool.Exec(ctx, `CREATE FUNCTION application.nft173_fail_sale() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'forced pair rollback'; END $$; CREATE TRIGGER nft173_fail_sale BEFORE INSERT ON sales FOR EACH STATEMENT EXECUTE FUNCTION application.nft173_fail_sale()`); err != nil {
 		t.Fatal(err)
 	}
 	job := claimWork(t, e, Work{Kind: "spend-tx", Venue: "jpg-v2", Address: ask.Address, TxHash: ask.Spent.TxHash, Match: &ask})
@@ -448,7 +448,7 @@ func TestJPGV2PairProjectionRollbackAndRetry(t *testing.T) {
 	if err := e.DB.Pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM sales)+(SELECT count(*) FROM activity)+(SELECT count(*) FROM market_volume_totals WHERE volume_lovelace>0)`).Scan(&count); err != nil || count != 0 {
 		t.Fatal("failed pair projection leaked records", count, err)
 	}
-	if _, err := e.DB.Pool.Exec(ctx, `DROP TRIGGER nft173_fail_sale ON sales; DROP FUNCTION nft173_fail_sale()`); err != nil {
+	if _, err := e.DB.Pool.Exec(ctx, `DROP TRIGGER nft173_fail_sale ON sales; DROP FUNCTION application.nft173_fail_sale()`); err != nil {
 		t.Fatal(err)
 	}
 	if err := e.Process(ctx, job); err != nil {
@@ -581,7 +581,7 @@ func TestJPGV2PairMinimumProjectionRollbackAndRetry(t *testing.T) {
 	ctx := context.Background()
 	ask, _, _ := jpgOfferHistoryFixtureTerms(t, e, false, false, true, true, 5_500_000, true, false)
 	jpgPairHistoryOnly(t, e)
-	if _, err := e.DB.Pool.Exec(ctx, `CREATE FUNCTION jpg_min_fail_sale() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'forced minimum pair rollback'; END $$; CREATE TRIGGER jpg_min_fail_sale BEFORE INSERT ON sales FOR EACH STATEMENT EXECUTE FUNCTION jpg_min_fail_sale()`); err != nil {
+	if _, err := e.DB.Pool.Exec(ctx, `CREATE FUNCTION application.jpg_min_fail_sale() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'forced minimum pair rollback'; END $$; CREATE TRIGGER jpg_min_fail_sale BEFORE INSERT ON sales FOR EACH STATEMENT EXECUTE FUNCTION application.jpg_min_fail_sale()`); err != nil {
 		t.Fatal(err)
 	}
 	job := claimWork(t, e, Work{Kind: "spend-tx", Venue: "jpg-v2", Address: ask.Address, TxHash: ask.Spent.TxHash, Match: &ask})
@@ -592,7 +592,7 @@ func TestJPGV2PairMinimumProjectionRollbackAndRetry(t *testing.T) {
 	if err := e.DB.Pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM sales)+(SELECT count(*) FROM activity)+(SELECT count(*) FROM market_volume_totals WHERE volume_lovelace>0)`).Scan(&count); err != nil || count != 0 {
 		t.Fatal("partial minimum accounting escaped rollback", count, err)
 	}
-	if _, err := e.DB.Pool.Exec(ctx, `DROP TRIGGER jpg_min_fail_sale ON sales; DROP FUNCTION jpg_min_fail_sale()`); err != nil {
+	if _, err := e.DB.Pool.Exec(ctx, `DROP TRIGGER jpg_min_fail_sale ON sales; DROP FUNCTION application.jpg_min_fail_sale()`); err != nil {
 		t.Fatal(err)
 	}
 	if err := e.Process(ctx, job); err != nil {

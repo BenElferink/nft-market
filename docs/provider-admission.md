@@ -88,8 +88,8 @@ rotation and secure handling before a future paid transition.
 
 SQL expiry invalidates the previous owner's logical turn. It cannot prove that a
 frozen process or partitioned host's remote socket or provider accounting closed.
-Migration `041_provider_session_recovery.sql` makes **Ogmios logical ownership
-recovery automatic** while preserving that distinction. Apply it before running
+The fresh PostgreSQL 18 baseline makes **Ogmios logical ownership
+recovery automatic** while preserving that distinction. Bootstrap it before running
 the new source; missing or denied recovery routines fail before provider I/O.
 
 After the usable deadline and reconnect grace, the shared port row admits one
@@ -146,14 +146,13 @@ fallback, deployment, source shutdown or cutover is authorized by this runbook.
 
 ## Metrics and permissions
 
-Migration `030_provider_admission.sql` adds port state, bounded waiter state,
-owner-confirmed recovery receipts and fixed SQL routines. Additive migration041
-adds automatic Ogmios recovery episodes/attempts and guarded compatibility
-wrappers; the030 bytes remain unchanged. API/indexer/authorizer and the existing
-scoped operator receive only the fixed recovery routine executions they need;
-the collector receives only redacted recovery metrics execution. An owner can
-run `provider_admission_reconcile_grants()` after pre-existing runtime roles are
-created. `backend console-grants` includes this reconciliation.
+The fresh PostgreSQL 18 baseline installs port state, bounded waiter state,
+owner-confirmed recovery receipts, automatic Ogmios recovery episodes/attempts
+and fixed SQL routines. Its grants restrict each Render role to the operations
+it needs; the console receives only redacted recovery metrics execution.
+The owner bootstrap installs the schema and grants together. Runtime startup
+verifies the baseline identity and checksum and cannot repair grants or replay
+the retired migrations. See [database bootstrap](render-database-baseline.md).
 
 `store.DB.ProviderAdmissionMetrics` exposes admissions/rejections, active/waiting
 sessions, blocked expired holders, attempted protocol calls, attempted outgoing
@@ -180,7 +179,7 @@ the logical owner is retained until automatic expiry recovery can record it.
 
 ## Local verification
 
-Use the repository Go runtime and an isolated loopback-only PostgreSQL 16 database
+Use the repository Go runtime and an isolated loopback-only PostgreSQL 18 database
 named `aggro_go_ci`. Integration fixtures reset their isolated schemas; never point
 `TEST_DATABASE_URL` at development or production data.
 

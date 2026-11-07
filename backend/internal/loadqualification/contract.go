@@ -1,5 +1,5 @@
 // Package loadqualification executes a small local SQL/API smoke. Its evidence
-// is intentionally incompatible with an armed controller qualification receipt.
+// cannot qualify a deployed runtime or authorize platform changes.
 package loadqualification
 
 import (
@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/benelferink/nft-market/backend/internal/api"
-	"github.com/benelferink/nft-market/backend/internal/capacity"
+
 	"github.com/benelferink/nft-market/backend/internal/queue"
 	"github.com/benelferink/nft-market/backend/internal/rehearsal"
 )
@@ -53,7 +53,7 @@ type Build struct {
 }
 
 func BuildInfo() Build {
-	b := Build{GoVersion: runtime.Version(), OS: runtime.GOOS, Arch: runtime.GOARCH, LogicalCPUs: runtime.NumCPU(), GOMAXPROCS: runtime.GOMAXPROCS(0), APIPlacement: "host process; not a Cloud Run resource profile"}
+	b := Build{GoVersion: runtime.Version(), OS: runtime.GOOS, Arch: runtime.GOARCH, LogicalCPUs: runtime.NumCPU(), GOMAXPROCS: runtime.GOMAXPROCS(0), APIPlacement: "host process; not a Render resource profile"}
 	if info, ok := debug.ReadBuildInfo(); ok {
 		for _, s := range info.Settings {
 			if s.Key == "vcs.revision" {
@@ -126,36 +126,36 @@ type PoolEvidence struct {
 	Scope              string  `json:"scope"`
 }
 type Report struct {
-	SchemaVersion               int                   `json:"schemaVersion"`
-	Kind                        string                `json:"kind"`
-	StartedAt                   time.Time             `json:"startedAt"`
-	CompletedAt                 time.Time             `json:"completedAt"`
-	LocalExecutionPassed        bool                  `json:"localExecutionPassed"`
-	FailureCode                 string                `json:"failureCode,omitempty"`
-	Build                       Build                 `json:"build"`
-	Limits                      Limits                `json:"limits"`
-	FixtureName                 Fixture               `json:"fixtureName"`
-	Dataset                     DatasetEvidence       `json:"dataset"`
-	LocalSQL                    LocalSQLEvidence      `json:"localSqlEvidence"`
-	ActualAPISQLProfile         QueryProfileEvidence  `json:"actualApiSqlProfile"`
-	Mixed                       *MixedEvidence        `json:"mixed"`
-	PostgreSQLVersion           string                `json:"postgresqlVersion,omitempty"`
-	SQLMaxConnections           int                   `json:"localSqlMaxConnections"`
-	FixtureSHA256               string                `json:"fixtureSha256,omitempty"`
-	FixtureRows                 map[string]int64      `json:"fixtureRows,omitempty"`
-	FixtureScope                string                `json:"fixtureScope"`
-	Migrations                  []rehearsal.Migration `json:"migrations,omitempty"`
-	Phases                      []Phase               `json:"phases"`
-	Queue                       QueueEvidence         `json:"queue"`
-	Pool                        PoolEvidence          `json:"apiPool"`
-	OriginalClaimGuardsTested   bool                  `json:"originalClaimGuardsTested"`
-	EconomicInvariantsUnchanged bool                  `json:"economicInvariantsUnchanged"`
-	LocalSLO                    map[string]string     `json:"localSloObservations"`
-	TargetProfilesQualified     bool                  `json:"targetProfilesQualified"`
-	MissingMetrics              map[string]any        `json:"unmeasuredTargetMetrics"`
+	SchemaVersion        int                  `json:"schemaVersion"`
+	Kind                 string               `json:"kind"`
+	StartedAt            time.Time            `json:"startedAt"`
+	CompletedAt          time.Time            `json:"completedAt"`
+	LocalExecutionPassed bool                 `json:"localExecutionPassed"`
+	FailureCode          string               `json:"failureCode,omitempty"`
+	Build                Build                `json:"build"`
+	Limits               Limits               `json:"limits"`
+	FixtureName          Fixture              `json:"fixtureName"`
+	Dataset              DatasetEvidence      `json:"dataset"`
+	LocalSQL             LocalSQLEvidence     `json:"localSqlEvidence"`
+	ActualAPISQLProfile  QueryProfileEvidence `json:"actualApiSqlProfile"`
+	Mixed                *MixedEvidence       `json:"mixed"`
+	PostgreSQLVersion    string               `json:"postgresqlVersion,omitempty"`
+	SQLMaxConnections    int                  `json:"localSqlMaxConnections"`
+	FixtureSHA256        string               `json:"fixtureSha256,omitempty"`
+	FixtureRows          map[string]int64     `json:"fixtureRows,omitempty"`
+	FixtureScope         string               `json:"fixtureScope"`
+
+	Phases                      []Phase           `json:"phases"`
+	Queue                       QueueEvidence     `json:"queue"`
+	Pool                        PoolEvidence      `json:"apiPool"`
+	OriginalClaimGuardsTested   bool              `json:"originalClaimGuardsTested"`
+	EconomicInvariantsUnchanged bool              `json:"economicInvariantsUnchanged"`
+	LocalSLO                    map[string]string `json:"localSloObservations"`
+	TargetProfilesQualified     bool              `json:"targetProfilesQualified"`
+	MissingMetrics              map[string]any    `json:"unmeasuredTargetMetrics"`
 }
 
-var missing = []string{"providerSessionsAndRequests", "providerEligibilityAndMeter", "sqlWaitAttribution", "queueFreshnessAndChainEvidenceUnderRealIngestion", "cloudRunColdStartDistribution", "requestServicesScaleToZeroWithContinuousWorker", "revisionOverlapAndReconnection", "targetMaxConnectionsAndDiskHeadroom", "transactionPreparationAndSubmissionCapacity", "nativeSevenDayPitrRpoRto", "skuUsageAndBackupWalArchiveChurn", "singleZoneOutageRecovery"}
+var missing = []string{"providerSessionsAndRequests", "providerEligibilityAndMeter", "sqlWaitAttribution", "queueFreshnessAndChainEvidenceUnderRealIngestion", "renderColdStartDistribution", "separateServiceResourceLimits", "revisionOverlapAndReconnection", "targetMaxConnectionsAndDiskHeadroom", "transactionPreparationAndSubmissionCapacity", "nativeSevenDayPitrRpoRto", "skuUsageAndBackupWalArchiveChurn", "singleZoneOutageRecovery"}
 
 func MissingMetrics() map[string]any {
 	m := map[string]any{}
@@ -166,12 +166,12 @@ func MissingMetrics() map[string]any {
 }
 
 type ProfileEvidence struct {
-	Profile                   capacity.Profile `json:"profile"`
-	AutomaticSelectionAllowed bool             `json:"automaticSelectionAllowed"`
-	Status                    string           `json:"status"`
-	TargetFingerprint         *string          `json:"targetFingerprint"`
-	QualifiedAt               *time.Time       `json:"qualifiedAt"`
-	Missing                   []string         `json:"missingEvidence"`
+	Profile                   string     `json:"profile"`
+	AutomaticSelectionAllowed bool       `json:"automaticSelectionAllowed"`
+	Status                    string     `json:"status"`
+	TargetFingerprint         *string    `json:"targetFingerprint"`
+	QualifiedAt               *time.Time `json:"qualifiedAt"`
+	Missing                   []string   `json:"missingEvidence"`
 }
 type EvidenceMap struct {
 	SchemaVersion           int               `json:"schemaVersion"`
@@ -185,7 +185,6 @@ type EvidenceMap struct {
 	LocalSmokeExecuted      bool              `json:"localSmokeExecuted"`
 	TargetGates             map[string]string `json:"targetGates"`
 	CostComponents          map[string]*int64 `json:"measuredMonthlyUsdMicros"`
-	ControllerPublication   any               `json:"controllerPublication"`
 }
 
 func ProfileMap(receipt *string, executed bool) EvidenceMap {
@@ -205,12 +204,8 @@ func ProfileMapForFixture(receipt *string, executed bool, fixture Fixture) (Evid
 	m := EvidenceMap{SchemaVersion: 1, Kind: "local-profile-evidence-map", GeneratedAt: time.Now().UTC(), Build: BuildInfo(), Plan: plan, LocalFixtureName: fixture,
 		LocalSmokeReceiptSHA256: receipt, LocalSmokeExecuted: executed,
 		TargetGates: map[string]string{"NFT-196": "requires separate combined QA/security acceptance", "NFT-192": "local logical recovery accepted; target PITR/privileges/headroom still required", "NFT-197": "requires authorized exact-target load/cost/profile proof"}, CostComponents: map[string]*int64{}}
-	for _, tier := range []capacity.Tier{capacity.Launch, capacity.Medium, capacity.Large} {
-		for workers := 1; workers <= 2; workers++ {
-			m.Profiles = append(m.Profiles, ProfileEvidence{capacity.Profile{Workers: workers, Tier: tier}, false, "unqualified", nil, nil, append([]string(nil), missing...)})
-		}
-	}
-	for _, k := range capacity.CostComponents {
+	m.Profiles = []ProfileEvidence{{"render", false, "unqualified", nil, nil, append([]string(nil), missing...)}}
+	for _, k := range []string{"compute", "postgresql", "objectStorage", "backup", "provider"} {
 		m.CostComponents[k] = nil
 	}
 	return m, nil

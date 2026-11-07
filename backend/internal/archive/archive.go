@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/benelferink/nft-market/backend/internal/evidence"
+	"github.com/benelferink/nft-market/backend/internal/objectstore"
 )
 
 const (
@@ -32,7 +33,6 @@ var (
 	ErrNeedsHydration = errors.New("archive dependency must be restored before pinning")
 	hashPattern       = regexp.MustCompile(`^[a-f0-9]{64}$`)
 	bucketPattern     = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]{1,220}[a-z0-9]$`)
-	generationPattern = regexp.MustCompile(`^[1-9][0-9]{0,18}$`)
 )
 
 type Policy struct{ Bucket, Prefix, Network string }
@@ -63,13 +63,7 @@ type Context struct {
 	ObservedAt    time.Time `json:"observedAt"`
 }
 
-func validGeneration(s string) bool {
-	if !generationPattern.MatchString(s) {
-		return false
-	}
-	n, err := strconv.ParseInt(s, 10, 64)
-	return err == nil && n > 0
-}
+func validVersionID(s string) bool { return objectstore.ValidVersionID(s) }
 func (c Context) Validate() error {
 	switch c.Reason {
 	case "history", "order", "configuration", "pending", "replay", "repair":
@@ -119,18 +113,18 @@ type Manifest struct {
 	Compression        string  `json:"compression"`
 	Bucket             string  `json:"bucket"`
 	Object             string  `json:"object"`
-	Generation         string  `json:"generation"`
+	VersionID          string  `json:"versionId"`
 	PackSHA256         string  `json:"packSha256"`
 	CompressedLength   uint64  `json:"compressedLength"`
 	UncompressedLength uint64  `json:"uncompressedLength"`
 	Entries            []Entry `json:"entries"`
 }
 type Object struct {
-	Generation string
-	Size       int64
+	VersionID string
+	Size      int64
 }
 
-// Objects must use conditional creation and immutable generation reads. No delete
+// Objects must use conditional creation and immutable version ID reads. No delete
 // capability is exposed: live rows, retained backups and manifests retain objects.
 type Objects interface {
 	Create(context.Context, string, string, []byte) (Object, error)

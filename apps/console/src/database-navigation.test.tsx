@@ -23,6 +23,17 @@ function workspace(data: Record<string, unknown> = {}) {
 }
 
 describe("database destinations", () => {
+  it("labels PostgreSQL 18 vacuum memory as bytes and item identifiers", () => {
+    workspace({ capabilities: { status: "partial" }, maintenance: { status: "partial", reason: "Native progress visibility is incomplete", progressVersion: 18, vacuumProgress: [{ pid: 42, phase: "scanning heap", deadTupleBytes: 1024, maxDeadTupleBytes: 8192, deadItemIds: 64 }] } });
+    fireEvent.click(screen.getByRole("button", { name: "Open Maintenance" }));
+    const table = within(screen.getByRole("table", { name: "Vacuum progress" }));
+    expect(table.getByRole("columnheader", { name: "Dead Tuple Bytes" })).toBeInTheDocument();
+    expect(table.getByRole("columnheader", { name: "Max Dead Tuple Bytes" })).toBeInTheDocument();
+    expect(table.getByRole("columnheader", { name: "Dead Item Ids" })).toBeInTheDocument();
+    expect(table.queryByRole("columnheader", { name: "Max Dead Tuples" })).not.toBeInTheDocument();
+    expect(screen.getByText(/Native progress visibility is incomplete/)).toBeInTheDocument();
+  });
+
   it.each(["Activity", "Storage", "Maintenance", "Durability"])("opens %s and preserves URL context", async (destination) => {
     workspace();
     fireEvent.click(screen.getByRole("button", { name: `Open ${destination}` }));

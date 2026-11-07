@@ -28,15 +28,13 @@ type Server struct {
 	PipelineNode     func(context.Context, string) (PipelineNode, error)
 	Assets           fs.FS
 	flight           chan struct{}
-	runtimeCache     runtimeCache
 }
 
 func NewServer(db *store.DB, settings Settings, assets fs.FS) *Server {
 	return &Server{DB: db, Settings: settings, Assets: assets, Auth: SQLSessions{db}, Now: time.Now, Coverage: func(ctx context.Context) (map[string]HistoryCoverage, error) { return ReadHistoryCoverage(ctx, db) }, flight: make(chan struct{}, 8), PipelineChildren: func(ctx context.Context, parent, cursor, state string, limit int) (PipelinePage, error) {
 		return ReadPipelineChildren(ctx, db, parent, cursor, state, limit)
 	}, PipelineNode: func(ctx context.Context, id string) (PipelineNode, error) { return ReadPipelineDetail(ctx, db, id) }, Observe: func(ctx context.Context, k string) (Observation, error) {
-		o, err := ReadObservation(ctx, db, k)
-		return legacyRuntimeObservation(o, k, settings.RuntimePlatform), err
+		return ReadObservation(ctx, db, k)
 	}, History: func(ctx context.Context, r, e string) (HistoryResponse, error) { return ReadHistory(ctx, db, r, e) }, Detail: func(ctx context.Context, k, c, e string, l int) (DetailPage, error) {
 		return ReadDetail(ctx, db, k, c, e, l)
 	}}
@@ -71,7 +69,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/overview", s.authed(s.overview))
 	mux.HandleFunc("GET /api/v1/sources", s.authed(s.sources))
 	mux.HandleFunc("GET /api/v1/runtime", s.authed(s.runtime))
-	for _, name := range []string{"infrastructure", "indexers", "database", "exporter", "backups"} {
+	for _, name := range []string{"indexers", "database"} {
 		section := name
 		mux.HandleFunc("GET /api/v1/"+section, s.authed(func(w http.ResponseWriter, r *http.Request) {
 			o, e := s.Observe(r.Context(), section)
@@ -86,7 +84,6 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/pipeline/children", s.authed(s.pipelineChildren))
 	mux.HandleFunc("GET /api/v1/pipeline/node", s.authed(s.pipelineNode))
 	mux.HandleFunc("GET /api/v1/database/activity", s.authed(s.databaseActivity))
-	mux.HandleFunc("GET /api/v1/database/storage", s.authed(s.databaseStorage))
 	mux.HandleFunc("GET /api/v1/details/{kind}", s.authed(s.detail))
 	mux.HandleFunc("GET /api/v1/failures", s.authed(func(w http.ResponseWriter, r *http.Request) { r.SetPathValue("kind", "failures"); s.detail(w, r) }))
 	mux.HandleFunc("/api/", s.authed(func(w http.ResponseWriter, r *http.Request) { reply(w, 404, map[string]string{"error": "Not found."}) }))
@@ -139,7 +136,7 @@ func (s *Server) authed(fn http.HandlerFunc) http.HandlerFunc {
 }
 func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 	data := map[string]Observation{}
-	for key, section := range map[string]string{"pipeline": "pipeline", "infrastructure": "kubernetes", "database": "database", "exporter": "exporter", "backups": "backups"} {
+	for key, section := range map[string]string{"pipeline": "pipeline", "database": "database"} {
 		o, e := s.Observe(r.Context(), section)
 		if e != nil {
 			o = Observation{Source: section, Status: "unavailable", Reason: "Observation is unavailable", Data: json.RawMessage(`null`)}
@@ -156,7 +153,7 @@ func (s *Server) sources(w http.ResponseWriter, r *http.Request) {
 			coverage = value
 		}
 	}
-	for _, key := range []string{"pipeline", "kubernetes", "database", "databaseActivity", "exporter", "backups"} {
+	for _, key := range []string{"pipeline", "database", "databaseActivity"} {
 		o, e := s.Observe(r.Context(), key)
 		if e != nil {
 			o = Observation{Source: key, Status: "unavailable", Reason: "Observation is unavailable"}

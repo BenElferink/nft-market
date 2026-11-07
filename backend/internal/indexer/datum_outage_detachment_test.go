@@ -229,11 +229,11 @@ func TestOutageDetachedRepairReusesWitnessThatPrecedesJobVisibility(t *testing.T
 	}
 	// A BEFORE INSERT trigger deterministically places authenticated witness bytes
 	// after enqueue's local read but before the new repair is visible to its wake.
-	_, err := e.DB.Pool.Exec(ctx, `CREATE FUNCTION nft151_witness_before_insert() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN INSERT INTO chain_history_datums(hash,cbor) VALUES(TG_ARGV[0],TG_ARGV[1]); UPDATE indexer_jobs SET run_at=now() WHERE waiting_datum_hash=TG_ARGV[0] AND finished_at IS NULL; RETURN NEW; END $$`)
+	_, err := e.DB.Pool.Exec(ctx, `CREATE FUNCTION application.nft151_witness_before_insert() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN INSERT INTO chain_history_datums(hash,cbor) VALUES(TG_ARGV[0],TG_ARGV[1]); UPDATE indexer_jobs SET run_at=now() WHERE waiting_datum_hash=TG_ARGV[0] AND finished_at IS NULL; RETURN NEW; END $$`)
 	if err != nil {
 		t.Fatal(err)
 	}
-	trigger := `CREATE TRIGGER nft151_reveal BEFORE INSERT ON indexer_jobs FOR EACH ROW WHEN (NEW.idempotency_key LIKE 'market-datum:%') EXECUTE FUNCTION nft151_witness_before_insert('` + m.DatumHash + `','` + datum + `')`
+	trigger := `CREATE TRIGGER nft151_reveal BEFORE INSERT ON indexer_jobs FOR EACH ROW WHEN (NEW.idempotency_key LIKE 'market-datum:%') EXECUTE FUNCTION application.nft151_witness_before_insert('` + m.DatumHash + `','` + datum + `')`
 	if _, err = e.DB.Pool.Exec(ctx, trigger); err != nil {
 		t.Fatal(err)
 	}

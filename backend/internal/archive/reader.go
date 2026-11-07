@@ -63,12 +63,12 @@ func (r Reader) ReadArchived(ctx context.Context, key evidence.Key, stored Store
 	if err != nil || !reflect.DeepEqual(expected, loc) {
 		return evidence.Payload{}, errors.New("archive locator not covered by manifest")
 	}
-	obj, raw, err := r.Objects.Range(ctx, loc.Bucket, loc.Object, loc.Generation, loc.Offset, loc.Length)
+	obj, raw, err := r.Objects.Range(ctx, loc.Bucket, loc.Object, loc.VersionID, loc.Offset, loc.Length)
 	if err != nil {
 		return evidence.Payload{}, err
 	}
-	if obj.Generation != loc.Generation || obj.Size < 0 || uint64(obj.Size) != m.CompressedLength {
-		return evidence.Payload{}, errors.New("archive generation or object size mismatch")
+	if obj.VersionID != loc.VersionID || obj.Size < 0 || uint64(obj.Size) != m.CompressedLength {
+		return evidence.Payload{}, errors.New("archive versionId or object size mismatch")
 	}
 	p, err := readRecord(m, loc, raw)
 	if err != nil {

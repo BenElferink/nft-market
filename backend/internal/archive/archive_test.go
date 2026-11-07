@@ -105,7 +105,7 @@ func TestCrashRecoveryAndDuplicateDelivery(t *testing.T) {
 	}
 }
 func TestVerifiedReadFailsClosedForObjectAndIdentityFaults(t *testing.T) {
-	for _, fault := range []string{"missing", "corrupt", "partial", "generation", "offset-overflow", "manifest", "provenance", "network", "bucket"} {
+	for _, fault := range []string{"missing", "corrupt", "partial", "versionId", "offset-overflow", "manifest", "provenance", "network", "bucket"} {
 		t.Run(fault, func(t *testing.T) {
 			record := fixture(t, []byte{0x18, 0x01})
 			r, objects, reader := archived(t, record)
@@ -116,8 +116,8 @@ func TestVerifiedReadFailsClosedForObjectAndIdentityFaults(t *testing.T) {
 				objects.Corrupt(policy.Bucket, r.stored.Locator.Object)
 			case "partial":
 				objects.PartialRead = true
-			case "generation":
-				objects.WrongGeneration = true
+			case "versionId":
+				objects.WrongVersionID = true
 			case "offset-overflow":
 				r.stored.Locator.Offset = math.MaxUint64
 			case "manifest":
@@ -187,7 +187,7 @@ func TestDecompressionBudgetRejectsBombAndTrailingMembers(t *testing.T) {
 				t.Fatal(err)
 			}
 			m.Object = policy.Prefix + "packs/altered"
-			m.Generation = obj.Generation
+			m.VersionID = obj.VersionID
 			m.CompressedLength = uint64(len(b))
 			m.PackSHA256 = archive.Digest(b)
 			m.Entries[0].Length = uint64(len(b))
@@ -204,7 +204,7 @@ func TestDecompressionBudgetRejectsBombAndTrailingMembers(t *testing.T) {
 }
 
 func TestWorkerNeverVerifiesPartialOrConflictingObject(t *testing.T) {
-	for _, fault := range []string{"partial", "generation", "existing-corrupt", "existing-short"} {
+	for _, fault := range []string{"partial", "versionId", "existing-corrupt", "existing-short"} {
 		t.Run(fault, func(t *testing.T) {
 			record := fixture(t, []byte{0x18, 0x01})
 			r := &repo{batch: &archive.Batch{ID: "delivery", Token: 1, Records: []archive.Record{record}}}
@@ -212,8 +212,8 @@ func TestWorkerNeverVerifiesPartialOrConflictingObject(t *testing.T) {
 			if fault == "partial" {
 				objects.PartialRead = true
 			}
-			if fault == "generation" {
-				objects.WrongGeneration = true
+			if fault == "versionId" {
+				objects.WrongVersionID = true
 			}
 			if fault == "existing-corrupt" || fault == "existing-short" {
 				raw, m, err := archive.BuildPack(policy, r.batch.Records)

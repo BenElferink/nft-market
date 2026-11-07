@@ -119,7 +119,7 @@ func TestTokenRiotRawPeerCanonicalSQLRollbackReplayAndDiscovery(t *testing.T) {
 	}
 	tokenRiotHistoryOnlyUpstream(t, e, 131)
 	work := Work{Kind: "spend-tx", Venue: "tokenriot", Address: f.ask.Address, TxHash: source.Spent.TxHash, Match: &source}
-	if _, err = e.DB.Pool.Exec(ctx, `CREATE FUNCTION tr_raw_peer_fail() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'forced raw peer atomic rollback'; END $$; CREATE TRIGGER tr_raw_peer_fail BEFORE INSERT ON activity FOR EACH STATEMENT EXECUTE FUNCTION tr_raw_peer_fail()`); err != nil {
+	if _, err = e.DB.Pool.Exec(ctx, `CREATE FUNCTION application.tr_raw_peer_fail() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'forced raw peer atomic rollback'; END $$; CREATE TRIGGER tr_raw_peer_fail BEFORE INSERT ON activity FOR EACH STATEMENT EXECUTE FUNCTION application.tr_raw_peer_fail()`); err != nil {
 		t.Fatal(err)
 	}
 	if err = e.Process(ctx, claimWork(t, e, work)); err == nil {
@@ -129,7 +129,7 @@ func TestTokenRiotRawPeerCanonicalSQLRollbackReplayAndDiscovery(t *testing.T) {
 	if err = e.DB.Pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM activity)+(SELECT count(*) FROM sales)+(SELECT count(*) FROM sale_members)`).Scan(&count); err != nil || count != 0 {
 		t.Fatal("raw peer rollback leaked", count, err)
 	}
-	if _, err = e.DB.Pool.Exec(ctx, `DROP TRIGGER tr_raw_peer_fail ON activity; DROP FUNCTION tr_raw_peer_fail()`); err != nil {
+	if _, err = e.DB.Pool.Exec(ctx, `DROP TRIGGER tr_raw_peer_fail ON activity; DROP FUNCTION application.tr_raw_peer_fail()`); err != nil {
 		t.Fatal(err)
 	}
 	for range 2 {

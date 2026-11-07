@@ -22,7 +22,7 @@ for (const [path, expected] of [
   ['backend/internal/api/server.go', both], ['backend/internal/indexer/history.go', both],
   ['backend/internal/transactions/validate.go', both], ['backend/internal/provider/provider.go', both],
   ['backend/internal/feeauthorizer/server.go', both], ['backend/internal/store/store.go', both],
-  ['backend/migrations/001_init.sql', both], ['backend/migrations/concurrent/index.sql', both],
+  ['backend/baseline/schema.sql', both], ['backend/baseline/fixtures/index.sql', both],
   ['backend/openapi.json', both], ['backend/registry/releases.json', both],
   ['backend/testdata/parity/signed-messages.json', both], ['backend/go.mod', both], ['backend/go.sum', both],
   ['backend/future-package/file.go', both],

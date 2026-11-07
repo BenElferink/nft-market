@@ -1,4 +1,4 @@
-// Package archivetest provides an immutable generation fixture, never a cloud
+// Package archivetest provides an immutable version ID fixture, never a cloud
 // client. It is shared by archive, SQL and consumer integration regressions.
 package archivetest
 
@@ -23,7 +23,7 @@ type Memory struct {
 	Creates, Ranges int
 	FailCreate      bool
 	PartialRead     bool
-	WrongGeneration bool
+	WrongVersionID  bool
 	BeforeRange     func()
 }
 
@@ -45,11 +45,11 @@ func (m *Memory) Create(ctx context.Context, bucket, name string, body []byte) (
 		return old.object, nil
 	}
 	m.next++
-	obj := archive.Object{Generation: strconv.FormatInt(m.next, 10), Size: int64(len(body))}
+	obj := archive.Object{VersionID: "opaque-S3.+/" + strconv.FormatInt(m.next, 10), Size: int64(len(body))}
 	m.objects[key] = data{object: obj, body: append([]byte(nil), body...)}
 	return obj, nil
 }
-func (m *Memory) Range(ctx context.Context, bucket, name, generation string, offset, length uint64) (archive.Object, []byte, error) {
+func (m *Memory) Range(ctx context.Context, bucket, name, versionId string, offset, length uint64) (archive.Object, []byte, error) {
 	if m.BeforeRange != nil {
 		m.BeforeRange()
 	}
@@ -60,7 +60,7 @@ func (m *Memory) Range(ctx context.Context, bucket, name, generation string, off
 	defer m.mu.Unlock()
 	m.Ranges++
 	item, ok := m.objects[bucket+"/"+name]
-	if !ok || item.object.Generation != generation {
+	if !ok || item.object.VersionID != versionId {
 		return archive.Object{}, nil, evidence.ErrUnavailable
 	}
 	if offset > uint64(len(item.body)) || length > uint64(len(item.body))-offset {
@@ -71,8 +71,8 @@ func (m *Memory) Range(ctx context.Context, bucket, name, generation string, off
 		raw = raw[:len(raw)-1]
 	}
 	obj := item.object
-	if m.WrongGeneration {
-		obj.Generation = "999999"
+	if m.WrongVersionID {
+		obj.VersionID = "999999"
 	}
 	return obj, raw, nil
 }

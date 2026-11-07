@@ -22,8 +22,10 @@ import (
 	"github.com/benelferink/nft-market/backend/internal/cardano"
 	"github.com/benelferink/nft-market/backend/internal/config"
 	"github.com/benelferink/nft-market/backend/internal/media"
+	"github.com/benelferink/nft-market/backend/internal/objectstore"
 	"github.com/benelferink/nft-market/backend/internal/provider"
 	"github.com/benelferink/nft-market/backend/internal/store"
+	"github.com/benelferink/nft-market/backend/internal/testsupport"
 	"github.com/blinklabs-io/gouroboros/ledger/common"
 	"github.com/coder/websocket"
 	"github.com/fxamacker/cbor/v2"
@@ -565,12 +567,12 @@ func TestSignedSettingsSupportsMaximumUTF8TextWithItsProof(t *testing.T) {
 	}
 }
 func TestApprovedMediaRejectsAnotherPolicyAndPrivateObjectKeys(t *testing.T) {
-	db := integrationDB(t)
+	db := &store.DB{Pool: testsupport.ObjectDatabase(t)}
 	s := Server{DB: db, Config: config.Config{Public: config.Public{APIOrigin: "https://api.aggro.pro"}}}
 	p := strings.Repeat("a", 56)
 	other := strings.Repeat("b", 56)
 	id := strings.Repeat("c", 32)
-	if _, err := db.Pool.Exec(context.Background(), "INSERT INTO media(id,content_type,object_key,object_generation,size_bytes) VALUES($1,'image/png',$2,123,32)", id, "cardano/"+p+"/logo/"+id); err != nil {
+	if _, err := db.Pool.Exec(context.Background(), "INSERT INTO media(id,content_type,object_bucket,object_key,object_version_id,content_hash,size_bytes) VALUES($1,'image/png','test-media',$2,'opaque-version',repeat('a',64),32)", id, "cardano/"+p+"/logo/"+id); err != nil {
 		t.Fatal(err)
 	}
 	approved := "https://api.aggro.pro/media/" + id
@@ -637,7 +639,7 @@ func TestResyncQueueFailureRollsBackCollectionAndBothJobs(t *testing.T) {
 	db := integrationDB(t)
 	f := newOwnershipFixture(t, db, true)
 	f.seedCollection()
-	if _, err := db.Pool.Exec(context.Background(), `CREATE FUNCTION qa_reject_market_queue() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.queue='market-indexer' THEN RAISE EXCEPTION 'private queue failure'; END IF; RETURN NEW; END $$; CREATE TRIGGER qa_reject_market_queue BEFORE INSERT ON indexer_jobs FOR EACH ROW EXECUTE FUNCTION qa_reject_market_queue()`); err != nil {
+	if _, err := db.Pool.Exec(context.Background(), `CREATE FUNCTION application.qa_reject_market_queue() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.queue='market-indexer' THEN RAISE EXCEPTION 'private queue failure'; END IF; RETURN NEW; END $$; CREATE TRIGGER qa_reject_market_queue BEFORE INSERT ON indexer_jobs FOR EACH ROW EXECUTE FUNCTION application.qa_reject_market_queue()`); err != nil {
 		t.Fatal(err)
 	}
 	w := httptest.NewRecorder()
@@ -676,20 +678,20 @@ func TestResyncSupersedesOldChainFailuresAndResetsGapState(t *testing.T) {
 }
 
 type uploadStorage struct {
-	writes, deletes int
-	key             string
-	writeErr        error
+	writes   int
+	key      string
+	writeErr error
 }
 
-func (o *uploadStorage) Write(_ context.Context, key string, _ []byte, _ string) (int64, error) {
+func (o *uploadStorage) Write(_ context.Context, key string, b []byte, _ string) (objectstore.Locator, error) {
 	o.writes++
 	o.key = key
-	return 123, o.writeErr
+	h := sha256.Sum256(b)
+	return objectstore.Locator{Bucket: "test-media", Key: key, VersionID: "opaque-s3-version", SHA256: hex.EncodeToString(h[:]), Size: int64(len(b))}, o.writeErr
 }
-func (o *uploadStorage) Read(context.Context, string, int64) (io.ReadCloser, error) {
+func (o *uploadStorage) Read(context.Context, objectstore.Locator) (io.ReadCloser, error) {
 	return nil, errors.New("not used")
 }
-func (o *uploadStorage) Delete(context.Context, string, int64) error { o.deletes++; return nil }
 func uploadBytes() []byte {
 	return append([]byte{0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a}, bytes.Repeat([]byte{0}, 24)...)
 }
@@ -749,7 +751,7 @@ func (f *ownershipFixture) uploadRequest(data []byte, mode string) *http.Request
 func TestSignedUploadRejectsTamperingBeforeStorageAndCommitsApprovedID(t *testing.T) {
 	for _, mode := range []string{"valid", "hash", "mime", "two-files", "tampered-kind", "oversize", "storage-error", "database-error"} {
 		t.Run(mode, func(t *testing.T) {
-			db := integrationDB(t)
+			db := &store.DB{Pool: testsupport.ObjectDatabase(t)}
 			f := newOwnershipFixture(t, db, true)
 			objects := &uploadStorage{}
 			f.server.Media.Objects = objects
@@ -761,7 +763,7 @@ func TestSignedUploadRejectsTamperingBeforeStorageAndCommitsApprovedID(t *testin
 				objects.writeErr = errors.New("private bucket details")
 			}
 			if mode == "database-error" {
-				if _, err := db.Pool.Exec(context.Background(), `CREATE FUNCTION qa_reject_upload() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'private database error'; END $$; CREATE TRIGGER qa_reject_upload BEFORE INSERT ON media FOR EACH ROW EXECUTE FUNCTION qa_reject_upload()`); err != nil {
+				if _, err := db.Pool.Exec(context.Background(), `CREATE FUNCTION application.qa_reject_upload() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'private database error'; END $$; CREATE TRIGGER qa_reject_upload BEFORE INSERT ON media FOR EACH ROW EXECUTE FUNCTION application.qa_reject_upload()`); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -795,8 +797,8 @@ func TestSignedUploadRejectsTamperingBeforeStorageAndCommitsApprovedID(t *testin
 			if mode != "storage-error" && mode != "database-error" && objects.writes != 0 {
 				t.Fatalf("invalid upload reached storage: %d", objects.writes)
 			}
-			if mode == "database-error" && (objects.writes != 1 || objects.deletes != 1) {
-				t.Fatal("failed upload did not clean immutable object")
+			if mode == "database-error" && objects.writes != 1 {
+				t.Fatal("ambiguous SQL response did not retain immutable version")
 			}
 			if strings.Contains(err.Error(), "private ") {
 				t.Fatalf("upload leaked storage/database details: %v", err)
@@ -805,47 +807,25 @@ func TestSignedUploadRejectsTamperingBeforeStorageAndCommitsApprovedID(t *testin
 	}
 }
 
-// Reapply the production fresh migration after creating the service role. SET
+// Use the fresh baseline service group. SET
 // ROLE on every test connection exercises effective SQL privileges without
 // changing a pre-existing role's password or needing deployment credentials.
 func limitedAPIDB(t *testing.T, admin *store.DB) *store.DB {
 	t.Helper()
 	ctx := context.Background()
-	var exists bool
-	if err := admin.Pool.QueryRow(ctx, "SELECT EXISTS(SELECT FROM pg_roles WHERE rolname='aggro_api')").Scan(&exists); err != nil {
-		t.Fatal(err)
-	}
-	if !exists {
-		if _, err := admin.Pool.Exec(ctx, "CREATE ROLE aggro_api NOSUPERUSER NOCREATEDB NOCREATEROLE NOLOGIN"); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if _, err := admin.Pool.Exec(ctx, "DROP SCHEMA IF EXISTS console_auth CASCADE; DROP SCHEMA IF EXISTS console_observe CASCADE; DROP SCHEMA public CASCADE; CREATE SCHEMA public"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := admin.Migrate(ctx); err != nil {
-		t.Fatal(err)
-	}
 	pc := admin.Pool.Config()
 	pc.AfterConnect = func(ctx context.Context, conn *pgx.Conn) error {
-		_, err := conn.Exec(ctx, "SET ROLE aggro_api")
+		_, err := conn.Exec(ctx, "SET ROLE aggro_render_api")
 		return err
 	}
 	pool, err := pgxpool.NewWithConfig(ctx, pc)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() {
-		pool.Close()
-		if !exists {
-			if _, err := admin.Pool.Exec(ctx, "DROP OWNED BY aggro_api; DROP ROLE aggro_api"); err != nil {
-				t.Error(err)
-			}
-		}
-	})
+	t.Cleanup(pool.Close)
 	var name string
 	var superuser, createRole bool
-	if err = pool.QueryRow(ctx, "SELECT current_user,rolsuper,rolcreaterole FROM pg_roles WHERE rolname=current_user").Scan(&name, &superuser, &createRole); err != nil || name != "aggro_api" || superuser || createRole {
+	if err = pool.QueryRow(ctx, "SELECT current_user,rolsuper,rolcreaterole FROM pg_roles WHERE rolname=current_user").Scan(&name, &superuser, &createRole); err != nil || name != "aggro_render_api" || superuser || createRole {
 		t.Fatalf("unsafe service role name=%q superuser=%v createrole=%v error=%v", name, superuser, createRole, err)
 	}
 	return &store.DB{Pool: pool}
@@ -873,7 +853,7 @@ func TestSignedWritesRunWithProductionAPIGrants(t *testing.T) {
 	if err := admin.Pool.QueryRow(context.Background(), "SELECT cms_revision,catalog_epoch,(SELECT count(*) FROM media),(SELECT count(*) FROM indexer_jobs) FROM collections WHERE policy_id=$1", f.policy).Scan(&revision, &epoch, &mediaCount, &jobs); err != nil || revision != 1 || epoch != 1 || mediaCount != 1 || jobs != 2 {
 		t.Fatalf("limited API persistence mismatch revision=%d epoch=%d media=%d jobs=%d error=%v", revision, epoch, mediaCount, jobs, err)
 	}
-	for _, sql := range []string{"UPDATE schema_migrations SET checksum='forged'", "UPDATE collections SET owner_address='forged'", "DELETE FROM collections"} {
+	for _, sql := range []string{"UPDATE operations.database_identity SET sha256='forged'", "UPDATE collections SET owner_address='forged'", "DELETE FROM collections"} {
 		_, err := apiDB.Pool.Exec(context.Background(), sql)
 		var denied *pgconn.PgError
 		if !errors.As(err, &denied) || denied.Code != "42501" {

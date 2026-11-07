@@ -21,19 +21,15 @@ func WorkerDatabasePoolLimit() (int32, error) {
 }
 
 func (c Config) DatabasePoolLimit() (int32, error) {
-	if c.DatabaseMaxConnections == 0 {
-		switch c.Runtime.Workload {
-		case "api", "authorizer", "console", "collector", "controller":
-			return 2, nil
-		case "worker":
-			return 4, nil
-		case "migration", "operator":
-			return 1, nil
-		}
-		return 8, nil
+	maximum := map[string]int32{"api": 2, "authorizer": 2, "console": 2, "worker": 4, "migration": 1, "operator": 1, "backup": 1}[c.Runtime.Workload]
+	if maximum == 0 {
+		return 0, errors.New("explicit database workload is required")
 	}
-	if c.DatabaseMaxConnections < 1 || c.DatabaseMaxConnections > 8 {
-		return 0, errors.New("database pool must contain between 1 and 8 connections")
+	if c.DatabaseMaxConnections == 0 {
+		return maximum, nil
+	}
+	if c.DatabaseMaxConnections < 1 || c.DatabaseMaxConnections > maximum {
+		return 0, errors.New("database pool exceeds workload allocation")
 	}
 	return c.DatabaseMaxConnections, nil
 }

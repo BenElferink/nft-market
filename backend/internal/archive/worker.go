@@ -47,14 +47,14 @@ func (w Worker) deliver(ctx context.Context, b Batch) error {
 	if err != nil {
 		return err
 	}
-	if obj.Size != int64(len(raw)) || !validGeneration(obj.Generation) {
+	if obj.Size != int64(len(raw)) || !validVersionID(obj.VersionID) {
 		return ErrConflict
 	}
-	m.Generation = obj.Generation
-	// Verify the exact immutable generation in bounded record-sized reads. This
+	m.VersionID = obj.VersionID
+	// Verify the exact immutable version ID in bounded record-sized reads. This
 	// detects a partial upload, an existing different object, or a lost response.
 	for _, entry := range m.Entries {
-		got, part, e := w.Objects.Range(ctx, m.Bucket, m.Object, m.Generation, entry.Offset, entry.Length)
+		got, part, e := w.Objects.Range(ctx, m.Bucket, m.Object, m.VersionID, entry.Offset, entry.Length)
 		if e != nil {
 			return e
 		}
@@ -75,10 +75,10 @@ func (w Worker) deliver(ctx context.Context, b Batch) error {
 	if err != nil {
 		return err
 	}
-	if manifestObj.Size != int64(len(manifest)) || !validGeneration(manifestObj.Generation) {
+	if manifestObj.Size != int64(len(manifest)) || !validVersionID(manifestObj.VersionID) {
 		return ErrConflict
 	}
-	got, body, err := w.Objects.Range(ctx, m.Bucket, name, manifestObj.Generation, 0, uint64(len(manifest)))
+	got, body, err := w.Objects.Range(ctx, m.Bucket, name, manifestObj.VersionID, 0, uint64(len(manifest)))
 	if err != nil {
 		return err
 	}

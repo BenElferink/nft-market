@@ -64,17 +64,15 @@ func TestProviderRecoverySQLSafeRolesAndCachedRuntime(t *testing.T) {
  ('PRIVATE_QUEUE','{"token":"PRIVATE_PAYLOAD"}','provider temporarily unavailable; retry scheduled',clock_timestamp(),NULL,clock_timestamp())`); err != nil {
 		t.Fatal(err)
 	}
-	collector := diagnosticRoleDB(t, db, "aggro_console_collector")
-	web := diagnosticRoleDB(t, db, "aggro_console_web")
-	for _, role := range []*store.DB{collector, web} {
-		for _, query := range []string{`SELECT * FROM public.provider_session_recovery_episodes`, `SELECT * FROM public.provider_session_recovery_attempts`,
-			`SELECT * FROM public.indexer_jobs`, `UPDATE public.provider_session_recovery_episodes SET state='retrying'`,
-			`SELECT console_observe.reconcile_grants()`} {
+	collector := diagnosticRoleDB(t, db, "aggro_render_broker")
+	web := diagnosticRoleDB(t, db, "aggro_render_console")
+	for _, role := range []*store.DB{web} {
+		for _, query := range []string{`SELECT * FROM operations.provider_session_recovery_episodes`, `SELECT * FROM operations.provider_session_recovery_attempts`,
+			`SELECT * FROM operations.indexer_jobs`, `UPDATE operations.provider_session_recovery_episodes SET state='retrying'`} {
 			diagnosticDenied(t, role, query)
 		}
 	}
-	diagnosticDenied(t, web, `SELECT console_observe.runtime_provider_recovery()`)
-	diagnosticDenied(t, web, `SELECT * FROM public.provider_session_recovery_metrics()`)
+	diagnosticDenied(t, web, `SELECT * FROM operations.provider_session_recovery_metrics()`)
 	data, _, _, err := collectPipeline(ctx, collector)
 	if err != nil {
 		t.Fatal(err)
@@ -117,8 +115,8 @@ func TestProviderRecoverySQLSafeRolesAndCachedRuntime(t *testing.T) {
 func TestProviderRecoverySQLEmptyMissingDeniedAndBaselineIsolation(t *testing.T) {
 	db := adminIntegrationDB(t)
 	ctx := context.Background()
-	collector := diagnosticRoleDB(t, db, "aggro_console_collector")
-	web := diagnosticRoleDB(t, db, "aggro_console_web")
+	collector := diagnosticRoleDB(t, db, "aggro_render_broker")
+	web := diagnosticRoleDB(t, db, "aggro_render_console")
 	if got := readRuntimeSQL(ctx, web)["providerRecovery"]; got.Status != "unavailable" || got.SampledAt != nil || string(got.Data) != "null" {
 		t.Fatal("no sample became empty", got)
 	}
@@ -131,7 +129,7 @@ func TestProviderRecoverySQLEmptyMissingDeniedAndBaselineIsolation(t *testing.T)
 			if _, err := db.Pool.Exec(ctx, `ALTER FUNCTION console_observe.runtime_provider_recovery() RENAME TO held_runtime_provider_recovery`); err != nil {
 				t.Fatal(err)
 			}
-		} else if _, err := db.Pool.Exec(ctx, `REVOKE EXECUTE ON FUNCTION console_observe.runtime_provider_recovery() FROM aggro_console_collector`); err != nil {
+		} else if _, err := db.Pool.Exec(ctx, `REVOKE EXECUTE ON FUNCTION console_observe.runtime_provider_recovery() FROM aggro_render_broker`); err != nil {
 			t.Fatal(err)
 		}
 		data, status, _, err := collectPipeline(ctx, collector)
@@ -158,7 +156,7 @@ func TestProviderRecoverySQLEmptyMissingDeniedAndBaselineIsolation(t *testing.T)
 				t.Fatal(err)
 			}
 		}
-		if _, err = db.Pool.Exec(ctx, `SELECT console_observe.reconcile_grants()`); err != nil {
+		if _, err = db.Pool.Exec(ctx, `GRANT EXECUTE ON FUNCTION console_observe.runtime_provider_recovery() TO aggro_render_broker`); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -187,7 +185,7 @@ func TestProviderRecoverySQLBoundedActiveFirstAndExactAttemptCounters(t *testing
  'provider temporarily unavailable; retry scheduled',clock_timestamp()+interval '1 minute' FROM generate_series(1,105)`); err != nil {
 		t.Fatal(err)
 	}
-	collector := diagnosticRoleDB(t, db, "aggro_console_collector")
+	collector := diagnosticRoleDB(t, db, "aggro_render_broker")
 	got := collectProviderRecovery(ctx, collector)
 	if got.Status != "partial" || got.Data == nil || !*got.Data.Truncated || len(got.Data.Episodes) != 20 {
 		t.Fatalf("bounds unavailable: %+v", got)
@@ -208,24 +206,21 @@ func TestProviderRecoverySQLBoundedActiveFirstAndExactAttemptCounters(t *testing
 	}
 }
 
-func TestProviderRecoverySQLLateRoleReconciliationAndFixedSearchPath(t *testing.T) {
+func TestProviderRecoverySQLFixedSearchPath(t *testing.T) {
 	db := adminIntegrationDB(t)
 	ctx := context.Background()
 	seedConsoleRecovery(t, db, 1, "resolved", 1)
-	if _, err := db.Pool.Exec(ctx, `DROP OWNED BY aggro_console_collector;DROP ROLE aggro_console_collector;
- CREATE ROLE aggro_console_collector NOSUPERUSER NOCREATEDB NOCREATEROLE;
- SELECT console_observe.reconcile_grants();SELECT provider_admission_reconcile_grants();
- CREATE SCHEMA recovery_shadow;CREATE TABLE recovery_shadow.provider_session_recovery_episodes(secret text);
+	if _, err := db.Pool.Exec(ctx, `CREATE SCHEMA recovery_shadow;CREATE TABLE recovery_shadow.provider_session_recovery_episodes(secret text);
  INSERT INTO recovery_shadow.provider_session_recovery_episodes VALUES('PRIVATE_SHADOW_SECRET');
- GRANT USAGE ON SCHEMA recovery_shadow TO aggro_console_collector;
- ALTER ROLE aggro_console_collector SET search_path=recovery_shadow,public`); err != nil {
+ GRANT USAGE ON SCHEMA recovery_shadow TO aggro_render_broker;
+ ALTER ROLE aggro_render_broker SET search_path=recovery_shadow,public`); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		db.Pool.Exec(context.Background(), `ALTER ROLE aggro_console_collector RESET search_path;DROP SCHEMA IF EXISTS recovery_shadow CASCADE`)
+		db.Pool.Exec(context.Background(), `ALTER ROLE aggro_render_broker RESET search_path;DROP SCHEMA IF EXISTS recovery_shadow CASCADE`)
 	})
-	collector := diagnosticRoleDB(t, db, "aggro_console_collector")
-	web := diagnosticRoleDB(t, db, "aggro_console_web")
+	collector := diagnosticRoleDB(t, db, "aggro_render_broker")
+	web := diagnosticRoleDB(t, db, "aggro_render_console")
 	if _, err := collector.Pool.Exec(ctx, `SET search_path=recovery_shadow,public`); err != nil {
 		t.Fatal(err)
 	}
@@ -234,21 +229,20 @@ func TestProviderRecoverySQLLateRoleReconciliationAndFixedSearchPath(t *testing.
 	if got.Status != "ok" || got.Data == nil || *got.Data.Empty || strings.Contains(string(raw), "PRIVATE_") {
 		t.Fatalf("late role or qualified helper failed: %+v", got)
 	}
-	for _, role := range []*store.DB{collector, web} {
-		for _, query := range []string{`SELECT * FROM public.provider_session_recovery_episodes`, `SELECT * FROM public.provider_session_recovery_attempts`,
-			`SELECT public.provider_session_recovery_failure(1::bigint,1::bigint,'transport')`, `SELECT console_observe.reconcile_grants()`} {
+	for _, role := range []*store.DB{web} {
+		for _, query := range []string{`SELECT * FROM operations.provider_session_recovery_episodes`, `SELECT * FROM operations.provider_session_recovery_attempts`,
+			`SELECT operations.provider_session_recovery_failure(1::bigint,1::bigint,'transport')`} {
 			diagnosticDenied(t, role, query)
 		}
 	}
-	diagnosticDenied(t, web, `SELECT console_observe.runtime_provider_recovery()`)
 }
 
 func TestProviderRecoverySQLLatestCollectorFailureDoesNotRefreshOldSample(t *testing.T) {
 	db := adminIntegrationDB(t)
 	ctx := context.Background()
 	seedConsoleRecovery(t, db, 1, "resolved", 1)
-	collector := diagnosticRoleDB(t, db, "aggro_console_collector")
-	web := diagnosticRoleDB(t, db, "aggro_console_web")
+	collector := diagnosticRoleDB(t, db, "aggro_render_broker")
+	web := diagnosticRoleDB(t, db, "aggro_render_console")
 	data, status, reason, err := collectPipeline(ctx, collector)
 	if err != nil {
 		t.Fatal(err)
@@ -297,7 +291,7 @@ func TestProviderRecoverySQLLockedPrefixHasBoundedIndexedWork(t *testing.T) {
  FROM generate_series(1,120);ANALYZE indexer_jobs`); err != nil {
 		t.Fatal(err)
 	}
-	collector := diagnosticRoleDB(t, db, "aggro_console_collector")
+	collector := diagnosticRoleDB(t, db, "aggro_render_broker")
 	got := collectProviderRecovery(ctx, collector)
 	if got.Status != "partial" || got.Data == nil || *got.Data.ProviderDeferredJobs.Observed != 100 || !*got.Data.ProviderDeferredJobs.Truncated ||
 		got.Data.ProviderDeferredJobs.NextRetryAt == nil || !got.Data.ProviderDeferredJobs.NextRetryAt.Before(time.Now().Add(-time.Hour)) {
@@ -305,7 +299,7 @@ func TestProviderRecoverySQLLockedPrefixHasBoundedIndexedWork(t *testing.T) {
 	}
 	var raw []byte
 	if err := db.Pool.QueryRow(ctx, `EXPLAIN(ANALYZE,BUFFERS,FORMAT JSON)
- SELECT run_at FROM public.indexer_jobs
+ SELECT run_at FROM operations.indexer_jobs
  WHERE finished_at IS NULL AND last_error='provider temporarily unavailable; retry scheduled'
  ORDER BY run_at,id LIMIT 101`).Scan(&raw); err != nil {
 		t.Fatal(err)
@@ -355,8 +349,8 @@ func TestProviderRecoverySQLZeroAttemptPrecreationDeadlineSurvivesCache(t *testi
 	if !due.Before(created) {
 		t.Fatal("fixture must match041second-grant producer clock order", created, due)
 	}
-	collector := diagnosticRoleDB(t, db, "aggro_console_collector")
-	web := diagnosticRoleDB(t, db, "aggro_console_web")
+	collector := diagnosticRoleDB(t, db, "aggro_render_broker")
+	web := diagnosticRoleDB(t, db, "aggro_render_console")
 	data, status, reason, err := collectPipeline(ctx, collector)
 	if err != nil {
 		t.Fatal(err)
@@ -385,8 +379,8 @@ func TestProviderRecoverySQLLifecycleAndSummaryCacheContradictionsRemainUnknown(
 	db := adminIntegrationDB(t)
 	ctx := context.Background()
 	seedConsoleRecovery(t, db, 1, "resolved", 2)
-	collector := diagnosticRoleDB(t, db, "aggro_console_collector")
-	web := diagnosticRoleDB(t, db, "aggro_console_web")
+	collector := diagnosticRoleDB(t, db, "aggro_render_broker")
+	web := diagnosticRoleDB(t, db, "aggro_render_console")
 	data, status, reason, err := collectPipeline(ctx, collector)
 	if err != nil {
 		t.Fatal(err)
@@ -448,8 +442,8 @@ func TestProviderRecoverySQLConnectingEscalationOverlapSurvivesCache(t *testing.
  SET escalated_at=created_at+interval '1 second',updated_at=clock_timestamp() WHERE id=$1`, id); err != nil {
 		t.Fatal(err)
 	}
-	collector := diagnosticRoleDB(t, db, "aggro_console_collector")
-	web := diagnosticRoleDB(t, db, "aggro_console_web")
+	collector := diagnosticRoleDB(t, db, "aggro_render_broker")
+	web := diagnosticRoleDB(t, db, "aggro_render_console")
 	data, status, reason, err := collectPipeline(ctx, collector)
 	if err != nil {
 		t.Fatal(err)
@@ -484,7 +478,7 @@ func TestProviderRecoverySQLNativeReadyProducerClocksSurviveCache(t *testing.T) 
 		t.Fatal(err)
 	}
 	var accepted bool
-	if err := db.Pool.QueryRow(ctx, `SELECT public.provider_ogmios_session_outcome('mainnet','ogmios',$1,$2,99123456789,'ready')`,
+	if err := db.Pool.QueryRow(ctx, `SELECT operations.provider_ogmios_session_outcome('mainnet','ogmios',$1,$2,99123456789,'ready')`,
 		fmt.Sprintf("%064x", 1), strings.Repeat("d", 32)).Scan(&accepted); err != nil || !accepted {
 		t.Fatal("native ready transition failed", accepted, err)
 	}
@@ -497,8 +491,8 @@ func TestProviderRecoverySQLNativeReadyProducerClocksSurviveCache(t *testing.T) 
 	if finished.After(updated) || finished.After(resolved) {
 		t.Fatal("041 ready transition violated its separate-statement ordering", finished, updated, resolved)
 	}
-	collector := diagnosticRoleDB(t, db, "aggro_console_collector")
-	web := diagnosticRoleDB(t, db, "aggro_console_web")
+	collector := diagnosticRoleDB(t, db, "aggro_render_broker")
+	web := diagnosticRoleDB(t, db, "aggro_render_console")
 	data, status, reason, err := collectPipeline(ctx, collector)
 	if err != nil {
 		t.Fatal(err)

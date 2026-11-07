@@ -40,9 +40,9 @@ bytes and metadata, and conditionally creates it. Each record is at most
 64 KiB; a complete compressed pack is limited to 20 MiB. Manifests are limited to
 256 KiB. A whole worker/restore/read operation has a 30-second context budget.
 
-The worker rereads the exact immutable object generation and compares every
+The worker rereads the exact immutable object version and compares every
 compressed range before creating the content-addressed manifest. It then verifies
-the manifest object generation/body and atomically commits the trusted SQL
+the manifest object version/body and atomically commits the trusted SQL
 manifest/locators and verified outbox state. All object I/O occurs outside SQL
 transactions. The one-minute fenced batch lease and deterministic conditional
 creation recover interruptions before upload, after upload, and before SQL
@@ -58,10 +58,10 @@ bounded background work, independent of browser traffic and source ingestion.
 
 The SQL/archive reader first validates a hot original. For a cold original it
 checks the trusted manifest digest, schema/codec, exact allowlisted bucket/object,
-immutable generation, network/key/provenance, contiguous extents, compressed and
+immutable version, network/key/provenance, contiguous extents, compressed and
 original checksums, object size and bounded decompression. Extra gzip members,
 trailing bytes, corruption, missing objects, unknown schema or locator mismatch
-fail closed. No arbitrary URL or mutable latest generation is followed. Missing
+fail closed. No arbitrary URL or mutable latest version is followed. Missing
 bytes remain unknown; they never become a successful empty payload.
 
 Settlement readers retain their existing SQL snapshot checks. Before opening the
@@ -116,7 +116,7 @@ rechecks actual archive availability before entering SQL, conditionally clears
 hot bytes, and persists resumable progress. The separate `LegacyReadsReady` gate
 defaults false even in the runtime constructor. Both indexing engines and every
 historical operator command must receive the verified reader before that gate
-can be qualified. API/authorizer processes are not given GCS or hydration access
+can be qualified. API/authorizer processes are not given S3 or hydration access
 just because they share environment configuration; their live and pending
 requirements stay pinned. An unsupported raw consumer must keep its dependencies
 hot until its integration is qualified.
@@ -144,22 +144,22 @@ verify a cloud backup by assertion. The migration/recovery owner must supply
 actual named-target backup receipts and full database restore evidence.
 
 `ProveRestore` deliberately bypasses hot SQL and reads every record in the covered
-generations. Only successful verification of all those ranges records a restore
+versions. Only successful verification of all those ranges records a restore
 proof. Retained backup coverage and demonstrated restore are checked again at
 eviction. `ExportRecoveryPage` emits bounded private locator/manifest pages;
 `RestoreRecoveryPage` verifies original ranges before rebuilding archive
 references. It does not replace a full SQL backup or reconstruct normalized
 history, dependency/pin/source-observation tables or application receipts. An
-older SQL backup must retain its original manifest generations, even after newer
+older SQL backup must retain its original manifest versions, even after newer
 packs have been added.
 
 There is no object deletion capability in the archive storage interface. SQL
 manifests, backup coverage and restore references are immutable, and referenced
-generations have no age-only expiry. Pending/failed outbox groups are also
+versions have no age-only expiry. Pending/failed outbox groups are also
 recovery roots: their pack names can be rebuilt deterministically from retained
 originals. Uploaded-but-uncommitted objects remain recoverable on retry.
 
-Any future orphan reconciliation must inventory exact generations and prove
+Any future orphan reconciliation must inventory exact versions and prove
 absence from live SQL locators, every retained SQL backup, backup coverage,
 exported recovery manifests and pending/failed outbox groups. It must also prove
 that the recovery window ended and no writer can still commit a reference. An
@@ -179,21 +179,21 @@ EVIDENCE_ARCHIVE_EVICTION_ENABLED=false
 ```
 
 Enabled configuration requires a normalized relative prefix ending `/`, an exact
-private bucket and the configured Cardano network. Disabled mode creates no GCS
+private bucket and the configured Cardano network. Disabled mode creates no S3
 client and makes no object request. `store.OpenEvidenceArchive` uses the existing
-pinned GCS library and the workload identity; it never provisions a bucket,
+pinned AWS SDK v2 S3 adapter and rotating Render OIDC identity; it never provisions a bucket,
 changes IAM, obtains signed URLs or embeds credentials.
 
 For the separately approved target, review these conditions before enabling:
 
-- Public access prevention and uniform bucket-level access; no public/signed URL
-  serving path. Prefix-scoped writer needs object create/get, readers need get.
+- S3 Block Public Access and bucket-owner-enforced object ownership; no public/signed URL
+  serving path. Prefix-scoped writers need PutObject/GetObjectVersion (and GetObject solely for conditional-create recovery HEAD); readers need GetObjectVersion.
   No archive runtime identity needs object delete, bucket/IAM administration or
   arbitrary object listing.
-- Immutable generations, retained versions and a lifecycle/retention policy that
+- Immutable versions, retained versions and a lifecycle/retention policy that
   cannot invalidate a live row, retained backup or recovery manifest. Versioning
-  alone does not justify deleting old generations.
-- Applied 031/032 migrations and companion concurrent indexes; reviewed SQL
+  alone does not justify deleting old versions.
+- Applied fresh PostgreSQL18 baseline; reviewed SQL
   grants/functions and all consumer binaries compatible with cold source rows.
 - Both independent indexing engines and historical operator commands wired to
   the same verified reader; legacy reader qualification recorded before its gate.
@@ -206,26 +206,43 @@ originals hot; restore exact bytes through verified recovery instead. Do not
 clear locators, drop receipts, reconstruct originals from JSON or loosen provider,
 network, wallet or signing restrictions to work around an archive outage.
 
-Source/local qualification is separate from GCS IAM/lifecycle verification,
+Source/local qualification is separate from S3 IAM/lifecycle verification,
 production recovery, paid resource enrollment, deployment and NFT-199 activation.
 No cloud objects or production payloads are changed by local fixture tests.
 
 ## Local verification
 
-Use the pinned Go 1.27.3 toolchain and an isolated loopback PostgreSQL 16
-`aggro_go_ci` database. Integration fixtures reset its schemas.
+Use the pinned Go 1.27.3 toolchain and isolated loopback PostgreSQL18
+`aggro_object_ci` database. Set `OBJECT_TEST_DATABASE_URL` to that exact disposable
+database; object integration fixtures reset its schemas and apply the fresh baseline.
 
 ```sh
-go -C backend test -race -count=1 ./internal/archive/... ./internal/store ./internal/indexer ./internal/queue ./internal/config
-go -C backend vet ./...
-go -C backend build ./...
-go -C backend mod verify
+go -C backend test -race -count=1 ./internal/objectstore ./internal/archive/... ./internal/media
+go -C backend test -race -count=1 ./internal/store -run '^TestArchive'
 ```
 
 Archive fixtures cover byte/provenance round trips, upload and SQL-commit
 interruptions, duplicate delivery, network-bound restart, immutable conflicts,
-partial/missing/corrupt generations, range and decompression bounds, backup and
+partial/missing/corrupt versions, range and decompression bounds, backup and
 older-manifest restore, pin/intent races, transitive roots, cold datum revival,
 unknown legacy fields, native/basket settlement and API read-model parity.
 These local fixtures do not prove cloud lifecycle policy, target restore or cost
 savings. Hosted CI remains subject to its existing billing gate.
+
+## S3 version contract
+
+`versionId` is an opaque, nonempty string, never the S3 unversioned sentinel
+`null`. It is stored without numeric conversion in SQL `object_version_id`,
+`pack_version_id`, and `manifest_version_id`. Every read pins the approved
+bucket, key and version. Uploads require a returned version ID, SHA-256 checksum,
+and exact-version HEAD verification. ETags, including multipart ETags, are not
+checksums. Archive range reads additionally verify compressed and original CBOR
+checksums against immutable manifests; original CBOR and provenance are unchanged.
+
+Media rows also store the bucket and SHA-256. The S3 media adapter verifies all
+bytes into a temporary file before response delivery, retaining bounded memory.
+Failed or ambiguous SQL commits retain uploaded objects rather than deleting
+possibly referenced versions. No object deletion API is exposed by the shared
+adapter. Keep all versions while native PITR reachability or the seven retained
+whole-database dump references are unproven; no age-only lifecycle expiry is safe.
+See [AWS runtime identities](aws-runtime.md) for workload separation.

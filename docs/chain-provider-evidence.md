@@ -2,9 +2,8 @@
 
 This reference freezes the PR51 compatibility boundary at
 `24a47d69cd1db674d57e6e9b444d94ed677cff3f` and defines the internal adapter
-contracts used by the gated chain and evidence implementations. The default
-Ogmios source, public OpenAPI and browser construction retain their existing
-semantics. Shared provider admission, the selectable Adder bridge, archive
+contracts used by the gated chain and evidence implementations. The rebuilt Render broker requires Adder ingestion; public OpenAPI and browser
+construction retain their existing semantics. Shared provider admission, the Adder bridge, archive
 storage/retention and combined worker implement separate parts of this contract;
 source availability does not qualify or activate a production target.
 
@@ -29,7 +28,7 @@ The Adder compatibility module pins the released graph and contains the
 `cmd/aggro-adder` process bridge. The backend launches that configured executable
 through private pipes, retaining a byte boundary between dependency graphs.
 The bridge replaces the stock lossy UTxO RPC input with demand-driven original
-block delivery and blocking output. It does not enable ingestion by default or
+block delivery and blocking output. Render requires this adapter but refuses unqualified endpoints; it does not
 qualify a production provider. Each module's `go.sum` pins its resolved graph.
 Adder 0.45.0 is commit `be2e6f75307b50ef31af06ac1ba548056ca0c3d9`, module checksum
 `h1:rhV8sZpItTV7gnip8+BGQ56y2ZFzdLHT44rBR5gcf6c=`.
@@ -53,17 +52,36 @@ same byte, Plutus and transaction regressions. A separate adapter may instead
 pass original bytes through the frozen versioned boundary to the current backend
 codec. The isolated module is not a production approval for either approach.
 
+The backend pins `golang.org/x/net` 0.62.0, the first fixed version for
+[GO-2026-6866](https://pkg.go.dev/vuln/GO-2026-6866) (`html.Render`) and
+[GO-2026-6860](https://pkg.go.dev/vuln/GO-2026-6860) (`html.Parse` and its
+variants). Production imports use HTTP header validation/IDNA; the local console
+fixture uses the bounded HTML tokenizer, not those affected functions. Keep the
+patch even though the affected functions are not called by the current backend.
+
+`golang.org/x/crypto` 0.58.0 remains required for supported cryptographic
+packages, including BLAKE2b, Argon2 and PBKDF2. Its
+[GO-2026-5932](https://pkg.go.dev/vuln/GO-2026-5932) advisory applies to the
+unmaintained `openpgp` package family and has no fixed version. The backend's
+resolved production and test import graph contains none of those packages;
+Go 1.27.3 with `govulncheck -test -show verbose ./...` reports no affected
+symbols or imported packages, while retaining this module-level finding.
+This is a non-imported dependency disposition, not a fixed-library or clean
+module-inventory claim. Recheck it whenever imports or dependencies change.
+These backend results do not cover the separate Adder graph or override the
+Dingo release-binary audit limitation documented in its local qualification.
+
 ## Producer and consumer map
 
 | Boundary | Current producer / retained state | Consumers and limits |
 | --- | --- | --- |
-| Authoritative history | `provider.Session` → `indexer.pullHistoryBlocks` → `ParseBlock`/`decodeHistoryTransaction` | `persistHistoryBlockDeferred`, catalog, loyalty, market settlement; source network/intersection, stable prefix and job fence are required |
+| Authoritative history | `provider.Session` → `indexer.pullHistoryBlocks` → `ParseBlock`/`decodeHistoryTransaction` | `decodeHistoryBlock` and `reduceHistoryBlock`, catalog, loyalty, market settlement; source network/intersection, stable prefix and job fence are required |
 | Fresh ledger | `provider.Client.Resolve`, `ResolveAddresses`, `Protocol`, `Tip` | API chain/ownership routes, `transactions.Service`, fee authorizer and historical-source live-outref checks; archive/index availability never substitutes for a live ledger check |
 | Evaluation | `Client.Evaluate` via Ogmios | API and private transaction validator; purpose/index and exact unsigned CBOR remain bound to the transaction |
 | Submission | `Client.Submit` | Private validator after wallet-witness/fresh-ledger checks; durable candidate and body hash survive an ambiguous response; no automatic re-signing |
 | Datum preimage | `Client.Datum` validates exact hash-bound bytes from existing providers; `chain_history_datums.cbor` | Cardano decoders, indexer repair, APIs and transaction continuations; current `ReadEvidence` supports only this existing datum capability |
 | Retained settlement | `chain_history_outputs.body`, `chain_history_transactions`, raw member tables | `cnft_settlement`, `tokenriot_settlement`, JPG/venue Value settlement, store views/volume; unavailable evidence cannot authenticate a sale |
-| Selectable native source | `provider.ChainSource`/`ChainStream` with the isolated Adder bridge | Original NativeBytes, exact point, bounded pull and commit acknowledgement; opt-in capability and provider gates apply |
+| Required Render native source | `provider.ChainSource`/`ChainStream` with the isolated Adder bridge | Original NativeBytes, exact point, bounded pull and commit acknowledgement; target capability and provider gates apply |
 | Original retrieval | `evidence.Reader`, `Payload`, `Locator`, selective SQL outbox and private archive | Only authenticated captured originals are available; absent block/transaction originals remain `ErrUnavailable`, never reconstructed bytes |
 
 `transactions.Provider` composes `LedgerQueries`, `DatumReader`, `Evaluator` and
@@ -189,16 +207,16 @@ Sources: pinned [mapper](https://github.com/blinklabs-io/adder/blob/be2e6f75307b
 
 ## Archive locator and schema ownership
 
-`evidence.Locator` names a private bucket/object and immutable generation, one
+`evidence.Locator` names a private bucket/object and immutable version, one
 record's compressed range (`Offset`, `Length`), bounded uncompressed length,
 compression, payload SHA-256, manifest SHA-256, schema, key and provenance.
 Schema 1 uses individually gzip-compressed records, a maximum 16 MiB uncompressed
-pack and the payload limit above. Validate the configured private bucket/object allowlist and immutable generation.
+pack and the payload limit above. Validate the configured private bucket/object allowlist and immutable version.
 Check uint64 range overflow/object bounds,
-generation, decompression bounds, checksums, network, kind/hash and provenance
+version, decompression bounds, checksums, network, kind/hash and provenance
 before returning bytes. Unknown locators, missing objects, corruption and
 unsupported schema/codecs fail closed, preserving unknown evidence. Never follow
-an arbitrary URL from a row, log signed URLs or fetch another generation.
+an arbitrary URL from a row, log signed URLs or fetch another version.
 
 NFT-186 owns transactional SQL outbox and immutable pack/manifest implementation;
 NFT-187 owns verified read-through, dependency pins and retention. Object I/O
@@ -207,7 +225,7 @@ successful backup covering the manifest, demonstrated restore, and dependency
 pins rechecked under lock immediately before the conditional SQL update. Retain
 live/unspent orders, configurations and pending/replay/repair dependency closure.
 Searchable normalized history, memberships, accounting/loyalty, cursors and
-rollback protection remain in SQL. Referenced generations outlive every row and
+rollback protection remain in SQL. Referenced versions outlive every row and
 retained backup; no age-only deletion.
 
 The original freeze added no migration. Transactional 024–026, concurrent
@@ -224,7 +242,7 @@ No public API schema change is needed here.
 
 ## Local compatibility checks
 
-Use the repository's Go 1.27.3 runtime and a fresh **loopback-only** PostgreSQL 16
+Use the repository's Go 1.27.3 runtime and a fresh **loopback-only** PostgreSQL 18
 `aggro_go_ci` database. Integration fixtures reset their isolated schema. Do not
 point them at development or production data.
 

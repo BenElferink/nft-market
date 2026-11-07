@@ -109,7 +109,7 @@ func (a *EvidenceArchive) RecordBackup(ctx context.Context, id, receipt string, 
 	})
 }
 
-// ProveRestore reads every record from each generation covered by this backup,
+// ProveRestore reads every record from each version ID covered by this backup,
 // deliberately bypassing all hot SQL bytes. Only actual verified reads produce
 // a proof; a caller cannot set a restore-success boolean.
 func (a *EvidenceArchive) ProveRestore(ctx context.Context, backupID string) error {

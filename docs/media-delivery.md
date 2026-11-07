@@ -64,7 +64,7 @@ generic gateway failure; malformed or multipart ranges return 416 locally.
 Successful responses use `Cache-Control: public, max-age=300` and always vary by
 Origin, allowing browser/intermediary reuse. Errors are generic and not cached.
 Public gateway availability remains best effort. Streaming also consumes the
-existing GKE API's bandwidth and resources.
+API service's bandwidth and resources.
 
 ## Configuration and rollout
 
@@ -76,7 +76,7 @@ backend Kubernetes Secrets before rolling workloads. Backend media delivery also
 ignores any stale process environment value.
 
 Retired `MEDIA_GATEWAYS` and `MEDIA_DELIVERY_*` settings remain unsupported.
-The fixed NFT preview-origin policy is described in [GKE operations](gke.md).
+The fixed NFT preview-origin policy is described in [Render operations](render-runtime.md).
 Deploy the public-only API image and remove `PINATA_GATEWAY_TOKEN` from
 `public/backend-api` as part of a reviewed API-only rollout for an existing cluster.
 The general Secret loader can roll other workloads. Preserve contract release,

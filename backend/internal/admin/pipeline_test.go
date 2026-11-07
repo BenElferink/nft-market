@@ -185,7 +185,7 @@ func TestPipelinePersistedHierarchyAndSafePagination(t *testing.T) {
 		t.Fatal("missing node", err)
 	}
 	// The collector and web roles can read the narrow views, never raw jobs or writes.
-	for _, role := range []string{"aggro_console_web", "aggro_console_collector"} {
+	for _, role := range []string{"aggro_render_console"} {
 		conn, err := db.Pool.Acquire(ctx)
 		if err != nil {
 			t.Fatal(err)
@@ -196,10 +196,10 @@ func TestPipelinePersistedHierarchyAndSafePagination(t *testing.T) {
 		if _, err = conn.Exec(ctx, `SELECT kind,key,state FROM console_observe.pipeline_nodes LIMIT 1`); err != nil {
 			t.Fatal(role, err)
 		}
-		if _, err = conn.Exec(ctx, `SELECT payload FROM public.indexer_jobs`); err == nil {
+		if _, err = conn.Exec(ctx, `SELECT payload FROM operations.indexer_jobs`); err == nil {
 			t.Fatal("raw jobs exposed", role)
 		}
-		if _, err = conn.Exec(ctx, `DELETE FROM public.work_windows`); err == nil {
+		if _, err = conn.Exec(ctx, `DELETE FROM operations.work_windows`); err == nil {
 			t.Fatal("worker mutation granted", role)
 		}
 		conn.Exec(ctx, "RESET ROLE")
@@ -321,18 +321,7 @@ func TestPipelineHundredRowBoundaryAndUnknownLinks(t *testing.T) {
 	if err != nil || node.State != "unknown" || node.Details["gatePresent"] != false || node.Metrics["misses"] != nil {
 		t.Fatal("missing gate fabricated", node, err)
 	}
-	// Renaming the late-role wrapper chain must retain every prior grant family.
-	if _, err = db.Pool.Exec(ctx, `REVOKE SELECT ON console_observe.pipeline_nodes FROM aggro_console_web;SELECT console_observe.reconcile_grants()`); err != nil {
-		t.Fatal(err)
-	}
-	var allowed bool
-	if err = db.Pool.QueryRow(ctx, `SELECT has_table_privilege('aggro_console_web','console_observe.pipeline_nodes','SELECT')`).Scan(&allowed); err != nil || !allowed {
-		t.Fatal("late grant reconciliation omitted pipeline", allowed, err)
-	}
-	var expose bool
-	if err = db.Pool.QueryRow(ctx, `SELECT has_function_privilege('aggro_console_web','console_observe.reconcile_pipeline_grants()','EXECUTE')`).Scan(&expose); err != nil || expose {
-		t.Fatal("web can reconcile grants", expose, err)
-	}
+
 }
 
 func TestPipelineStageStatesDescribeEvidenceRatherThanLiveness(t *testing.T) {

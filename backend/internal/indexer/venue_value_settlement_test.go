@@ -261,7 +261,7 @@ func TestVenueValueCanonicalHistorySQLRollbackAndReplay(t *testing.T) {
 				}
 			}
 			tokenRiotHistoryOnlyUpstream(t, e, 100000200)
-			if _, err = e.DB.Pool.Exec(ctx, `CREATE FUNCTION value_fail_sale() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'forced rollback'; END $$; CREATE TRIGGER value_fail_sale BEFORE INSERT ON sales FOR EACH STATEMENT EXECUTE FUNCTION value_fail_sale()`); err != nil {
+			if _, err = e.DB.Pool.Exec(ctx, `CREATE FUNCTION application.value_fail_sale() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'forced rollback'; END $$; CREATE TRIGGER value_fail_sale BEFORE INSERT ON sales FOR EACH STATEMENT EXECUTE FUNCTION application.value_fail_sale()`); err != nil {
 				t.Fatal(err)
 			}
 			work := Work{Kind: "spend-tx", Venue: venue, Address: match.Address, TxHash: match.Spent.TxHash, Match: &match}
@@ -273,7 +273,7 @@ func TestVenueValueCanonicalHistorySQLRollbackAndReplay(t *testing.T) {
 			if err = e.DB.Pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM sales)+(SELECT count(*) FROM sale_members)+(SELECT count(*) FROM activity)`).Scan(&count); err != nil || count != 0 {
 				t.Fatal("partial accounting survived rollback", count, err)
 			}
-			if _, err = e.DB.Pool.Exec(ctx, `DROP TRIGGER value_fail_sale ON sales; DROP FUNCTION value_fail_sale()`); err != nil {
+			if _, err = e.DB.Pool.Exec(ctx, `DROP TRIGGER value_fail_sale ON sales; DROP FUNCTION application.value_fail_sale()`); err != nil {
 				t.Fatal(err)
 			}
 			for replay := range 2 {

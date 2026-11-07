@@ -1,4 +1,4 @@
-// Package maintenance coordinates long SQL operations and platform resizes.
+// Package maintenance coordinates durable owner-fenced SQL maintenance.
 // A durable owner is never replaced merely because a process or lease expired.
 package maintenance
 
@@ -16,11 +16,10 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// Must match store.Migrate. A legacy migration holding this key already blocks
-// controller admission, even before all operator tools adopt the durable row.
+// Matches the owner-only operations.maintenance_* functions.
 const AdvisoryKey int64 = 1095191378
 
-var ErrBusy = errors.New("SQL maintenance or capacity change is active")
+var ErrBusy = errors.New("SQL maintenance is active")
 
 type Fence struct {
 	Kind      string
@@ -94,60 +93,28 @@ func NewOwner(command string) (string, error) {
 func validIdentity(kind, owner string) bool {
 	return (kind == "migration" || kind == "replay" || kind == "repair") && regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`).MatchString(owner)
 }
-func helpersAvailable(ctx context.Context, q Querier) (bool, error) {
-	var available bool
-	err := q.QueryRow(ctx, `SELECT to_regprocedure('public.maintenance_acquire(text,text)') IS NOT NULL`).Scan(&available)
-	return available, err
-}
-func requireSchemaOwner(ctx context.Context, q Querier) error {
-	var owner bool
-	if err := q.QueryRow(ctx, `SELECT current_user=pg_get_userbyid(relowner) FROM pg_catalog.pg_class WHERE oid=to_regclass('public.platform_change_fence')`).Scan(&owner); err != nil || !owner {
-		return errors.New("maintenance helpers require migration038 before restricted operator use")
-	}
-	return nil
-}
 func ReadFence(ctx context.Context, q Querier) (Fence, error) {
 	var f Fence
-	helpers, err := helpersAvailable(ctx, q)
-	if err != nil {
-		return f, err
-	}
-	sql := `SELECT kind,owner,token,started_at FROM public.platform_change_fence WHERE singleton`
-	if helpers {
-		sql = `SELECT kind,owner,token,started_at FROM public.maintenance_fence()`
-	}
-	err = q.QueryRow(ctx, sql).Scan(&f.Kind, &f.Owner, &f.Token, &f.StartedAt)
+	err := q.QueryRow(ctx, `SELECT kind,owner,token,started_at FROM operations.maintenance_fence()`).Scan(&f.Kind, &f.Owner, &f.Token, &f.StartedAt)
 	return f, err
 }
 func (g *Guard) Fence(ctx context.Context) (Fence, error) { return ReadFence(ctx, g.Conn) }
 
-// Claim reuses a held advisory session or its transaction. Before038 only the
-// actual schema owner may use direct SQL; it never grants an operator fallback.
+// Claim requires the owner-only baseline function; no historical SQL fallback.
 func Claim(ctx context.Context, q Querier, kind, owner string) (Fence, error) {
 	var f Fence
 	if !validIdentity(kind, owner) {
 		return f, errors.New("invalid maintenance owner or kind")
 	}
-	helpers, err := helpersAvailable(ctx, q)
-	if err != nil {
-		return f, err
-	}
-	sql := `SELECT kind,owner,token,started_at FROM public.maintenance_acquire($1,$2)`
-	if !helpers {
-		if err = requireSchemaOwner(ctx, q); err != nil {
-			return f, err
-		}
-		sql = `UPDATE public.platform_change_fence SET kind=$1,owner=$2,token=token+1,started_at=clock_timestamp() WHERE singleton AND kind='' AND NOT EXISTS(SELECT FROM public.capacity_intents WHERE status IN('prepared','submitted','ambiguous')) RETURNING kind,owner,token,started_at`
-	}
-	err = q.QueryRow(ctx, sql, kind, owner).Scan(&f.Kind, &f.Owner, &f.Token, &f.StartedAt)
+	err := q.QueryRow(ctx, `SELECT kind,owner,token,started_at FROM operations.maintenance_acquire($1,$2)`, kind, owner).Scan(&f.Kind, &f.Owner, &f.Token, &f.StartedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		err = ErrBusy
 	}
 	return f, err
 }
 
-// AcquireMaintenance holds the connection/advisory session for callers such as
-// migrations. BeginOperation below releases that short session for pool1 work.
+// AcquireMaintenance holds the connection and advisory session for owner work.
+// BeginOperation below releases that short session for pool1 work.
 func AcquireMaintenance(ctx context.Context, pool *pgxpool.Pool, kind, owner string) (*Guard, Fence, error) {
 	if !validIdentity(kind, owner) {
 		return nil, Fence{}, errors.New("invalid maintenance owner or kind")
@@ -167,65 +134,26 @@ func (g *Guard) ReleaseMaintenance(ctx context.Context, f Fence) error {
 	if g.closed || !validIdentity(f.Kind, f.Owner) || f.Token < 1 {
 		return ErrBusy
 	}
-	helpers, err := helpersAvailable(ctx, g.Conn)
-	if err != nil {
-		return err
-	}
-	if helpers {
-		var released bool
-		err = g.Conn.QueryRow(ctx, `SELECT public.maintenance_release($1,$2,$3)`, f.Kind, f.Owner, f.Token).Scan(&released)
-		if err == nil && !released {
-			err = ErrBusy
-		}
-		return err
-	}
-	if err = requireSchemaOwner(ctx, g.Conn); err != nil {
-		return err
-	}
-	r, err := g.Conn.Exec(ctx, `UPDATE public.platform_change_fence SET kind='',owner='',started_at=NULL WHERE singleton AND kind=$1 AND owner=$2 AND token=$3 AND NOT EXISTS(SELECT FROM public.capacity_intents WHERE status IN('prepared','submitted','ambiguous'))`, f.Kind, f.Owner, f.Token)
-	if err == nil && r.RowsAffected() != 1 {
+	var released bool
+	err := g.Conn.QueryRow(ctx, `SELECT operations.maintenance_release($1,$2,$3)`, f.Kind, f.Owner, f.Token).Scan(&released)
+	if err == nil && !released {
 		err = ErrBusy
 	}
 	return err
 }
 
-// Recover requires exact abandoned identity and a receipt recording external
-// confirmation that old process/SQL work ended. No timer creates that receipt.
+// Recover requires exact abandoned identity and a separately reviewed receipt.
+// Process death or lease expiry cannot grant recovery authority.
 func (g *Guard) Recover(ctx context.Context, f Fence, receiptSHA256 string) error {
 	if g.closed || !validIdentity(f.Kind, f.Owner) || f.Token < 1 || !regexp.MustCompile(`^[0-9a-f]{64}$`).MatchString(receiptSHA256) {
 		return errors.New("reviewed maintenance recovery identity and receipt are required")
 	}
-	helpers, err := helpersAvailable(ctx, g.Conn)
-	if err != nil {
-		return err
+	var recovered bool
+	err := g.Conn.QueryRow(ctx, `SELECT operations.maintenance_recover($1,$2,$3,$4)`, f.Kind, f.Owner, f.Token, receiptSHA256).Scan(&recovered)
+	if err == nil && !recovered {
+		err = ErrBusy
 	}
-	if helpers {
-		var recovered bool
-		err = g.Conn.QueryRow(ctx, `SELECT public.maintenance_recover($1,$2,$3,$4)`, f.Kind, f.Owner, f.Token, receiptSHA256).Scan(&recovered)
-		if err == nil && !recovered {
-			err = ErrBusy
-		}
-		return err
-	}
-	if err = requireSchemaOwner(ctx, g.Conn); err != nil {
-		return err
-	}
-	tx, err := g.Conn.Begin(ctx)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback(ctx)
-	r, err := tx.Exec(ctx, `UPDATE public.platform_change_fence SET kind='',owner='',started_at=NULL WHERE singleton AND kind=$1 AND owner=$2 AND token=$3 AND NOT EXISTS(SELECT FROM public.capacity_intents WHERE status IN('prepared','submitted','ambiguous'))`, f.Kind, f.Owner, f.Token)
-	if err != nil {
-		return err
-	}
-	if r.RowsAffected() != 1 {
-		return ErrBusy
-	}
-	if _, err = tx.Exec(ctx, `INSERT INTO public.platform_change_recoveries(kind,owner,token,receipt_sha256) VALUES($1,$2,$3,$4)`, f.Kind, f.Owner, f.Token, receiptSHA256); err != nil {
-		return fmt.Errorf("record maintenance recovery: %w", err)
-	}
-	return tx.Commit(ctx)
+	return err
 }
 
 type Operation struct {

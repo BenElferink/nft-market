@@ -1,11 +1,13 @@
 import { useSyncExternalStore } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { CollectionDiscovery } from "./collection-discovery";
 import { CartProvider } from "@/lib/cart";
 import { ToastProvider } from "./toast";
 import { mockBaseLoyalty } from "@/test/loyalty-fixtures";
 import type { CollectionRecord, Listing } from "@aggro/types";
+
+const routerTiming = vi.hoisted<{ heldSearch: string | null }>(() => ({ heldSearch: null }));
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ refresh: vi.fn() }),
@@ -13,7 +15,7 @@ vi.mock("next/navigation", () => ({
     const search = useSyncExternalStore((notify) => {
       window.addEventListener("popstate", notify);
       return () => window.removeEventListener("popstate", notify);
-    }, () => window.location.search, () => "");
+    }, () => routerTiming.heldSearch ?? window.location.search, () => "");
     return new URLSearchParams(search);
   },
 }));
@@ -30,18 +32,56 @@ function desk(rows = listings) {
   return render(<ToastProvider><CartProvider><CollectionDiscovery collection={collection} listings={rows} offers={[]} events={[]} /></CartProvider></ToastProvider>);
 }
 beforeEach(() => {
+  routerTiming.heldSearch = null;
   mockBaseLoyalty();
   window.history.replaceState(null, "", path);
   const replace = window.history.replaceState.bind(window.history);
   // Next's documented native-history integration updates useSearchParams.
   vi.spyOn(window.history, "replaceState").mockImplementation((...args) => {
     replace(...args);
-    window.dispatchEvent(new PopStateEvent("popstate"));
+    if (routerTiming.heldSearch === null) window.dispatchEvent(new PopStateEvent("popstate"));
   });
 });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 describe("collection discovery controls", () => {
+  it("keeps successive keystrokes and filter edits while router search params lag", async () => {
+    routerTiming.heldSearch = "";
+    desk();
+    const input = screen.getByRole("searchbox", { name: "Search assets", exact: true });
+    window.history.replaceState(null, "", `${path}?other=keep#assets`);
+    const entries = window.history.length;
+    fireEvent.change(input, { target: { value: "A" } });
+    expect(input).toHaveValue("A");
+    fireEvent.change(input, { target: { value: "Al" } });
+    expect(input).toHaveValue("Al");
+    fireEvent.click(screen.getByTestId("asset-filters-open"));
+    fireEvent.click(await screen.findByTestId("asset-sort"));
+    fireEvent.click(screen.getByRole("option", { name: "Name", exact: true }));
+    expect(input).toHaveValue("Al");
+    expect(new URLSearchParams(window.location.search).get("q")).toBe("Al");
+    expect(new URLSearchParams(window.location.search).get("sort")).toBe("name");
+    expect(window.history.length).toBe(entries);
+    expect(new URLSearchParams(window.location.search).get("other")).toBe("keep");
+    expect(window.location.hash).toBe("#assets");
+    // A delayed intermediate router observation must not overwrite the URL.
+    act(() => {
+      routerTiming.heldSearch = "?q=A";
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+    expect(input).toHaveValue("Al");
+    act(() => {
+      routerTiming.heldSearch = null;
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+    expect(input).toHaveValue("Al");
+    act(() => {
+      window.history.replaceState(null, "", `${path}?q=Bravo&other=keep#assets`);
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+    expect(input).toHaveValue("Bravo");
+  });
+
   it("restores URL filters on a fresh mount and clears all of them together", async () => {
     const params = new URLSearchParams({ q: "Bravo", sort: "name", dir: "desc", venue: "aggro", traits: JSON.stringify([{ trait: "Class", value: "Captain" }]) });
     window.history.replaceState(null, "", `${path}?${params}&other=keep#assets`);

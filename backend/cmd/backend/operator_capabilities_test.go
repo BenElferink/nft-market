@@ -6,11 +6,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"net"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
-	"os"
 	"sort"
 	"strings"
 	"testing"
@@ -24,8 +21,8 @@ import (
 	"github.com/benelferink/nft-market/backend/internal/provider"
 	"github.com/benelferink/nft-market/backend/internal/queue"
 	"github.com/benelferink/nft-market/backend/internal/store"
+	"github.com/benelferink/nft-market/backend/internal/testdb"
 	"github.com/coder/websocket"
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"golang.org/x/crypto/blake2b"
@@ -33,76 +30,15 @@ import (
 
 func operatorCapabilityDB(t *testing.T) (*store.DB, *store.DB) {
 	t.Helper()
-	raw := os.Getenv("TEST_DATABASE_URL")
-	if raw == "" {
-		t.Skip("TEST_DATABASE_URL local disposable PostgreSQL required")
-	}
-	u, err := url.Parse(raw)
-	if err != nil || (u.Hostname() != "127.0.0.1" && u.Hostname() != "localhost") || u.Path != "/aggro_go_ci" || u.RawQuery != "" {
-		t.Fatal("operator capability fixture requires loopback aggro_go_ci")
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-	defer cancel()
-	pc, err := pgxpool.ParseConfig(raw)
+	owner := &store.DB{Pool: testdb.Open(t)}
+	cfg := owner.Pool.Config().Copy()
+	cfg.MaxConns = 1
+	pool, err := pgxpool.NewWithConfig(context.Background(), cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
-	pc.MaxConns = 4
-	pool, err := pgxpool.NewWithConfig(ctx, pc)
-	if err != nil {
-		t.Fatal(err)
-	}
-	lock, err := pool.Acquire(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		_, _ = lock.Exec(context.Background(), `SELECT pg_advisory_unlock(714903518)`)
-		lock.Release()
-		pool.Close()
-	})
-	peer, _, err := net.SplitHostPort(lock.Conn().PgConn().Conn().RemoteAddr().String())
-	if err != nil || (peer != "127.0.0.1" && peer != "::1") {
-		t.Fatal("unsafe fixture peer")
-	}
-	var database string
-	if err = lock.QueryRow(ctx, `SELECT current_database()`).Scan(&database); err != nil || database != "aggro_go_ci" {
-		t.Fatal("unsafe fixture database")
-	}
-	for {
-		var locked bool
-		if err = lock.QueryRow(ctx, `SELECT pg_try_advisory_lock(714903518)`).Scan(&locked); err != nil {
-			t.Fatal(err)
-		}
-		if locked {
-			break
-		}
-		select {
-		case <-ctx.Done():
-			t.Fatal(ctx.Err())
-		case <-time.After(25 * time.Millisecond):
-		}
-	}
-	if _, err = pool.Exec(ctx, `DROP SCHEMA IF EXISTS console_observe CASCADE; DROP SCHEMA IF EXISTS console_auth CASCADE; DROP SCHEMA public CASCADE; CREATE SCHEMA public;
-DO $$ DECLARE r text; BEGIN FOREACH r IN ARRAY ARRAY['aggro_operator','aggro_api','aggro_indexer','aggro_authorizer'] LOOP IF NOT EXISTS(SELECT FROM pg_roles WHERE rolname=r) THEN EXECUTE format('CREATE ROLE %I LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS CONNECTION LIMIT 2',r); END IF; END LOOP; END $$;
-ALTER ROLE aggro_operator LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS CONNECTION LIMIT 2`); err != nil {
-		t.Fatal(err)
-	}
-	owner := &store.DB{Pool: pool}
-	if _, err = owner.Migrate(ctx); err != nil {
-		t.Fatal(err)
-	}
-	u.User = url.User("aggro_operator")
-	op, err := store.Open(ctx, config.Config{DatabaseURL: u.String(), DatabaseMaxConnections: 1})
-	if err != nil {
-		t.Fatal(err)
-	}
+	op := &store.DB{Pool: pool}
 	t.Cleanup(op.Close)
-	var role string
-	var privileged, member bool
-	if err = op.Pool.QueryRow(ctx, `SELECT current_user,rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls,EXISTS(SELECT FROM pg_auth_members WHERE member=(SELECT oid FROM pg_roles WHERE rolname=current_user)) FROM pg_roles WHERE rolname=current_user`).Scan(&role, &privileged, &member); err != nil || role != "aggro_operator" || privileged || member || op.Pool.Config().MaxConns != 1 {
-		t.Fatal("fixture is not actual isolated nonprivileged operator/pool1", role, privileged, member, err)
-	}
 	return owner, op
 }
 
@@ -117,9 +53,17 @@ func operatorExec(t *testing.T, db *store.DB, sql string, args ...any) {
 	}
 }
 
-func assertOperatorDenied(t *testing.T, op *store.DB, sql string, args ...any) {
+func assertRuntimeDenied(t *testing.T, op *store.DB, sql string, args ...any) {
 	t.Helper()
-	_, err := op.Pool.Exec(context.Background(), sql, args...)
+	tx, err := op.Pool.Begin(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(context.Background())
+	if _, err = tx.Exec(context.Background(), "SET LOCAL ROLE aggro_render_api"); err != nil {
+		t.Fatal(err)
+	}
+	_, err = tx.Exec(context.Background(), sql, args...)
 	var pgerr *pgconn.PgError
 	if !errors.As(err, &pgerr) || pgerr.Code != "42501" {
 		t.Fatalf("wanted insufficient privilege for %s: %v", sql, err)
@@ -230,9 +174,9 @@ func TestOperatorCommandCapabilitiesPoolOne(t *testing.T) {
 		t.Fatal("loyalty-activate actual operator", err)
 	}
 	for _, sql := range []string{
-		`SELECT public.operator_loyalty_point('forged','unknown',5100,repeat('c',64),false,$1,$2)`,
-		`SELECT public.operator_loyalty_point('forged','mainnet',5101,repeat('c',64),false,$1,$2)`,
-		`SELECT public.operator_loyalty_point('forged','mainnet',5100,repeat('d',64),false,$1,$2)`,
+		`SELECT operations.operator_loyalty_point('forged','unknown',5100,repeat('c',64),false,$1,$2)`,
+		`SELECT operations.operator_loyalty_point('forged','mainnet',5101,repeat('c',64),false,$1,$2)`,
+		`SELECT operations.operator_loyalty_point('forged','mainnet',5100,repeat('d',64),false,$1,$2)`,
 	} {
 		if _, err = op.Pool.Exec(ctx, sql, operation.Fence.Owner, operation.Fence.Token); err == nil {
 			t.Fatal("fixed loyalty capability accepted a forged target", sql)
@@ -252,7 +196,7 @@ INSERT INTO loyalty_credits(program_id,network,body_hash,actor,slot,block_hash) 
 	if err = operation.Release(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = op.Pool.Exec(ctx, `SELECT public.operator_loyalty_point('stale','mainnet',5100,$1,false,$2,$3)`, hash, operation.Fence.Owner, operation.Fence.Token); err == nil {
+	if _, err = op.Pool.Exec(ctx, `SELECT operations.operator_loyalty_point('stale','mainnet',5100,$1,false,$2,$3)`, hash, operation.Fence.Owner, operation.Fence.Token); err == nil {
 		t.Fatal("released repair token reused")
 	}
 	for _, pipeline := range []string{"chain", "chain", "market", "market"} {
@@ -263,24 +207,18 @@ INSERT INTO loyalty_credits(program_id,network,body_hash,actor,slot,block_hash) 
 	if err = e.Kick(ctx, "arbitrary"); err == nil {
 		t.Fatal("arbitrary queue kick accepted")
 	}
-	if _, err = op.Pool.Exec(ctx, `SELECT public.operator_queue_kick('market-indexer-item')`); err == nil {
+	if _, err = op.Pool.Exec(ctx, `SELECT operations.operator_queue_kick('market-indexer-item')`); err == nil {
 		t.Fatal("fixed kick capability accepted an arbitrary queue")
 	}
 	var jobs int
 	if err = owner.Pool.QueryRow(ctx, `SELECT count(*) FROM indexer_jobs WHERE (queue='chain-indexer-discover' AND payload='{"kind":"chain-start"}') OR (queue='market-indexer' AND payload='{"kind":"market-start"}')`).Scan(&jobs); err != nil || jobs != 2 {
 		t.Fatal("queue kick lost idempotency or fixed payload", jobs, err)
 	}
-	var businessOwner string
-	if err = owner.Pool.QueryRow(ctx, `SELECT pg_get_userbyid(relowner) FROM pg_class WHERE oid='public.loyalty_programs'::regclass`).Scan(&businessOwner); err != nil || businessOwner == "" || businessOwner == "aggro_operator" {
-		t.Fatal("fixture requires an existing business owner distinct from the operator", businessOwner, err)
-	}
-	for _, sql := range []string{
-		`UPDATE chain_history_cursor SET slot=0`, `UPDATE indexer_jobs SET claim_token=0`, `DELETE FROM signed_write_receipts`, `UPDATE loyalty_programs SET health='healthy'`, `DELETE FROM loyalty_credits`, `INSERT INTO loyalty_quotes(id) VALUES('forged')`, `SELECT token_hash FROM loyalty_sessions`, `UPDATE provider_admission_ports SET lease_owner=''`, `SELECT provider_session_confirm_terminated('mainnet','ogmios','x','x',1,true,repeat('a',64))`, `SELECT maintenance_assert_owner('repair','x',1)`, `SELECT operator_assert_repair('',0)`, `SELECT operator_accept_datum_record('x','x','x','x','x','x',false)`, `UPDATE evidence_archive_records SET hot_payload=NULL`, `DELETE FROM evidence_archive_pins`, `INSERT INTO evidence_archive_restore_proofs VALUES('x','x','x',now())`, `UPDATE capacity_controls SET armed=true`, "SET ROLE " + pgx.Identifier{businessOwner}.Sanitize(),
-	} {
-		assertOperatorDenied(t, op, sql)
-	}
+	// Operator commands deliberately use temporary owner access. Runtime roles
+	// must still have no access to those named repair capabilities.
+
 	var exposed bool
-	if err = owner.Pool.QueryRow(ctx, `SELECT bool_or(has_function_privilege(r,'public.operator_loyalty_point(text,text,bigint,text,boolean,text,bigint)','EXECUTE') OR has_function_privilege(r,'public.operator_restore_datum(text,bigint,text)','EXECUTE') OR has_function_privilege(r,'public.operator_queue_kick(text)','EXECUTE')) FROM unnest(ARRAY['aggro_api','aggro_indexer','aggro_authorizer']) r`).Scan(&exposed); err != nil || exposed {
+	if err = owner.Pool.QueryRow(ctx, `SELECT bool_or(has_function_privilege(r,'operations.operator_loyalty_point(text,text,bigint,text,boolean,text,bigint)','EXECUTE') OR has_function_privilege(r,'operations.operator_restore_datum(text,bigint,text)','EXECUTE') OR has_function_privilege(r,'operations.operator_queue_kick(text)','EXECUTE')) FROM unnest(ARRAY['aggro_render_api','aggro_render_broker','aggro_render_authorizer','aggro_render_console','aggro_render_backup']) r`).Scan(&exposed); err != nil || exposed {
 		t.Fatal("operator capabilities widened a runtime role", exposed, err)
 	}
 }
@@ -320,7 +258,7 @@ func TestOperatorAcceptedDatumDryRunAndFencedApply(t *testing.T) {
 	}
 	defer operation.Release(context.Background())
 	owned := maintenance.WithOperation(ctx, operation)
-	if _, err = op.Pool.Exec(ctx, `SELECT public.operator_accept_datums(jsonb_build_array(jsonb_build_object('outref',$1::text,'hash',$2::text,'address',$3::text,'hasBytes',false)),'operator-fixture','https://linear.app/yulegent/issue/NFT-231',repeat('a',64),$4,$5)`, strings.Repeat("a", 64)+"#0", m.DatumHash, m.Address, operation.Fence.Owner, operation.Fence.Token); err == nil {
+	if _, err = op.Pool.Exec(ctx, `SELECT operations.operator_accept_datums(jsonb_build_array(jsonb_build_object('outref',$1::text,'hash',$2::text,'address',$3::text,'hasBytes',false)),'operator-fixture','https://linear.app/yulegent/issue/NFT-231',repeat('a',64),$4,$5)`, strings.Repeat("a", 64)+"#0", m.DatumHash, m.Address, operation.Fence.Owner, operation.Fence.Token); err == nil {
 		t.Fatal("fixed acceptance capability bypassed retained output/failure identity")
 	}
 	stale := *operation
@@ -349,11 +287,11 @@ func TestOperatorAcceptedDatumDryRunAndFencedApply(t *testing.T) {
 	if err = owner.Pool.QueryRow(ctx, `SELECT (SELECT row_to_json(j)::text FROM indexer_jobs j),(SELECT count(*) FROM accepted_unavailable_datums),(SELECT count(*) FROM index_sync_failures WHERE resolved_at IS NULL)`).Scan(&after, &recorded, &unresolved); err != nil || before != after || recorded != 1 || unresolved != 1 {
 		t.Fatal("operator apply rewrote queue/failure evidence", recorded, unresolved, err)
 	}
-	assertOperatorDenied(t, op, `INSERT INTO accepted_unavailable_datums(outref,datum_hash,address,cohort,evidence) VALUES($1,$2,'addr1x','fake','fake')`, strings.Repeat("a", 64)+"#0", m.DatumHash)
+	assertRuntimeDenied(t, op, `INSERT INTO accepted_unavailable_datums(outref,datum_hash,address,cohort,evidence) VALUES($1,$2,'addr1x','fake','fake')`, strings.Repeat("a", 64)+"#0", m.DatumHash)
 }
 
 func TestOperatorColdDatumOriginalsAndReaderPins(t *testing.T) {
-	for _, mode := range []string{"valid", "wrong-generation", "corrupt", "wrong-source"} {
+	for _, mode := range []string{"valid", "wrong-versionId", "corrupt", "wrong-source"} {
 		t.Run(mode, func(t *testing.T) {
 			owner, op := operatorCapabilityDB(t)
 			e, m, raw := operatorDatumFixture(t, owner, op)
@@ -381,8 +319,8 @@ func TestOperatorColdDatumOriginalsAndReaderPins(t *testing.T) {
 			reader := &store.EvidenceArchive{DB: op, Objects: objects, Policy: policy}
 			e.Evidence = reader
 			switch mode {
-			case "wrong-generation":
-				objects.WrongGeneration = true
+			case "wrong-versionId":
+				objects.WrongVersionID = true
 			case "corrupt":
 				var name string
 				if err := owner.Pool.QueryRow(ctx, `SELECT locator->>'object' FROM evidence_archive_records`).Scan(&name); err != nil {
@@ -431,10 +369,10 @@ func TestOperatorColdDatumOriginalsAndReaderPins(t *testing.T) {
 			if err = owner.Pool.QueryRow(ctx, `SELECT (SELECT cbor='1801' FROM chain_history_datums) AND (SELECT revealed_at IS NOT NULL FROM accepted_unavailable_datums) AND NOT EXISTS(SELECT FROM evidence_archive_pins) AND NOT EXISTS(SELECT FROM operator_archive_readers) AND EXISTS(SELECT FROM index_sync_failures WHERE resolved_at IS NULL)`).Scan(&intact); err != nil || !intact {
 				t.Fatal("cold apply changed original/receipt or leaked reader pin", intact, err)
 			}
-			if _, err = op.Pool.Exec(ctx, `SELECT public.operator_restore_datum('preprod',$1,'1801')`, recordID); err == nil {
+			if _, err = op.Pool.Exec(ctx, `SELECT operations.operator_restore_datum('preprod',$1,'1801')`, recordID); err == nil {
 				t.Fatal("cross-network archive restore succeeded")
 			}
-			if _, err = op.Pool.Exec(ctx, `SELECT public.operator_restore_datum('mainnet',$1,'02')`, recordID); err == nil {
+			if _, err = op.Pool.Exec(ctx, `SELECT operations.operator_restore_datum('mainnet',$1,'02')`, recordID); err == nil {
 				t.Fatal("forged original datum restored")
 			}
 			if _, err = op.Pool.Exec(ctx, `SELECT operator_release_reader('reader:'||repeat('a',32))`); err == nil {

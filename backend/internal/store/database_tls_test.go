@@ -8,6 +8,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
+	"fmt"
 	"math/big"
 	"net"
 	"os"
@@ -21,7 +22,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-func postgresTLSFixture(t *testing.T) (string, string, *atomic.Int32, *atomic.Int32) {
+func postgresTLSFixture(t *testing.T, acceptTLS bool) (string, string, *atomic.Int32, *atomic.Int32) {
 	t.Helper()
 	public, private, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -60,6 +61,10 @@ func postgresTLSFixture(t *testing.T) (string, string, *atomic.Int32, *atomic.In
 				if _, ok := message.(*pgproto3.SSLRequest); !ok {
 					return
 				}
+				if !acceptTLS {
+					_, _ = peer.Write([]byte("N"))
+					return
+				}
 				if _, err = peer.Write([]byte("S")); err != nil {
 					return
 				}
@@ -73,7 +78,7 @@ func postgresTLSFixture(t *testing.T) (string, string, *atomic.Int32, *atomic.In
 				}
 				startups.Add(1)
 				backend.Send(&pgproto3.AuthenticationOk{})
-				backend.Send(&pgproto3.ParameterStatus{Name: "server_version", Value: "16.0"})
+				backend.Send(&pgproto3.ParameterStatus{Name: "server_version", Value: "18.4"})
 				backend.Send(&pgproto3.ParameterStatus{Name: "client_encoding", Value: "UTF8"})
 				backend.Send(&pgproto3.BackendKeyData{ProcessID: 1, SecretKey: []byte{0, 0, 0, 1}})
 				backend.Send(&pgproto3.ReadyForQuery{TxStatus: 'I'})
@@ -103,19 +108,20 @@ func postgresTLSFixture(t *testing.T) (string, string, *atomic.Int32, *atomic.In
 	}()
 	return ca, l.Addr().String(), accepts, startups
 }
-func TestVerifiedTLSAcceptsOnlyPinnedHostnameWithoutPlainFallback(t *testing.T) {
-	for _, name := range []string{"db.fixture.example", "wrong.fixture.example"} {
-		t.Run(name, func(t *testing.T) {
-			ca, target, accepts, startups := postgresTLSFixture(t)
-			pc, err := databasePoolConfig(config.Config{DatabaseURL: "postgresql://fixture@db.fixture.example/fixture", DatabaseCA: ca, DatabaseServerName: name})
+func TestRenderRequiresEncryptedTLSWithoutPlaintextFallback(t *testing.T) {
+	for _, encrypted := range []bool{true, false} {
+		t.Run(fmt.Sprint(encrypted), func(t *testing.T) {
+			_, target, accepts, startups := postgresTLSFixture(t, encrypted)
+			pc, err := databasePoolConfig(config.Config{DatabaseURL: "postgresql://fixture@dpg-fixture/fixture", DatabaseServerName: "dpg-fixture", Runtime: config.DatabaseRuntime{Platform: config.RuntimeRender, Mode: config.DatabaseRenderTLS, Workload: "api"}})
 			if err != nil {
 				t.Fatal(err)
 			}
-			if pc.ConnConfig.TLSConfig == nil || pc.ConnConfig.TLSConfig.InsecureSkipVerify || pc.ConnConfig.TLSConfig.ServerName != name || len(pc.ConnConfig.Fallbacks) != 0 {
-				t.Fatal("verified TLS lost its identity boundary")
+			if pc.ConnConfig.TLSConfig == nil || !pc.ConnConfig.TLSConfig.InsecureSkipVerify || len(pc.ConnConfig.Fallbacks) != 0 {
+				t.Fatal("approved Render private TLS boundary changed")
 			}
+			// Only this synthetic wire fixture substitutes loopback after policy checks.
 			pc.ConnConfig.LookupFunc = func(context.Context, string) ([]string, error) { return []string{"127.0.0.1"}, nil }
-			pc.ConnConfig.DialFunc = func(ctx context.Context, _ string, _ string) (net.Conn, error) {
+			pc.ConnConfig.DialFunc = func(ctx context.Context, _, _ string) (net.Conn, error) {
 				return (&net.Dialer{}).DialContext(ctx, "tcp", target)
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
@@ -126,14 +132,12 @@ func TestVerifiedTLSAcceptsOnlyPinnedHostnameWithoutPlainFallback(t *testing.T) 
 			}
 			defer pool.Close()
 			err = pool.Ping(ctx)
-			if name == "db.fixture.example" {
+			if encrypted {
 				if err != nil || startups.Load() != 1 {
-					t.Fatal("valid pinned TLS failed", err, startups.Load())
+					t.Fatal("encrypted handshake failed", err, startups.Load())
 				}
-			} else {
-				if err == nil || startups.Load() != 0 || accepts.Load() != 1 {
-					t.Fatal("wrong certificate identity fell back to plaintext/another peer", err, startups.Load(), accepts.Load())
-				}
+			} else if err == nil || startups.Load() != 0 || accepts.Load() != 1 {
+				t.Fatal("plaintext fallback or retry accepted", err, startups.Load(), accepts.Load())
 			}
 		})
 	}

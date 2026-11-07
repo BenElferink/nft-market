@@ -1,0 +1,192 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"os"
+	"strconv"
+	"time"
+
+	"github.com/benelferink/nft-market/backend/internal/broker"
+	"github.com/benelferink/nft-market/backend/internal/config"
+	"github.com/benelferink/nft-market/backend/internal/indexer"
+	"github.com/benelferink/nft-market/backend/internal/maintenance"
+	"github.com/benelferink/nft-market/backend/internal/provider"
+	"github.com/benelferink/nft-market/backend/internal/serviceauth"
+	"github.com/benelferink/nft-market/backend/internal/store"
+)
+
+// Operator access is temporary database-owner authority. Runtime services never
+// receive it; every mutation still uses the durable maintenance fence. This
+// command has no signer or submission operation.
+func runOperator(ctx context.Context, c config.Config, args []string) (result error) {
+	if len(args) == 0 || c.Activation.MarketIsLive {
+		return errors.New("operator requires a named operation with trading disabled")
+	}
+	switch args[0] {
+	case "maintenance-status":
+		if len(args) != 1 {
+			return errors.New("maintenance-status accepts no arguments")
+		}
+	case "maintenance-recover":
+		if len(args) != 5 {
+			return errors.New("maintenance-recover requires KIND OWNER TOKEN RECEIPT_SHA256")
+		}
+	case "chain-check":
+		if len(args) != 1 {
+			return errors.New("chain-check accepts no arguments")
+		}
+	case "replay-check":
+		if len(args) != 2 {
+			return errors.New("replay-check requires a minimum coverage slot")
+		}
+	case "queue-kick":
+		if len(args) != 2 || args[1] != "chain" && args[1] != "market" {
+			return errors.New("queue-kick requires chain or market")
+		}
+	case "loyalty-activate", "loyalty-rewind":
+		if _, err := parseLoyaltyArguments(args[1:]); err != nil {
+			return err
+		}
+	case "datum-accept-unavailable":
+		if len(args) < 2 || len(args) > 3 || len(args) == 3 && args[2] != "--apply" {
+			return errors.New("datum-accept-unavailable requires MANIFEST.json [--apply]")
+		}
+	default:
+		return errors.New("unsupported operator operation")
+	}
+	operation, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	defer cancel()
+	db, err := store.OpenOwnerOperator(operation, c)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		closeCtx, stop := context.WithTimeout(context.Background(), 2*time.Second)
+		defer stop()
+		result = errors.Join(result, db.CloseContext(closeCtx))
+	}()
+	write := func(value any) error { return json.NewEncoder(os.Stdout).Encode(value) }
+	if args[0] == "maintenance-status" {
+		fence, err := maintenance.ReadFence(operation, db.Pool)
+		if err != nil {
+			return err
+		}
+		return write(fence)
+	}
+	if args[0] == "maintenance-recover" {
+		token, err := strconv.ParseInt(args[3], 10, 64)
+		if err != nil || token < 1 {
+			return errors.New("invalid maintenance recovery token")
+		}
+		guard, err := maintenance.Lock(operation, db.Pool)
+		if err != nil {
+			return err
+		}
+		defer guard.Close()
+		fence := maintenance.Fence{Kind: args[1], Owner: args[2], Token: token}
+		if err := guard.Recover(operation, fence, args[4]); err != nil {
+			return err
+		}
+		return write(store.Document{"recovered": true, "kind": fence.Kind, "owner": fence.Owner, "token": fence.Token})
+	}
+	if args[0] == "queue-kick" {
+		var changed bool
+		if err := db.Pool.QueryRow(operation, `SELECT operations.operator_queue_kick($1)`, args[1]).Scan(&changed); err != nil {
+			return err
+		}
+		return write(store.Document{"queued": changed})
+	}
+	remote, err := broker.NewClient(os.Getenv("BROKER_ORIGIN"), renderCredentials(serviceauth.API))
+	if err != nil {
+		return err
+	}
+	defer remote.Close()
+	p := provider.New(c)
+	p.Remote, p.Workload = remote, "operator"
+	engine, err := renderEngine(db, p)
+	if err != nil {
+		return err
+	}
+	defer engine.Close()
+	switch args[0] {
+	case "datum-accept-unavailable":
+		file, err := os.Open(args[1])
+		if err != nil {
+			return errors.New("accepted datum manifest unavailable")
+		}
+		defer file.Close()
+		raw, err := io.ReadAll(io.LimitReader(file, (4<<20)+1))
+		if err != nil {
+			return err
+		}
+		manifest, err := indexer.ParseAcceptedDatumManifest(raw)
+		if err != nil {
+			return err
+		}
+		if manifest.Network != c.Public.Network {
+			return errors.New("accepted manifest network mismatch")
+		}
+		settings, err := config.LoadArchive(c.Public.Network)
+		if err != nil {
+			return err
+		}
+		archive, closeArchive, err := store.OpenEvidenceArchive(operation, db, settings)
+		if err != nil {
+			return err
+		}
+		defer func() { result = errors.Join(result, closeArchive()) }()
+		engine.Evidence = archive
+		var value map[string]any
+		if len(args) == 3 {
+			err = maintenance.Run(operation, db.Pool, "repair", args[0], func(work context.Context) error {
+				var err error
+				value, err = engine.AcceptUnavailableDatums(work, raw, true)
+				return err
+			})
+		} else {
+			value, err = engine.AcceptUnavailableDatums(operation, raw, false)
+		}
+		if err != nil {
+			return err
+		}
+		return write(value)
+	case "chain-check":
+		if err := p.Verify(operation, engine.ProofAddresses()); err != nil {
+			return err
+		}
+		protocol, err := p.Protocol(operation)
+		if err != nil {
+			return err
+		}
+		tip, err := p.Tip(operation)
+		if err != nil {
+			return err
+		}
+		return write(store.Document{"network": c.Public.Network, "networkMagic": c.Public.NetworkMagic, "verifiedTipSlot": tip, "maxTxSize": protocol.MaxTxSize, "coinsPerUtxoByte": protocol.CoinsPerUtxoByte})
+	case "replay-check":
+		floor, err := strconv.ParseInt(args[1], 10, 64)
+		if err != nil || floor < 1 {
+			return errors.New("invalid replay coverage slot")
+		}
+		value, err := engine.ReplayCheck(operation, floor)
+		if err != nil {
+			return err
+		}
+		return write(value)
+	case "loyalty-activate", "loyalty-rewind":
+		var value store.Document
+		err := maintenance.Run(operation, db.Pool, "repair", args[0], func(work context.Context) error {
+			var err error
+			value, err = activateLoyalty(work, db, engine, args[1:], args[0] == "loyalty-rewind")
+			return err
+		})
+		if err != nil {
+			return err
+		}
+		return write(value)
+	}
+	return errors.New("unsupported operator operation")
+}

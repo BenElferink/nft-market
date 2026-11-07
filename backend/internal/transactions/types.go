@@ -192,10 +192,11 @@ type FeeSigner interface {
 	Sign(context.Context, []byte) ([]byte, []byte, error)
 }
 type Service struct {
-	Signer   FeeSigner
-	Provider Provider
-	Release  *config.Release
-	Network  string
+	Activation config.Activation
+	Signer     FeeSigner
+	Provider   Provider
+	Release    *config.Release
+	Network    string
 	// Production endpoints always provide Loyalty. Nil is reserved for isolated
 	// transaction-library fixtures which exercise base pricing without a database.
 	Loyalty *loyalty.Service

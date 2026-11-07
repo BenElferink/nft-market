@@ -224,7 +224,7 @@ const missingDatumRepairsQuery = `SELECT f.id,f.entity_key,f.venue_address,f.bod
  LEFT JOIN chain_history_outputs h ON h.outref=f.entity_key
  WHERE f.chain='cardano' AND f.pipeline='market' AND f.entity_type='market_datum' AND f.retryable AND f.resolved_at IS NULL
  AND f.venue_address=ANY($2::text[])
- AND NOT public.accepted_datum_pending(f.entity_key,f.body->>'datumHash')
+ AND NOT accepted_datum_pending(f.entity_key,f.body->>'datumHash')
  AND (j.payload IS NOT NULL OR h.body IS NOT NULL)
  AND (f.last_failed_at<$1 OR EXISTS(SELECT FROM chain_history_datums d WHERE d.hash=f.body->>'datumHash'))
  AND NOT EXISTS(SELECT FROM indexer_jobs active WHERE active.idempotency_key=f.id AND active.finished_at IS NULL)

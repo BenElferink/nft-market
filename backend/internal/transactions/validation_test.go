@@ -188,7 +188,7 @@ func newFixture(t *testing.T) *fixture {
 	outputs := []any{output(t, release.Scripts["ask"].Address, 2000000, unit, 1, ask), output(t, serviceAddress, 5000000, "", 0, constr(2)), output(t, wallet, 12800000, "", 0, nil)}
 	body := map[uint64]any{0: cbor.Tag{Number: 258, Content: []any{txInput(t, input.Ref)}}, 1: outputs, 2: uint64(200000), 3: uint64(400), 8: uint64(100), 14: cbor.Tag{Number: 258, Content: [][]byte{decodeHex(t, vkh)}}}
 	request := Request{Intent: Intent{Kind: "list", Venue: "aggro", Chain: "cardano", AggroService: true, Payouts: []Payout{{Address: serviceAddress, Lovelace: "5000000", Label: "Aggro service fee"}, {Address: wallet, Lovelace: "50000000", Label: "Ask"}}, Build: &Build{Action: "list", Items: []Item{{Unit: unit, Price: "50000000", Quantity: "1"}}}}, Wallet: Wallet{ChangeAddress: wallet}}
-	f := &fixture{service: Service{Provider: p, Release: release, Network: "mainnet"}, request: request, provider: p, key: key, body: body, outputs: outputs, unit: unit, wallet: wallet}
+	f := &fixture{service: Service{Activation: config.Activation{MarketIsLive: true}, Provider: p, Release: release, Network: "mainnet"}, request: request, provider: p, key: key, body: body, outputs: outputs, unit: unit, wallet: wallet}
 	f.refresh(t)
 	return f
 }

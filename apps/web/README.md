@@ -27,7 +27,7 @@ Holder savings require a verified stake identity, including when a linked enterp
 
 Registry operations are available at `/operator/registry`; collection settings use owner-signed CMS proofs. Aggro trading is unavailable until the immutable mainnet release is initialized. Third-party actions require an approved script profile and verified live terms; unverified versions and order forms stay disabled. New listings and offers always use Aggro. See [venue protocols](../../docs/third-party-venues.md).
 
-From the repository root use `pnpm dev`, `pnpm lint`, `pnpm typecheck`, `pnpm test`, `pnpm build` and `pnpm test:e2e`. See [deployment](../../docs/deploy.md) and [GKE operations](../../docs/gke.md). Production builds do not require a reachable API; runtime errors render unavailable states.
+From the repository root use `pnpm dev`, `pnpm lint`, `pnpm typecheck`, `pnpm test`, `pnpm build` and `pnpm test:e2e`. See [deployment](../../docs/deploy.md) and [Render operations](../../docs/render-runtime.md). Production builds do not require a reachable API; runtime errors render unavailable states.
 `pnpm test:e2e` starts the local Next.js development server by default;
 `PLAYWRIGHT_PUBLIC_RUNTIME=production pnpm test:e2e` builds with webpack and
 runs the same fixture browser suite against `next start`, as CI does.
@@ -39,7 +39,9 @@ The storefront needs only its API URL and network.
 
 Collection asset discovery keeps search (`q`), sort, direction (`dir`), venue and
 selected traits in that collection's URL. Browser Back/Forward and refresh
-restore these controls; editing them replaces the current history entry so
+restore these controls. Edits update the controlled fields from the URL
+synchronously, even while the router's search-parameter update is deferred.
+Editing them replaces the current history entry so
 typing does not create a trail of entries. Clear resets search and filters
 together. Another collection's ordinary link starts with defaults. Unknown or
 malformed URL values are ignored; unavailable restored traits remain selected

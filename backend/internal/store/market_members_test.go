@@ -160,45 +160,21 @@ func TestMarketOrderAccountingOneTotalSurvivesCorrectionRollbackAndCleanup(t *te
 	}
 }
 
-func TestMarketOrderMembershipMigrationKeepsServiceRoleBoundaries(t *testing.T) {
+func TestMarketOrderMembershipKeepsServiceRoleBoundaries(t *testing.T) {
 	db, _ := integrationDB(t)
 	ctx := context.Background()
-	created := []string{}
-	for _, role := range []string{"aggro_api", "aggro_indexer"} {
-		var exists bool
-		if err := db.Pool.QueryRow(ctx, `SELECT EXISTS(SELECT FROM pg_roles WHERE rolname=$1)`, role).Scan(&exists); err != nil {
-			t.Fatal(err)
-		}
-		if !exists {
-			if _, err := db.Pool.Exec(ctx, "CREATE ROLE "+role+" NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE"); err != nil {
-				t.Fatal(err)
-			}
-			created = append(created, role)
-		}
-	}
-	t.Cleanup(func() {
-		db.Pool.Exec(ctx, `DROP SCHEMA IF EXISTS console_auth CASCADE; DROP SCHEMA IF EXISTS console_observe CASCADE; DROP SCHEMA public CASCADE; CREATE SCHEMA public`)
-		for _, role := range created {
-			if _, err := db.Pool.Exec(ctx, "DROP ROLE "+role); err != nil {
-				t.Error(err)
-			}
-		}
-	})
-	if _, err := db.Migrate(ctx); err != nil {
-		t.Fatal(err)
-	}
 	conn, err := db.Pool.Acquire(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer conn.Release()
-	if _, err = conn.Exec(ctx, `SET ROLE aggro_indexer`); err != nil {
+	if _, err = conn.Exec(ctx, `SET ROLE aggro_render_broker`); err != nil {
 		t.Fatal(err)
 	}
 	if err = UpsertListing(ctx, conn, marketMembersFixture(), "role"); err != nil {
 		t.Fatal("indexer membership trigger denied", err)
 	}
-	if _, err = conn.Exec(ctx, `RESET ROLE; SET ROLE aggro_api`); err != nil {
+	if _, err = conn.Exec(ctx, `RESET ROLE; SET ROLE aggro_render_api`); err != nil {
 		t.Fatal(err)
 	}
 	var count int

@@ -9,22 +9,6 @@ RUN --mount=type=cache,target=/go/pkg/mod go mod download
 COPY backend/ ./
 RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w" -o /backend ./cmd/backend
 
-FROM scratch AS runtime
-COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
-COPY --from=build /backend /backend
-USER 65532:65532
-EXPOSE 8080
-ENTRYPOINT ["/backend"]
-
-FROM runtime AS cardano-chain-indexer
-CMD ["chain-indexer"]
-
-FROM runtime AS cardano-market-indexer
-CMD ["market-indexer"]
-
-FROM runtime AS public-api
-CMD ["api"]
-
 # The bridge is a separate module and executable; never combine the Go graphs.
 FROM --platform=$BUILDPLATFORM golang:1.27.3-bookworm AS adder-build
 ARG TARGETOS
@@ -36,26 +20,6 @@ RUN --mount=type=cache,target=/go/pkg/mod go mod download
 COPY backend/compat/adder/ ./
 RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -mod=readonly -trimpath -ldflags="-s -w" -o /aggro-adder ./cmd/aggro-adder
 
-FROM runtime AS continuous-worker
-COPY --from=adder-build /aggro-adder /aggro-adder
-ENV ADDER_BRIDGE_PATH=/aggro-adder
-CMD ["worker"]
-
-FROM runtime AS private-fee-authorizer
-CMD ["fee-authorizer"]
-
-# Separate executable uses the backend graph; request services keep their existing image.
-FROM build AS capacity-controller-build
-RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -mod=readonly -trimpath -ldflags="-s -w" -o /capacity-controller ./cmd/capacity-controller
-
-FROM scratch AS capacity-controller
-COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
-COPY --from=capacity-controller-build /capacity-controller /capacity-controller
-USER 65532:65532
-EXPOSE 8080
-ENTRYPOINT ["/capacity-controller"]
-
-# Only the console target needs Node. Existing service targets keep their Go-only build.
 FROM --platform=$BUILDPLATFORM node:24.22.0-bookworm-slim AS console-assets
 WORKDIR /src
 RUN corepack enable && corepack prepare pnpm@10.17.1 --activate
@@ -67,7 +31,37 @@ COPY apps/console/ apps/console/
 COPY tsconfig.base.json ./
 RUN pnpm --filter @aggro/console build
 
-FROM runtime AS admin-console
+# One immutable Linux image supplies every Render role. PostgreSQL's official
+# image supplies matching dump/restore clients and their native libraries; its
+# server entrypoint is never invoked. Runtime SQL identities cannot start or
+# administer the managed database.
+FROM build AS render-backup-build
+RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -mod=readonly -trimpath -ldflags="-s -w" -o /dbbackup ./cmd/dbbackup
+RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -mod=readonly -trimpath -ldflags="-s -w" -o /runtimecheck ./cmd/runtimecheck
+
+FROM postgres:18.4-bookworm AS render-runtime
+# AWS and provider HTTPS clients need public trust roots in addition to the
+# separately mounted private-service CA. The PostgreSQL base omits this bundle.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+# Render's managed shell requires a named nonroot user, a login shell and a
+# private .ssh directory. No SSH daemon or authorized keys are baked in.
+RUN groupadd --gid 1000 aggro \
+    && useradd --uid 65532 --gid 1000 --no-create-home --no-log-init --home-dir /home/aggro --shell /bin/sh aggro \
+    && install -d -m 0700 -o 65532 -g 1000 /home/aggro /home/aggro/.ssh
+COPY --from=build /backend /app/backend
+COPY --from=render-backup-build /dbbackup /app/dbbackup
+COPY --from=render-backup-build /runtimecheck /app/runtimecheck
+COPY --from=adder-build /aggro-adder /app/aggro-adder
 COPY --from=console-assets /src/apps/console/dist /app/console
-ENV CONSOLE_ASSET_DIR=/app/console
-CMD ["admin"]
+COPY --chmod=0555 deploy/render/entrypoint.sh /app/entrypoint
+ENV RUNTIME_PLATFORM=render DATABASE_CONNECTION_MODE=render-private-tls \
+    MARKET_IS_LIVE=false ADDER_BRIDGE_PATH=/app/aggro-adder \
+    CONSOLE_ASSET_DIR=/app/console HOME=/home/aggro
+# Render runtime secret files are readable by group 1000. Keep the application
+# unprivileged while admitting only that secret-file group.
+USER 65532:1000
+EXPOSE 10000
+ENTRYPOINT ["/app/entrypoint"]
+CMD ["api"]

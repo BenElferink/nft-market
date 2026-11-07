@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -12,16 +13,14 @@ import (
 	"github.com/benelferink/nft-market/backend/internal/archive"
 	"github.com/benelferink/nft-market/backend/internal/archive/archivetest"
 	"github.com/benelferink/nft-market/backend/internal/evidence"
+	"github.com/benelferink/nft-market/backend/internal/testsupport"
 	"github.com/jackc/pgx/v5"
 	"golang.org/x/crypto/blake2b"
 )
 
 func archiveDB(t *testing.T) (*EvidenceArchive, *archivetest.Memory) {
 	t.Helper()
-	db, _ := integrationDB(t)
-	if _, err := db.Migrate(context.Background()); err != nil {
-		t.Fatal(err)
-	}
+	db := &DB{Pool: testsupport.ObjectDatabase(t)}
 	objects := &archivetest.Memory{}
 	a := &EvidenceArchive{DB: db, Objects: objects, Policy: archive.Policy{Bucket: "private-evidence-test", Prefix: "evidence/", Network: "mainnet"}, LegacyReadsReady: true}
 	return a, objects
@@ -125,7 +124,7 @@ func TestArchiveOutboxIsAtomicAndImmutable(t *testing.T) {
 	if _, err = a.DB.Pool.Exec(ctx, `UPDATE evidence_archive_records SET metadata=metadata||'{"schemaVersion":2}' WHERE id=$1`, id); err == nil {
 		t.Fatal("mutable original provenance")
 	}
-	if _, err = a.DB.Pool.Exec(ctx, `UPDATE evidence_archive_manifests SET pack_generation='999'`); err == nil {
+	if _, err = a.DB.Pool.Exec(ctx, `UPDATE evidence_archive_manifests SET pack_version_id='999'`); err == nil {
 		t.Fatal("mutable manifest")
 	}
 }
@@ -337,6 +336,18 @@ func TestArchiveOldRecoveryManifestRemainsReadable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	var changed ArchiveRecoveryPage
+	if err = json.Unmarshal(page, &changed); err != nil {
+		t.Fatal(err)
+	}
+	for hash, m := range changed.Manifests {
+		m.VersionID = "different-version"
+		changed.Manifests[hash] = m
+	}
+	wrong, _ := json.Marshal(changed)
+	if err = a.RestoreRecoveryPage(ctx, wrong, archive.Digest(wrong)); err == nil {
+		t.Fatal("recovery accepted wrong manifest object version")
+	}
 	proveArchive(t, a, "older-local-backup")
 	other, oc := originalDatum(t, []byte{2}, strings.Repeat("b", 64))
 	captureArchive(t, a, other, oc)
@@ -357,7 +368,7 @@ func TestArchiveOldRecoveryManifestRemainsReadable(t *testing.T) {
 		t.Fatal("newer reference invented in old restore", err)
 	}
 	if objects.Count() != before {
-		t.Fatal("backup restore deleted object generations")
+		t.Fatal("backup restore deleted object versionIds")
 	}
 }
 

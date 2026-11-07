@@ -1,14 +1,17 @@
+# Disposable local test database only. Tests reset all named schemas.
 services:
   postgres:
-    image: postgres:16.13
+    image: postgres:18.4
     environment:
-      POSTGRES_USER: aggro
-      POSTGRES_PASSWORD: aggro
-      POSTGRES_DB: aggro
+      POSTGRES_USER: aggro_ci
+      POSTGRES_PASSWORD: ci-only
+      POSTGRES_DB: aggro_go_ci
+      POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256
+      POSTGRES_HOST_AUTH_METHOD: scram-sha-256
     ports:
       - "127.0.0.1:5432:5432"
     volumes:
-      - aggro-pg:/var/lib/postgresql/data
+      - aggro-pg18-ci:/var/lib/postgresql
 
 volumes:
-  aggro-pg:
+  aggro-pg18-ci:

@@ -10,14 +10,56 @@ import (
 )
 
 type publicWorkKey struct{}
-type publicWork struct{ left atomic.Int64 }
+type publicWork struct {
+	left       atomic.Int64
+	remoteGate chan struct{}
+}
 
 // Public work cannot consume an unbounded number of upstream calls by rotating
 // addresses/hashes. Internal indexer contexts keep their existing scheduling.
 func WithPublicBudget(ctx context.Context) context.Context {
-	work := &publicWork{}
-	work.left.Store(64)
+	return WithPublicBudgetLimit(ctx, 64)
+}
+
+// WithPublicBudgetLimit transfers a bounded public request allowance into a
+// broker operation. It never creates more work than the original request held.
+func WithPublicBudgetLimit(ctx context.Context, limit int64) context.Context {
+	work := &publicWork{remoteGate: make(chan struct{}, 1)}
+	work.remoteGate <- struct{}{}
+	work.left.Store(max(0, min(64, limit)))
 	return context.WithValue(ctx, publicWorkKey{}, work)
+}
+
+func PublicBudgetRemaining(ctx context.Context) int64 {
+	work, _ := ctx.Value(publicWorkKey{}).(*publicWork)
+	if work == nil {
+		return 64
+	}
+	return max(0, work.left.Load())
+}
+
+// ReserveRemoteBudget reserves the remaining request allowance atomically.
+// Concurrent operations wait with cancellation rather than multiplying budget
+// or rejecting supported parallel datum hydration. The caller must finish the
+// reservation, including with zero unused work on an ambiguous transport error.
+func ReserveRemoteBudget(ctx context.Context) (int64, func(int64)) {
+	work, _ := ctx.Value(publicWorkKey{}).(*publicWork)
+	if work == nil {
+		return 64, func(int64) {}
+	}
+	select {
+	case <-ctx.Done():
+		return 0, func(int64) {}
+	case <-work.remoteGate:
+	}
+	reserved := max(0, work.left.Swap(0))
+	var once sync.Once
+	return reserved, func(unused int64) {
+		once.Do(func() {
+			work.left.Add(max(0, min(reserved, unused)))
+			work.remoteGate <- struct{}{}
+		})
+	}
 }
 
 var ErrPublicBudget = errors.New("public provider work budget exhausted")

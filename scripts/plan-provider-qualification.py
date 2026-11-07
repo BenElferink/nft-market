@@ -18,6 +18,7 @@ MAX_OUTPUT = 512 * 1024
 MAX_ATTEMPTS = 16
 MAX_SECONDS = 900
 MAX_CLEANUP_SECONDS = 120
+BASELINE_IDENTITY = 'aggro-render-v1'
 PHASES = ('identity', 'crash-recovery', 'frozen-holder', 'partitioned-holder', 'accounting-retirement')
 MIN_ATTEMPTS = dict(zip(PHASES, (1, 2, 3, 3, 3)))
 KINDS = ('connection-attempt', 'logical-expiry', 'local-eof', 'replacement-ready',
@@ -158,7 +159,7 @@ def build(value, input_sha, now=None):
     now = now or now_stamp()
     current = stamp_ns(now)
     keys(value, ('schemaVersion', 'kind', 'plan', 'receipts'))
-    need(type(value['schemaVersion']) is int and value['schemaVersion'] == 1 and
+    need(type(value['schemaVersion']) is int and value['schemaVersion'] == 2 and
          value['kind'] == 'ProviderQualificationPreparation')
     plan = value['plan']
     keys(plan, ('preparedAt', 'reviewExpiresAt', 'target', 'release', 'inventory',
@@ -192,9 +193,10 @@ def build(value, input_sha, now=None):
     optional(target['admissionScopeRef'], lambda x: reference(x, 'scope'))
     missing(target, ('admissionScopeRef',), 'target')
     release = plan['release']
-    keys(release, ('sourceCommit', 'runtimeInputSHA256', 'migration041SHA256'))
+    keys(release, ('sourceCommit', 'runtimeInputSHA256', 'baselineIdentity', 'baselineSHA256'))
     optional(release['sourceCommit'], lambda x: need(type(x) is str and re.fullmatch(r'[0-9a-f]{40}', x)))
-    for field in ('runtimeInputSHA256', 'migration041SHA256'):
+    optional(release['baselineIdentity'], lambda x: need(type(x) is str and x == BASELINE_IDENTITY))
+    for field in ('runtimeInputSHA256', 'baselineSHA256'):
         optional(release[field], digest)
     missing(release, tuple(release), 'release')
 
@@ -310,16 +312,18 @@ def build(value, input_sha, now=None):
     cleanup_ns = 0
     for row in imported['observations']:
         keys(row, ('ref', 'planSHA256', 'accountRef', 'portRef', 'admissionScopeRef', 'runtimeInputSHA256',
-                   'migration041SHA256', 'phase', 'attempt', 'kind', 'holderRef', 'clockRef', 'startedAt',
+                   'baselineIdentity', 'baselineSHA256', 'phase', 'attempt', 'kind', 'holderRef', 'clockRef', 'startedAt',
                    'finishedAt', 'observedAt', 'evidenceSHA256', 'claimedOrigin', 'data'))
         reference(row['ref'], 'receipt')
         need(row['ref'] not in seen and row['planSHA256'] == plan_sha and row['phase'] in PHASES and row['kind'] in KINDS)
         seen.add(row['ref'])
         need(row['accountRef'] == target['accountRef'] and row['portRef'] == target['portRef'] and
              row['admissionScopeRef'] == target['admissionScopeRef'])
-        for field in ('runtimeInputSHA256', 'migration041SHA256'):
+        for field in ('runtimeInputSHA256', 'baselineSHA256'):
             optional(row[field], digest)
             need(row[field] == release[field])
+        optional(row['baselineIdentity'], lambda x: need(type(x) is str and x == BASELINE_IDENTITY))
+        need(row['baselineIdentity'] == release['baselineIdentity'])
         reference(row['holderRef'], 'holder')
         reference(row['clockRef'], 'clock')
         digest(row['evidenceSHA256'])
@@ -464,7 +468,7 @@ def build(value, input_sha, now=None):
             acceptance.add('receipt.' + name + '.attempts-insufficient')
     acceptance.add('imported-observations-require-independent-native-review')
     return {
-        'schemaVersion': 1, 'kind': 'ProviderQualificationReview', 'generatedAt': now,
+        'schemaVersion': 2, 'kind': 'ProviderQualificationReview', 'generatedAt': now,
         'inputSHA256': input_sha, 'planSHA256': plan_sha, 'plan': copy.deepcopy(plan),
         'source': 'imported', 'authenticityVerified': False,
         'readyForReview': not preparation, 'preparationGaps': sorted(preparation),

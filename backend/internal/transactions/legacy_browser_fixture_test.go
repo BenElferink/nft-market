@@ -34,7 +34,7 @@ func TestBrowserLegacyUnsignedValidationFixture(t *testing.T) {
 	if err := json.Unmarshal(raw, &fixture); err != nil {
 		t.Fatal(err)
 	}
-	s := Service{Provider: &privateProvider{rows: fixture.Rows, protocol: fixture.Protocol, tip: fixture.Tip}, Release: &fixture.Release, Network: "mainnet"}
+	s := Service{Activation: config.Activation{MarketIsLive: true}, Provider: &privateProvider{rows: fixture.Rows, protocol: fixture.Protocol, tip: fixture.Tip}, Release: &fixture.Release, Network: "mainnet"}
 	validated, err := s.Validate(context.Background(), fixture.Request)
 	if err != nil {
 		t.Fatal(err)

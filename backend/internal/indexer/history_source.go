@@ -43,7 +43,40 @@ func (e *Engine) pullChainSource(ctx context.Context, cp provider.Checkpoint, bl
 	if err = errors.Join(pullErr, closeErr); err != nil {
 		return historyPull{}, nil, err
 	}
+	// A bootstrap, duplicate, Reset or EBB alone is not a new ordinary
+	// candidate. In particular it cannot establish an empty covered interval.
+	if len(pull.blocks) == 0 || pull.blocks[len(pull.blocks)-1].Height <= cp.Height {
+		return historyPull{}, nil, provider.ErrChainSourceYield
+	}
+	last := pull.blocks[len(pull.blocks)-1]
+	tip, err := e.Provider.VerifyChainStability(ctx, provider.Point{Slot: last.Slot, Hash: last.Hash})
+	if err != nil {
+		return historyPull{}, nil, err
+	}
+	pull, err = selectStableNative(pull, cp, tip)
+	if err != nil {
+		return historyPull{}, nil, err
+	}
 	return pull, s, nil
+}
+
+// The endpoint of this contiguous batch has been authenticated against the
+// independent node. Only its head bounds confirmations; a source action Tip
+// may describe a historical cursor. A real ordinary successor beyond the
+// cutoff is required to prove that no intervening blocks were skipped.
+func selectStableNative(pull historyPull, cp provider.Checkpoint, tip provider.Point) (historyPull, error) {
+	cutoff := tip.Slot - StabilitySlots
+	if cutoff < cp.CoveredSlot || cp.Point != nil && cutoff < cp.Point.Slot {
+		return historyPull{}, provider.ErrChainSourceEvidence
+	}
+	for i, b := range pull.blocks {
+		if b.Slot > cutoff {
+			pull.blocks = pull.blocks[:i]
+			pull.atTip, pull.stableThrough, pull.stop = true, cutoff, "stable-tip"
+			break
+		}
+	}
+	return pull, nil
 }
 
 func pullNativeHistory(ctx context.Context, s provider.ChainStream, cp provider.Checkpoint, blocks []Block, unitLimit int) (historyPull, error) {
@@ -58,9 +91,9 @@ func pullNativeHistory(ctx context.Context, s provider.ChainStream, cp provider.
 	for responses := 0; responses < 10000 && len(pull.blocks) < 5000 && time.Now().Before(deadline); responses++ {
 		event, err := s.Next(ctx)
 		if err != nil {
-			// A bounded fair-share lease or transport end may yield a fully
-			// validated stable prefix. No malformed event or rollback can.
-			if (errors.Is(err, provider.ErrChainSourceYield) || errors.Is(err, provider.ErrChainSourceUnavailable)) && len(pull.blocks) > 0 {
+			// Candidate bytes are not yet stable. The caller closes this source
+			// and independently authenticates the retained endpoint before SQL.
+			if (errors.Is(err, provider.ErrChainSourceYield) || errors.Is(err, provider.ErrChainSourceUnavailable)) && len(pull.blocks) > 0 && pull.blocks[len(pull.blocks)-1].Height > cp.Height {
 				pull.stop = "provider-yield"
 				return pull, nil
 			}
@@ -118,14 +151,11 @@ func pullNativeHistory(ctx context.Context, s provider.ChainStream, cp provider.
 		if cp.Point != nil && len(pull.blocks) == 0 && b.Height == cp.Height && b.Slot == cp.Point.Slot && b.Hash == cp.Point.Hash {
 			continue
 		}
+		if !b.EpochBoundary && (cp.Point != nil || cp.CoveredSlot > 0) && b.Slot <= cp.CoveredSlot {
+			return historyPull{}, provider.ErrChainCheckpointContradiction
+		}
 		if err = progress.accept(b); err != nil {
 			return historyPull{}, err
-		}
-		if !b.EpochBoundary && b.Slot > event.Tip.Slot-StabilitySlots {
-			pull.atTip = true
-			pull.stableThrough = event.Tip.Slot - StabilitySlots
-			pull.stop = "stable-tip"
-			return pull, nil
 		}
 		if b.EpochBoundary {
 			continue

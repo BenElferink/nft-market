@@ -20,22 +20,17 @@ import (
 	"github.com/benelferink/nft-market/backend/internal/provider"
 	"github.com/benelferink/nft-market/backend/internal/store"
 	"github.com/benelferink/nft-market/backend/internal/transactions"
-	"google.golang.org/api/idtoken"
 )
 
 type Server struct {
-	DB                    *store.DB
-	Provider              *provider.Client
-	Config                config.Config
-	Engine                *indexer.Engine
-	Loyalty               *loyalty.Service
-	Signer                transactions.FeeSigner
-	Audience, CallerEmail string
-	Transport             string
-	// VerifyCaller is supplied only by local tests. Production uses Google OIDC.
-	VerifyCaller    func(context.Context, string) error
-	validateIDToken func(context.Context, string, string) (*idtoken.Payload, error)
-	inFlight        atomic.Int32
+	DB       *store.DB
+	Provider *provider.Client
+	Config   config.Config
+	Engine   *indexer.Engine
+	Loyalty  *loyalty.Service
+	Signer   transactions.FeeSigner
+	Origin   string
+	inFlight atomic.Int32
 }
 
 type publicError struct {
@@ -71,7 +66,7 @@ func readJSON(r *http.Request, v any, limit int64) error {
 	return nil
 }
 func (s *Server) transactionService() transactions.Service {
-	return transactions.Service{Provider: s.Provider, Release: s.Config.Public.Release, Network: s.Config.Public.Network, Loyalty: s.Loyalty, Signer: s.Signer}
+	return transactions.Service{Activation: s.Config.Activation, Provider: s.Provider, Release: s.Config.Public.Release, Network: s.Config.Public.Network, Loyalty: s.Loyalty, Signer: s.Signer}
 }
 func (s *Server) verify(ctx context.Context) error {
 	if s.Engine == nil {
@@ -79,35 +74,9 @@ func (s *Server) verify(ctx context.Context) error {
 	}
 	return s.Provider.Verify(ctx, s.Engine.ProofAddresses())
 }
-func (s *Server) caller(ctx context.Context, authorization string) error {
-	if s.VerifyCaller != nil {
-		return s.VerifyCaller(ctx, authorization)
-	}
-	if len(authorization) > 8192 || len(authorization) < 8 || authorization[:7] != "Bearer " || s.Audience == "" || s.CallerEmail == "" {
-		return errors.New("private caller unavailable")
-	}
-	validate := s.validateIDToken
-	if validate == nil {
-		validate = idtoken.Validate
-	}
-	p, e := validate(ctx, authorization[7:], s.Audience)
-	if e != nil {
-		return e
-	}
-	email, ok := p.Claims["email"].(string)
-	verified, _ := p.Claims["email_verified"].(bool)
-	if !ok || !verified || email != s.CallerEmail || p.Subject == "" || (p.Issuer != "https://accounts.google.com" && p.Issuer != "accounts.google.com") {
-		return errors.New("unauthorized private caller")
-	}
-	return nil
-}
 func (s *Server) wrap(fn operation) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		limit := int32(16)
-		if s.Transport == CloudRunPlatformTLS {
-			limit = 4
-		}
-		if s.inFlight.Add(1) > limit {
+		if s.inFlight.Add(1) > 16 {
 			s.inFlight.Add(-1)
 			respond(w, 503, store.Document{"error": "Authorizer is busy."})
 			return
@@ -120,7 +89,7 @@ func (s *Server) wrap(fn operation) http.HandlerFunc {
 			respond(w, 403, store.Document{"error": "Private request context is not authorized."})
 			return
 		}
-		if (s.VerifyCaller == nil && len(r.Header.Values("Authorization")) != 1) || s.caller(ctx, r.Header.Get("Authorization")) != nil {
+		if s.authorizeRequest(r) != nil {
 			respond(w, 403, store.Document{"error": "Private caller is not authorized."})
 			return
 		}
@@ -146,7 +115,7 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health/live", func(w http.ResponseWriter, r *http.Request) { respond(w, 200, store.Document{"ok": true}) })
 	mux.HandleFunc("GET /health/ready", s.wrap(func(r *http.Request) (any, error) {
-		if s.Loyalty == nil || s.Signer == nil {
+		if s.Loyalty == nil || (s.Signer == nil && s.Config.Activation.MarketIsLive) {
 			return nil, unavailable("Authorizer configuration is unavailable.")
 		}
 		if e := s.DB.Pool.Ping(r.Context()); e != nil {

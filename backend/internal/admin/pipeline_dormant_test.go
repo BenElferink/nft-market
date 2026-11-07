@@ -87,7 +87,7 @@ func TestDormantDatumObservability(t *testing.T) {
 	// Owner-rights projections must work through the read-only role, while neither
 	// private evidence nor the underlying mutable table is granted to it.
 	var acceptedOID uint32
-	if err = db.Pool.QueryRow(ctx, `SELECT 'public.accepted_unavailable_datums'::regclass::oid`).Scan(&acceptedOID); err != nil {
+	if err = db.Pool.QueryRow(ctx, `SELECT 'operations.accepted_unavailable_datums'::regclass::oid`).Scan(&acceptedOID); err != nil {
 		t.Fatal(err)
 	}
 	tx, err := db.Pool.Begin(ctx)
@@ -95,7 +95,7 @@ func TestDormantDatumObservability(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tx.Rollback(ctx)
-	if _, err = tx.Exec(ctx, `SET LOCAL ROLE aggro_console_web`); err != nil {
+	if _, err = tx.Exec(ctx, `SET LOCAL ROLE aggro_render_console`); err != nil {
 		t.Fatal(err)
 	}
 	var raw string

@@ -1,0 +1,159 @@
+// dbbackup is the independent daily Render cron entrypoint. It never signs or
+// restores a database. Secrets are loaded through the ordinary workload boundary.
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/benelferink/nft-market/backend/internal/backup"
+	"github.com/benelferink/nft-market/backend/internal/config"
+	"github.com/benelferink/nft-market/backend/internal/objectstore"
+	"github.com/benelferink/nft-market/backend/internal/store"
+)
+
+func main() {
+	if err := run(); err != nil {
+		fmt.Fprintln(os.Stderr, "backup command failed:", err)
+		os.Exit(1)
+	}
+}
+func run() error {
+	if len(os.Args) != 1 {
+		return errors.New("dbbackup takes no arguments")
+	}
+	if os.Getenv("BACKUP_RESTORE_LOCATOR_FILE") != "" {
+		return reconstruct()
+	}
+	cfg, err := config.LoadForWorkload("backup")
+	if err != nil {
+		return errors.New("backup workload configuration invalid")
+	}
+	if cfg.Runtime.Platform != config.RuntimeRender {
+		return errors.New("dbbackup requires Render workload isolation")
+	}
+	maxBytes := int64(5 << 30)
+	if value := os.Getenv("BACKUP_MAX_BYTES"); value != "" {
+		maxBytes, err = strconv.ParseInt(value, 10, 64)
+		if err != nil || maxBytes < 1 || maxBytes > backup.MaxDumpBytes {
+			return errors.New("BACKUP_MAX_BYTES must be between 1 and 21474836480")
+		}
+	}
+	bucket, prefix := os.Getenv("BACKUP_BUCKET"), os.Getenv("BACKUP_PREFIX")
+	if prefix == "" {
+		prefix = "database/"
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+	ctx, cancel := context.WithTimeout(ctx, 45*time.Minute)
+	defer cancel()
+	db, err := store.Open(ctx, cfg)
+	if err != nil {
+		return errors.New("backup database admission failed")
+	}
+	defer db.Close()
+	objects, closeObjects, err := objectstore.Open(ctx, bucket, prefix)
+	if err != nil {
+		return errors.New("backup object identity unavailable")
+	}
+	defer closeObjects()
+	sourceClosers := []func(){}
+	sources := map[string]*objectstore.Store{}
+	defer func() {
+		for _, close := range sourceClosers {
+			close()
+		}
+	}()
+	verify := func(ctx context.Context, l objectstore.Locator) error {
+		scope := ""
+		for _, candidate := range []struct{ bucket, prefix string }{{cfg.MediaBucket, "cardano/"}, {os.Getenv("EVIDENCE_ARCHIVE_BUCKET"), os.Getenv("EVIDENCE_ARCHIVE_PREFIX")}} {
+			if candidate.bucket == l.Bucket && candidate.prefix != "" && strings.HasPrefix(l.Key, candidate.prefix) {
+				scope = candidate.prefix
+				break
+			}
+		}
+		if scope == "" {
+			return errors.New("unconfigured backup source bucket or prefix")
+		}
+		scopeID := l.Bucket + "/" + scope
+		source := sources[scopeID]
+		if source == nil {
+			var close func()
+			var err error
+			source, close, err = objectstore.Open(ctx, l.Bucket, scope)
+			if err != nil {
+				return err
+			}
+			sources[scopeID] = source
+			sourceClosers = append(sourceClosers, close)
+		}
+		return source.VerifyMetadata(ctx, l)
+	}
+
+	result, err := backup.Run(ctx, db.Pool, objects, backup.Options{Bucket: bucket, Prefix: prefix, MaxBytes: maxBytes, Dump: backup.PGDump("/usr/lib/postgresql/18/bin/pg_dump"), VerifyReference: verify})
+	if err != nil {
+		return err
+	}
+	return json.NewEncoder(os.Stdout).Encode(result)
+}
+
+// Reconstruction authenticates immutable bytes only. Applying them to any SQL
+// target is a distinct operator action; no database credential is needed here.
+func reconstruct() error {
+	locatorFile := os.Getenv("BACKUP_RESTORE_LOCATOR_FILE")
+	output := os.Getenv("BACKUP_RESTORE_OUTPUT_FILE")
+	if !filepath.IsAbs(locatorFile) || !filepath.IsAbs(output) {
+		return errors.New("restore locator/output paths must be absolute")
+	}
+	f, err := os.Open(locatorFile)
+	if err != nil {
+		return errors.New("restore locator unavailable")
+	}
+	defer f.Close()
+	var l objectstore.Locator
+	d := json.NewDecoder(io.LimitReader(f, 4097))
+	d.DisallowUnknownFields()
+	if d.Decode(&l) != nil || d.Decode(new(any)) != io.EOF || l.Validate() != nil {
+		return errors.New("invalid restore locator")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Minute)
+	defer cancel()
+	prefix := os.Getenv("BACKUP_PREFIX")
+	if prefix == "" {
+		prefix = "database/"
+	}
+	objects, close, err := objectstore.Open(ctx, os.Getenv("BACKUP_BUCKET"), prefix)
+	if err != nil {
+		return errors.New("restore object identity unavailable")
+	}
+	defer close()
+	reconstructed, err := backup.Reconstruct(ctx, objects, l)
+	if err != nil {
+		return err
+	}
+	defer reconstructed.Close()
+	defer os.Remove(reconstructed.Name())
+	out, err := os.OpenFile(output, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
+		return errors.New("restore output must be a new file")
+	}
+	_, copyErr := io.Copy(out, reconstructed)
+	syncErr := out.Sync()
+	closeErr := out.Close()
+	if copyErr != nil || syncErr != nil || closeErr != nil {
+		os.Remove(output)
+		return errors.New("restore output write failed")
+	}
+	fmt.Fprintln(os.Stdout, "verified SQL archive reconstructed; no database was modified")
+	return nil
+}

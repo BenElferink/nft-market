@@ -1,6 +1,6 @@
 # Native Adder source
 
-`HISTORY_SOURCE=ogmios` remains the default. The optional `adder` source runs a
+The Render broker requires `HISTORY_SOURCE=adder`. The source runs a
 separate pinned executable so Adder 0.45.0 and its gOuroboros 0.204.1 graph cannot
 alter the backend's gOuroboros 0.210.0 / Plutigo 0.8.0 graph. Build the executable
 with the repository's Go 1.27.3 runtime:
@@ -47,8 +47,10 @@ The accepted `NativeBytes` format is one exact node-to-client CBOR wrapper
 unwrapped bytes, trailing data and eras after Conway fail closed. In particular,
 the local Dingo qualification's unwrapped format is not implicitly accepted.
 UTxO RPC must provide `ReadGenesis` with the configured network magic and a
-post-action `Tip` on each FollowTip action. The independent Ogmios source must
-also prove the configured network and exact saved slot/hash on each open.
+post-action `Tip` on each FollowTip action. That point can be the historical
+action cursor; it is preserved verbatim and is not a confirmation head. The
+independent Ogmios source must also prove the configured network and exact saved
+slot/hash on each open.
 
 ## Commit, rollback and recovery
 
@@ -72,7 +74,27 @@ components. Only transactions selected by the existing history retention rules
 enqueue original components into the SQL archive outbox. The complete chain is
 not archived.
 
-The provider process and session close before waiting for SQL. History evidence,
+The provider process and session close before a final independent Ogmios proof.
+On one new sequential admitted socket, the broker verifies network identity and
+the exact final retained ordinary candidate with `findIntersection`, then
+validates that response's complete head point. The final request/admission step
+has an eight-second deadline, shortened by the caller; existing admission
+cleanup uses separate bounded cleanup contexts and must succeed. The socket
+closes before waiting for SQL. Only the authenticated contiguous prefix at least
+2160 slots behind this independent head can publish. An observed canonical
+ordinary successor beyond the cutoff is required for empty-slot coverage; a
+bootstrap, duplicate, EBB, timeout or head observation alone cannot prove it.
+Candidates inside already covered intervals fail closed. An uncommitted
+candidate that no longer intersects defers without declaring the durable
+checkpoint invalid. Failed final proofs publish nothing and cannot trigger the
+native-unavailable ingestion fallback.
+
+This adds one sequential Ogmios proof session per candidate batch, normally
+genesis plus intersection calls. Shared admission/recovery can add its existing
+bounded handshake/recovery work. Earlier native sample call counts do not
+qualify this new flow; physical-session and metering qualification remain open.
+
+History evidence,
 projections, jobs and the existing watch-bound checkpoint then commit in one
 queue/source-fenced transaction. The source acknowledges only the exact durable
 row after commit; FollowTip itself has no remote commit-ACK operation. A failed
@@ -92,14 +114,60 @@ recovery process; it does not authorize a SQL rewind.
 An unavailable native transport may fall back at the discovery boundary to
 freshly verified Ogmios from the same durable slot/hash. Malformed native
 evidence, wrong network/point and unsupported format do not trigger silent
-fallback. A validated stable prefix may commit after an ordinary transport end
-or admission yield. Original full-block/transaction components remain unknown
+fallback. A candidate prefix may be independently authenticated and confirmed
+after an ordinary transport end or admission yield. Original full-block/transaction components remain unknown
 when the legacy Ogmios JSON path is used. Fresh listing and transaction queries
 retain their separate validated ledger path.
 
+An explicit FollowTip gRPC `NOT_FOUND` is a native history/intersection rejection,
+not an outage. The bridge preserves that distinction both when opening the stream
+and when its status arrives after `Receive` ends. The backend rejects the pull as
+evidence failure, including any buffered prefix, without Ogmios fallback. This
+does not assert a canonical-chain rollback: the endpoint may simply lack the
+requested historical range. Actual `UNAVAILABLE` transport failures retain the
+existing fresh-checkpoint fallback. Only fixed categories cross the private
+bridge protocol; provider error messages are discarded.
+
 ## Local checks
 
-Use a fresh loopback PostgreSQL 16 `aggro_go_ci` database for the SQL fixtures.
+For the joined executable-to-REST check, load the official `golang:1.27.3-bookworm`
+and `postgres:18-bookworm` Docker images, then run:
+
+```sh
+sh scripts/test-native-projection.sh
+```
+
+The script refuses implicit image pulls. `NATIVE_TEST_GO_IMAGE` and
+`NATIVE_TEST_PG_IMAGE` can select already reviewed local images; Go must report
+exactly 1.27.3 and the disposable database must report PostgreSQL 18. It builds
+the real `aggro-adder` and an explicitly test-only UTxO RPC peer from the isolated
+Adder module, then separately compiles the backend integration test with the
+race detector. Builds can fetch the pinned modules; execution has no external
+network route and publishes no host ports. Cleanup removes the disposable database
+container and verifies absence of each owned container; unresolved cleanup fails
+the command and retains its work directory. The local module/build cache is
+reusable via `NATIVE_TEST_CACHE`. `python3 scripts/test_native_projection_runner.py`
+checks cleanup failure handling with a fake Docker executable; it is not the
+Adder/SQL integration check.
+
+The test connects real Adder transport to original-CBOR decoding, fenced SQL
+projection and checkpoint commit, a new Engine/child after restart, and populated
+asset/collection REST handlers. It checks exact mint/burn supply, output address,
+values and fees above JavaScript's safe integer range, datum bytes, transaction
+ordinal and archived original body/witness/auxiliary slices. A synthetic unstable
+successor stops each pull before its effects can become durable. Duplicate
+restart leaves the durable projection unchanged. SQL rejection rolls back the
+whole projection and a fresh attempt resumes the earlier checkpoint. Wrong
+native network, malformed originals and an independently rejected checkpoint
+leave the projection unchanged.
+
+This reuses the constructed PR51 fixture, including its explicitly synthetic
+points and seeded prior burn supply. It is not a valid on-chain transaction,
+sale/settlement acceptance, browser QA, provider quota/physical-session proof,
+or proof that a hosted endpoint retains the required historical range. The
+fixture-only qualification flags never configure a production source.
+
+Use a fresh loopback PostgreSQL 18 `aggro_go_ci` database for the SQL fixtures.
 Never point `TEST_DATABASE_URL` at development or production data.
 
 ```sh

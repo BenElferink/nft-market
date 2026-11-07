@@ -175,8 +175,9 @@ test.describe("rare desks and overflow", () => {
     expect(box!.width).toBeLessThanOrEqual(1280);
     expect(box!.x).toBeGreaterThan(500);
     await expect(page.getByTestId("market-intro").getByRole("heading", { level: 1 })).toBeVisible();
-    await expect(market.getByRole("list", { name: "24h top sales" })).toBeVisible();
-    await expect(market.getByRole("list", { name: "24h collection rankings" })).toBeVisible();
+    await expect(market.getByRole("region", { name: "Top sold assets carousel", exact: true })).toBeVisible();
+    await expect(market.getByRole("heading", { name: "Top 10 collections", exact: true })).toBeVisible();
+    await expect(market.getByTestId("home-collections-list")).toBeVisible();
   });
 
   test("footer stacks under the blurb on a 320px market", async ({ page }) => {
@@ -189,8 +190,8 @@ test.describe("rare desks and overflow", () => {
     const brandBox = await brand.boundingBox();
     expect(navBox && brandBox).toBeTruthy();
     expect(navBox!.y).toBeGreaterThan(brandBox!.y);
-    await expect(nav.getByRole("link")).toHaveCount(4);
-    for (const [label, href] of [["Market", "/"], ["Collections", "/collections"], ["Favorites", "/favorites"], ["Fee benefits", "/discounts"]]) {
+    await expect(nav.getByRole("link")).toHaveCount(5);
+    for (const [label, href] of [["Market", "/"], ["Collections", "/collections"], ["Redemptions", "/market/activity-redemption"], ["Favorites", "/favorites"], ["Fee benefits", "/discounts"]]) {
       await expect(nav.getByRole("link", { name: label, exact: true })).toHaveAttribute("href", href);
     }
   });

@@ -3,12 +3,11 @@ package transactions
 import (
 	"context"
 	"errors"
-	"os"
+	"github.com/benelferink/nft-market/backend/internal/testdb"
 	"strings"
 	"testing"
 
 	"github.com/benelferink/nft-market/backend/internal/cardano"
-	"github.com/benelferink/nft-market/backend/internal/config"
 	"github.com/benelferink/nft-market/backend/internal/loyalty"
 	"github.com/benelferink/nft-market/backend/internal/store"
 	"github.com/jackc/puddle/v2"
@@ -29,10 +28,7 @@ func TestHolderAuthorizationUnknownRestartRecoversDurableIdentityWithoutSigner(t
 	if err = f.service.Loyalty.DB.Pool.QueryRow(ctx, `SELECT signed_cbor,authorization_witness FROM fee_authorizations WHERE network='mainnet' AND body_hash=$1`, f.request.BodyHash).Scan(&wire, &witness); err != nil {
 		t.Fatal(err)
 	}
-	db, err := store.Open(ctx, config.Config{DatabaseURL: os.Getenv("TEST_DATABASE_URL")})
-	if err != nil {
-		t.Fatal(err)
-	}
+	db := &store.DB{Pool: testdb.OpenExisting(t)}
 	defer db.Close()
 	restarted := f.service
 	loyalty := *f.service.Loyalty
@@ -71,10 +67,7 @@ func TestHolderAuthorizationDependencyFailuresNeverDispatch(t *testing.T) {
 			case "signer-disabled":
 				f.service.Signer = nil
 			case "database-unavailable":
-				db, err := store.Open(ctx, config.Config{DatabaseURL: os.Getenv("TEST_DATABASE_URL")})
-				if err != nil {
-					t.Fatal(err)
-				}
+				db := &store.DB{Pool: testdb.OpenExisting(t)}
 				db.Close()
 				loyalty := *f.service.Loyalty
 				loyalty.DB = db

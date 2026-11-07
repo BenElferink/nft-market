@@ -53,7 +53,7 @@ func TestBrowserStagedListingFixture(t *testing.T) {
 	ctx := context.Background()
 	p := &privateProvider{rows: fixture.Rows, protocol: fixture.Protocol, tip: fixture.Tip}
 	checked := &candidateCheckedProvider{privateProvider: p}
-	s := Service{Provider: checked, Release: &fixture.Release, Network: "mainnet"}
+	s := Service{Activation: config.Activation{MarketIsLive: true}, Provider: checked, Release: &fixture.Release, Network: "mainnet"}
 	prepared, err := s.Prepare(ctx, PrepareRequest{Intent: fixture.Request.Intent, Wallet: fixture.Request.Wallet})
 	if err != nil {
 		t.Fatal(err)

@@ -1,1 +1,0 @@
-CREATE INDEX CONCURRENTLY IF NOT EXISTS sync_failures_gap_retry ON index_sync_failures(last_failed_at) WHERE chain='cardano' AND pipeline='chain' AND retryable AND resolved_at IS NULL AND attempts<24;

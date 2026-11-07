@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { useMutation, useQuery, useQueryClient, type Query } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { useSearchParams } from "react-router";
 import { ArrowUpRight, Search, X } from "lucide-react";
 import { get, request, type ResponseFor } from "./api";
@@ -9,9 +9,7 @@ import {
   DataTable,
   DetailLink,
   Freshness,
-  Metric,
   Notice,
-  Observation,
   Panel,
 } from "./components";
 import {
@@ -22,9 +20,7 @@ import {
   record,
   rows,
   time,
-  type RecordData,
 } from "./format";
-import { History } from "./history";
 import { Pipeline } from "./Pipeline";
 import { DatabaseWorkspace } from "./DatabaseWorkspace";
 import { RuntimeEvidence } from "./RuntimeEvidence";
@@ -34,7 +30,7 @@ const definitions = {
     title: "Infrastructure",
     eyebrow: "RESOURCES / OWNERS",
     description:
-      "Workloads, containers, storage, and the resources they actually use.",
+      "Broker observations, activation boundaries, and native evidence gaps.",
   },
   indexers: {
     title: "Pipeline",
@@ -61,12 +57,7 @@ const definitions = {
   },
 } as const;
 type ScreenName = keyof typeof definitions;
-type PlatformCollection = {
-  controller: AbortController;
-  query: Query | undefined;
-};
 export function Screen({ name }: { name: ScreenName }) {
-  const client = useQueryClient();
   const runtime = useQuery({
     queryKey: ["runtime"],
     queryFn: ({ signal }) => get("/api/v1/runtime", signal),
@@ -74,43 +65,13 @@ export function Screen({ name }: { name: ScreenName }) {
     refetchInterval: 15_000,
     refetchIntervalInBackground: false,
   });
-  const platformRequest = useRef<AbortController | null>(null);
-  useEffect(() => () => {
-    platformRequest.current?.abort();
-    platformRequest.current = null;
-  }, [name]);
-  const platform = useMutation({
-    mutationKey: ["runtime-platform", name],
-    mutationFn: async ({ query, controller }: PlatformCollection) => {
-      try {
-        if (!query || client.getQueryCache().find({ queryKey: ["runtime"], exact: true }) !== query) controller.abort();
-        controller.signal.throwIfAborted();
-        const data = await request<ResponseFor<"/api/v1/runtime">>("/api/v1/runtime?refresh=platform", { signal: controller.signal });
-        // Clearing a session replaces its query object even if a late fetch
-        // ignores cancellation. It must never recreate or overwrite that cache.
-        if (!controller.signal.aborted && query && client.getQueryCache().find({ queryKey: ["runtime"], exact: true }) === query) {
-          client.setQueryData(["runtime"], data);
-        }
-        return data;
-      } finally {
-        if (platformRequest.current === controller) platformRequest.current = null;
-      }
-    },
-  });
-  function collectPlatform() {
-    // Capture the owner action before an offline mutation can pause dispatch.
-    const controller = new AbortController();
-    platformRequest.current?.abort();
-    platformRequest.current = controller;
-    platform.mutate({ controller, query: client.getQueryCache().find({ queryKey: ["runtime"], exact: true }) });
-  }
   const [params, setParams] = useSearchParams();
   const filter = params.get("q") ?? "";
-  const path = `/api/v1/${name}` as const;
+  const path = name === "infrastructure" ? "/api/v1/runtime" : `/api/v1/${name}` as const;
   const failureCursor =
     name === "failures" ? (params.get("failureCursor") ?? "") : "";
   const query = useQuery({
-    queryKey: ["screen", name, failureCursor],
+    queryKey: name === "infrastructure" ? ["runtime"] : ["screen", name, failureCursor],
     queryFn: ({ signal }) =>
       get(
         path,
@@ -129,7 +90,7 @@ export function Screen({ name }: { name: ScreenName }) {
   const response = record(query.data);
   const showDetails =
     params.has("detail") &&
-    (["infrastructure", "failures", "sources"].includes(name) ||
+    (["failures", "sources"].includes(name) ||
       (name === "database" &&
         ["tables", "indexes", "sessions", "locks"].includes(
           params.get("detail") ?? "",
@@ -198,17 +159,9 @@ export function Screen({ name }: { name: ScreenName }) {
           >
             <div className="screen-content">
               {name === "infrastructure" ? (
-                <RuntimeEvidence data={runtime.data} view={name} collect={collectPlatform} collecting={platform.isPending} error={runtime.error?.message ?? platform.error?.message} />
+                <RuntimeEvidence data={runtime.data} view={name} error={runtime.error?.message} />
               ) : null}
-              {name === "infrastructure" ? (
-                runtime.data?.platform === "cloud-run" ? (
-                  <details className="legacy-evidence">
-                    <summary>Kubernetes history · not applicable to the selected runtime</summary>
-                    <Notice>These retained Kubernetes observations do not describe Cloud Run health or capacity.</Notice>
-                    <Infrastructure observation={response} filter={filter} />
-                  </details>
-                ) : <Infrastructure observation={response} filter={filter} />
-              ) : name === "indexers" ? (
+              {name === "infrastructure" ? null : name === "indexers" ? (
                 <Pipeline observation={response} loading={query.isPending} />
               ) : name === "database" ? (
                 <DatabaseWorkspace observation={response} filter={filter} />
@@ -218,12 +171,12 @@ export function Screen({ name }: { name: ScreenName }) {
                 <Sources data={query.data} filter={filter} platform={runtime.data?.platform} />
               )}
               {name === "indexers" ? (
-                <details className="legacy-evidence">
-                  <summary>Worker, provider, recovery, archive & capacity evidence</summary>
-                  <RuntimeEvidence data={runtime.data} view={name} collect={collectPlatform} collecting={platform.isPending} error={runtime.error?.message ?? platform.error?.message} />
+                <details className="runtime-details">
+                  <summary>Worker, provider, recovery & archive evidence</summary>
+                  <RuntimeEvidence data={runtime.data} view={name} error={runtime.error?.message} />
                 </details>
               ) : name === "database" || name === "sources" ? (
-                <RuntimeEvidence data={runtime.data} view={name} collect={collectPlatform} collecting={platform.isPending} error={runtime.error?.message ?? platform.error?.message} />
+                <RuntimeEvidence data={runtime.data} view={name} error={runtime.error?.message} />
               ) : null}
             </div>
             {showDetails ? <DetailPanel /> : null}
@@ -233,38 +186,6 @@ export function Screen({ name }: { name: ScreenName }) {
     </>
   );
 }
-export function workloadTotals(data: RecordData) {
-  const pods = rows(data.pods);
-  const activePods = pods.filter(
-    (pod) => pod.phase !== "Succeeded" && pod.phase !== "Failed",
-  );
-  const containers = activePods.flatMap((pod) => rows(pod.containers));
-  const completeInventory =
-    Array.isArray(data.pods) &&
-    activePods.every(
-      (pod) => Array.isArray(pod.containers) && pod.containers.length > 0,
-    );
-  const result: RecordData = {};
-  for (const key of [
-    "cpuCores",
-    "memoryBytes",
-    "cpuRequestCores",
-    "cpuLimitCores",
-    "memoryRequestBytes",
-    "memoryLimitBytes",
-  ]) {
-    const values = containers.map((container) => numeric(container[key]));
-    result[key] =
-      completeInventory && values.every((value) => value !== null)
-        ? values.reduce<number>((sum, value) => sum + (value ?? 0), 0)
-        : null;
-  }
-  result.pods = Array.isArray(data.pods) ? pods.length : null;
-  result.readyPods = Array.isArray(data.pods)
-    ? pods.filter((pod) => pod.ready === true).length
-    : null;
-  return result;
-}
 function duration(seconds: number | null) {
   return seconds === null
     ? "Unknown"
@@ -273,244 +194,6 @@ function duration(seconds: number | null) {
       : seconds < 3600
         ? `${Math.floor(seconds / 60)}m`
         : `${Math.floor(seconds / 3600)}h ${Math.floor((seconds % 3600) / 60)}m`;
-}
-function Coverage({ value }: { value: unknown }) {
-  const o = record(value);
-  return (
-    <small className="metric-coverage">
-      <Badge status={o.status} /> · {format(o.source)} · {age(o.lastSuccessAt)}
-    </small>
-  );
-}
-function scaleCount(value: unknown): number | null {
-  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : null;
-}
-function Workloads({ data, filter }: { data: RecordData; filter: string }) {
-  if (!Array.isArray(data.workloads))
-    return (
-      <p className="empty">Workload inventory is unavailable in this sample.</p>
-    );
-  const workloads: RecordData[] = rows(data.workloads).map((row) => ({
-    ...row,
-    uid: typeof row.uid === "string" && row.uid ? row.uid : null,
-    desiredReplicas: scaleCount(row.desiredReplicas),
-    observedReplicas: scaleCount(row.observedReplicas),
-    readyReplicas: scaleCount(row.readyReplicas),
-    updatedReplicas: scaleCount(row.updatedReplicas),
-    generation: scaleCount(row.generation),
-    observedGeneration: scaleCount(row.observedGeneration),
-    generationCurrent: typeof row.generationCurrent === "boolean" ? row.generationCurrent : null,
-  }));
-  const namespaces = [
-    ...new Set(
-      workloads.map((row) => String(row.namespace ?? "Unknown namespace")),
-    ),
-  ].sort();
-  return namespaces.length ? (
-    <>
-      {namespaces.map((namespace) => (
-        <section className="namespace-group" key={namespace}>
-          <h3>
-            <span className="eyebrow">NAMESPACE</span> {namespace}
-          </h3>
-          <DataTable
-            data={workloads.filter((row) => row.namespace === namespace)}
-            name={`${namespace} workloads`}
-            kind="workloads"
-            filter={filter}
-            columns={[
-              "name",
-              "kind",
-              "desiredReplicas",
-              "observedReplicas",
-              "readyReplicas",
-              "updatedReplicas",
-              "generation",
-              "observedGeneration",
-              "generationCurrent",
-              "uid",
-              "pods",
-              "ready",
-              "cpuCores",
-              "cpuRequestCores",
-              "memoryBytes",
-              "memoryRequestBytes",
-            ]}
-          />
-        </section>
-      ))}
-    </>
-  ) : (
-    <p className="empty">No workloads observed in the configured namespaces.</p>
-  );
-}
-function Infrastructure({
-  observation,
-  filter,
-}: {
-  observation: unknown;
-  filter: string;
-}) {
-  const payload = record(record(observation).data);
-  const totals = workloadTotals(payload);
-  const containers = rows(payload.pods).flatMap((pod) =>
-    rows(pod.containers).map((container) => ({
-      pod: pod.name,
-      namespace: pod.namespace,
-      owner: `${pod.ownerKind ?? "Unknown"}/${pod.ownerName ?? "Unknown"}`,
-      ...container,
-    })),
-  );
-  return (
-    <>
-      <div className="metrics">
-        <Metric
-          title="CPU / requested"
-          value={totals.cpuCores}
-          field="cpuCores"
-          hint={
-            <>
-              {format(totals.cpuRequestCores, "cpuCores")} requested · active
-              containers
-              <Coverage value={observation} />
-            </>
-          }
-        />
-        <Metric
-          title="Memory / requested"
-          value={totals.memoryBytes}
-          field="memoryBytes"
-          hint={
-            <>
-              {format(totals.memoryRequestBytes, "memoryBytes")} requested ·
-              active containers
-              <Coverage value={observation} />
-            </>
-          }
-        />
-        <Metric
-          title="Ready / pods"
-          value={totals.readyPods}
-          hint={
-            <>
-              {format(totals.pods)} observed pods · full inventory
-              <Coverage value={observation} />
-            </>
-          }
-        />
-      </div>
-      <History defaultEntity="kubernetes" />
-      <Observation value={observation} title="Workloads & owners">
-        {(data) => (
-          <>
-            <p className="note">Desired counts are owner configuration. Observed, ready and updated replicas come from controller status; matching generations alone do not prove readiness. Pod totals below are separate observations. Missing or legacy fields remain unknown.</p>
-            <Workloads data={data} filter={filter} />
-            <section className="data-section" aria-label="CNPG pooler owner evidence">
-              <h3>CNPG pooler owners <Badge status={data.poolersStatus} /></h3>
-              <p className="note">Desired instances are configuration, not verified Pooler readiness. Generated Deployment observations remain separate; names alone do not establish their relationship. Pooler owner rows do not add resource totals.</p>
-              <DataTable name="CNPG pooler owner configuration" data={Array.isArray(data.poolers) ? rows(data.poolers).map((row) => ({ ...row, uid: typeof row.uid === "string" && row.uid ? row.uid : null, generation: scaleCount(row.generation), desiredInstances: scaleCount(row.desiredInstances) })) : null} filter={filter} columns={["name", "namespace", "cluster", "desiredInstances", "generation", "uid"]} />
-            </section>
-            <div className="data-section">
-              <h3>Containers / usage & restarts</h3>
-              <DataTable
-                data={containers}
-                name="Container resources and restarts"
-                filter={filter}
-                columns={[
-                  "name",
-                  "pod",
-                  "namespace",
-                  "owner",
-                  "ready",
-                  "restarts",
-                  "reason",
-                  "cpuCores",
-                  "memoryBytes",
-                  "image",
-                ]}
-              />
-            </div>
-            <div className="data-section">
-              <h3>Pods / placement & state</h3>
-              <DataTable
-                data={data.pods}
-                name="Pods and containers"
-                filter={filter}
-                columns={[
-                  "name",
-                  "namespace",
-                  "ownerKind",
-                  "ownerName",
-                  "nodeName",
-                  "phase",
-                  "ready",
-                  "restarts",
-                  "reason",
-                  "containers",
-                ]}
-              />
-            </div>
-            <div className="data-section">
-              <h3>Persistent volume claims</h3>
-              <DataTable
-                data={data.pvcs}
-                name="Persistent volume claims"
-                filter={filter}
-                columns={[
-                  "name",
-                  "namespace",
-                  "phase",
-                  "storageClass",
-                  "capacityBytes",
-                  "requestedBytes",
-                ]}
-              />
-            </div>
-            <div className="data-section">
-              <h3>
-                Node capacity <Badge status={data.nodesStatus} />
-              </h3>
-              <DataTable
-                data={data.nodes}
-                name="Node capacity"
-                filter={filter}
-                columns={[
-                  "name",
-                  "cpuCores",
-                  "cpuCapacityCores",
-                  "cpuAllocatableCores",
-                  "memoryBytes",
-                  "memoryCapacityBytes",
-                  "memoryAllocatableBytes",
-                  "conditions",
-                ]}
-              />
-            </div>
-            <div className="data-section">
-              <h3>Kubernetes events</h3>
-              <p className="note">
-                Bounded event evidence · {format(data.eventsOmitted)} events
-                omitted from this sample.
-              </p>
-              <DataTable
-                data={data.events}
-                name="Kubernetes events"
-                filter={filter}
-                columns={[
-                  "name",
-                  "namespace",
-                  "type",
-                  "reason",
-                  "count",
-                  "lastTimestamp",
-                ]}
-              />
-            </div>
-          </>
-        )}
-      </Observation>
-    </>
-  );
 }
 function Failures({
   observation,
@@ -579,7 +262,7 @@ function Failures({
         <div className="detail-links">
           <a
             className="text-link"
-            href="https://github.com/BenElferink/nft-market/blob/main/docs/gke.md"
+            href="https://github.com/BenElferink/nft-market/blob/main/docs/operator-capabilities.md"
             target="_blank"
             rel="noopener noreferrer"
           >
@@ -590,7 +273,7 @@ function Failures({
     </>
   );
 }
-function Sources({ data, filter, platform }: { data: unknown; filter: string; platform?: "legacy" | "cloud-run" }) {
+function Sources({ data, filter, platform }: { data: unknown; filter: string; platform?: "render" }) {
   const root = record(data);
   const payload = root.data;
   const entries = Array.isArray(record(payload).sources)
@@ -713,7 +396,7 @@ function Sources({ data, filter, platform }: { data: unknown; filter: string; pl
         <div className="code-boundary">
           Browser → private API → stored snapshots
           <br />
-          {platform === "cloud-run" ? <>Continuous worker → PostgreSQL snapshots / bounded local history<br />Owner collection → fixed native Cloud Run / Cloud SQL evidence</> : platform === "legacy" ? <>Collector → local Kubernetes / PostgreSQL<br />Provider admission → stored SQL evidence<br />Collector → bounded local history</> : <>Selected runtime collection boundary is unknown</>}
+          {platform === "render" ? <>Private broker → SQL observations / bounded local history<br />Console → stored SQL evidence only<br />Native platform and recovery evidence require independent verification</> : <>Selected runtime collection boundary is unknown</>}
         </div>
         <p className="note">
           Every observation includes its source, collection state, last sample,

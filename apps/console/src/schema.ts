@@ -32,22 +32,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/infrastructure": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["infrastructure"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/indexers": {
         parameters: {
             query?: never;
@@ -72,38 +56,6 @@ export interface paths {
             cookie?: never;
         };
         get: operations["databaseDiagnostics"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/exporter": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["exporter"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/backups": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["backups"];
         put?: never;
         post?: never;
         delete?: never;
@@ -224,22 +176,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/database/storage": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["databaseStorage"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/runtime": {
         parameters: {
             query?: never;
@@ -247,7 +183,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description Owner-only bounded SQL evidence. Native cloud evidence is collected only with refresh=platform and at most once per minute; this route has no operational mutation authority. */
+        /** @description Owner-only bounded SQL evidence and explicit native-platform capability gaps. No source collection or operational mutation is available through this route. */
         get: operations["getRuntimeDiagnostics"];
         put?: never;
         post?: never;
@@ -302,106 +238,6 @@ export interface components {
         APIError: {
             error: string;
         };
-        Container: {
-            name: string;
-            image: string;
-            ready: boolean;
-            restarts: number;
-            reason: string;
-            cpuCores: number | null;
-            memoryBytes: number | null;
-            cpuRequestCores: number | null;
-            cpuLimitCores: number | null;
-            memoryRequestBytes: number | null;
-            memoryLimitBytes: number | null;
-            sampledAt: string | null;
-            window: string;
-        };
-        Pod: {
-            name: string;
-            namespace: string;
-            ownerKind: string;
-            ownerName: string;
-            phase: string;
-            ready: boolean;
-            restarts: number;
-            reason: string;
-            containers: components["schemas"]["Container"][];
-            nodeName: string;
-        };
-        Workload: {
-            namespace: string;
-            kind: string;
-            name: string;
-            pods: number;
-            ready: number;
-            cpuCores: number | null;
-            memoryBytes: number | null;
-            cpuRequestCores: number | null;
-            cpuLimitCores: number | null;
-            memoryRequestBytes: number | null;
-            memoryLimitBytes: number | null;
-            /** @description Observed native owner identity; absent or empty in legacy evidence means unknown. */
-            uid?: string;
-            /** @description Native controller field only; omitted or null is unknown, including legacy snapshots. */
-            desiredReplicas?: number | null;
-            /** @description Native controller field only; omitted or null is unknown, including legacy snapshots. */
-            observedReplicas?: number | null;
-            /** @description Native controller field only; omitted or null is unknown, including legacy snapshots. */
-            readyReplicas?: number | null;
-            /** @description Native controller field only; omitted or null is unknown, including legacy snapshots. */
-            updatedReplicas?: number | null;
-            /** @description Native controller field only; omitted or null is unknown, including legacy snapshots. */
-            generation?: number | null;
-            /** @description Native controller field only; omitted or null is unknown, including legacy snapshots. */
-            observedGeneration?: number | null;
-            /** @description Whether the observed generation matches the identified owner generation; not a workload readiness verdict. */
-            generationCurrent?: boolean | null;
-        };
-        PVC: {
-            namespace: string;
-            name: string;
-            phase: string;
-            storageClass: string;
-            capacityBytes: number | null;
-            requestedBytes: number | null;
-        };
-        Event: {
-            type: string;
-            reason: string;
-            kind: string;
-            name: string;
-            count: number;
-            lastTimestamp: string | null;
-            namespace: string;
-        };
-        Infrastructure: {
-            workloads: components["schemas"]["Workload"][];
-            pods: components["schemas"]["Pod"][];
-            nodes: {
-                [key: string]: unknown;
-            }[];
-            nodesStatus: string;
-            pvcs: components["schemas"]["PVC"][];
-            events: components["schemas"]["Event"][];
-            eventsOmitted: number;
-            /** @description Bounded native Pooler owners; absent/null means unavailable or legacy evidence, not zero ready poolers. */
-            poolers?: components["schemas"]["PoolerOwner"][] | null;
-            /**
-             * @description Coverage across all configured namespaces for the Pooler owner read.
-             * @enum {string}
-             */
-            poolersStatus?: "ok" | "partial" | "unavailable";
-        };
-        InfrastructureObservation: {
-            source: string;
-            status: components["schemas"]["SourceStatus"];
-            sampledAt: string | null;
-            lastSuccessAt: string | null;
-            intervalSeconds: number;
-            reason: string;
-            data: components["schemas"]["Infrastructure"] | null;
-        };
         Pipeline: {
             cursors: {
                 [key: string]: unknown;
@@ -451,10 +287,7 @@ export interface components {
         Overview: {
             data: {
                 pipeline: components["schemas"]["Observation"];
-                infrastructure: components["schemas"]["Observation"];
                 database: components["schemas"]["Observation"];
-                exporter: components["schemas"]["Observation"];
-                backups: components["schemas"]["Observation"];
             };
         };
         Sources: {
@@ -547,9 +380,6 @@ export interface components {
             truncated: boolean;
             capability: components["schemas"]["DatabaseCapability"];
         };
-        DatabaseStorage: {
-            volumes: components["schemas"]["PVC"][];
-        };
         DatabaseObservation: {
             source: string;
             status: components["schemas"]["SourceStatus"];
@@ -567,15 +397,6 @@ export interface components {
             intervalSeconds: number;
             reason: string;
             data: components["schemas"]["DatabaseActivity"] | null;
-        };
-        DatabaseStorageObservation: {
-            source: string;
-            status: components["schemas"]["SourceStatus"];
-            sampledAt: string | null;
-            lastSuccessAt: string | null;
-            intervalSeconds: number;
-            reason: string;
-            data: components["schemas"]["DatabaseStorage"] | null;
         };
         DatabaseTable: {
             key?: string;
@@ -793,21 +614,12 @@ export interface components {
             /** @constant */
             schemaVersion: 1;
             /** @enum {string} */
-            platform: "legacy" | "cloud-run";
+            platform: "render";
             /** @constant */
             readOnly: true;
             sources: {
                 [key: string]: components["schemas"]["RuntimeSource"];
             };
-        };
-        /** @description Native CNPG Pooler configuration. No observed readiness or resource totals are inferred from names. */
-        PoolerOwner: {
-            namespace: string;
-            name: string;
-            uid: string;
-            cluster: string;
-            generation: number | null;
-            desiredInstances: number | null;
         };
     };
     responses: never;
@@ -1049,69 +861,6 @@ export interface operations {
             };
         };
     };
-    infrastructure: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Success */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["InfrastructureObservation"];
-                };
-            };
-            /** @description Success */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Authentication required */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Success */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Success */
-            429: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Success */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-        };
-    };
     indexers: {
         parameters: {
             query?: never;
@@ -1191,132 +940,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DatabaseObservation"];
-                };
-            };
-            /** @description Success */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Authentication required */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Success */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Success */
-            429: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Success */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-        };
-    };
-    exporter: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Success */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Observation"];
-                };
-            };
-            /** @description Success */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Authentication required */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Success */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Success */
-            429: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Success */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-        };
-    };
-    backups: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Success */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Observation"];
                 };
             };
             /** @description Success */
@@ -1503,7 +1126,7 @@ export interface operations {
             };
             header?: never;
             path: {
-                kind: "policies" | "venues" | "windows" | "failures" | "resync" | "tables" | "workloads" | "indexes" | "sessions" | "locks";
+                kind: "policies" | "venues" | "windows" | "failures" | "resync" | "tables" | "indexes" | "sessions" | "locks";
             };
             cookie?: never;
         };
@@ -1567,7 +1190,7 @@ export interface operations {
         parameters: {
             query?: {
                 range?: "1h" | "6h" | "24h" | "7d";
-                entity?: "pipeline" | "kubernetes" | "database" | "databaseActivity" | "exporter" | "backups";
+                entity?: "pipeline" | "database" | "databaseActivity";
             };
             header?: never;
             path?: never;
@@ -1825,74 +1448,9 @@ export interface operations {
             };
         };
     };
-    databaseStorage: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Success */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DatabaseStorageObservation"];
-                };
-            };
-            /** @description Success */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Authentication required */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Success */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Success */
-            429: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Success */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-        };
-    };
     getRuntimeDiagnostics: {
         parameters: {
-            query?: {
-                refresh?: "platform";
-            };
+            query?: never;
             header?: never;
             path?: never;
             cookie?: never;

@@ -411,11 +411,11 @@ main#main {
   color: var(--muted);
   overflow-wrap: anywhere;
 }
-.legacy-evidence {
+.runtime-details {
   min-width: 0;
   margin-block: 20px;
 }
-.legacy-evidence > summary {
+.runtime-details > summary {
   cursor: pointer;
   padding: 12px 0;
   color: var(--muted);

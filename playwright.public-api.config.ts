@@ -17,8 +17,17 @@ if (
 
 export default defineConfig({
   testDir: "./apps/web/e2e",
-  // Connected-state scenarios require the explicitly isolated mock-wallet app.
-  testIgnore: ["**/storefront-experience.spec.ts", "**/market-reference.spec.ts"],
+  // These suites have named configs for their private routes, wallets or Go API.
+  // Keep them runnable there; the ordinary fixture app cannot satisfy them.
+  testIgnore: [
+    "**/storefront-experience.spec.ts",
+    "**/market-reference.spec.ts",
+    "**/foreign-venues.spec.ts",
+    "**/native-venues.spec.ts",
+    "**/complete-value-venues.spec.ts",
+    "**/composed-venues.spec.ts",
+    "**/staged-venues.spec.ts",
+  ],
   fullyParallel: false,
   // Outage, media, and pagination specs mutate the shared API fixture.
   workers: 1,

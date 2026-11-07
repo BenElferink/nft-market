@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/benelferink/nft-market/backend/internal/cardano"
+	"github.com/benelferink/nft-market/backend/internal/config"
 	"github.com/benelferink/nft-market/backend/internal/loyalty"
 	"github.com/benelferink/nft-market/backend/internal/provider"
 	"github.com/blinklabs-io/gouroboros/ledger/common"
@@ -704,6 +705,9 @@ func (c *check) confirmation() error {
 }
 func (s Service) Submit(ctx context.Context, r Request) (string, error) { return s.submit(ctx, r, nil) }
 func (s Service) submit(ctx context.Context, r Request, registryOperation *RegistryOperation) (string, error) {
+	if err := s.Activation.RequireLive(); err != nil {
+		return "", err
+	}
 	if r.Witnesses == "" || r.BodyHash == "" {
 		return "", errors.New("validated body hash and wallet witnesses are required")
 	}
@@ -779,11 +783,11 @@ func (s Service) submit(ctx context.Context, r Request, registryOperation *Regis
 	}
 	hash, err := s.Provider.Submit(ctx, signed)
 	if err != nil {
-		// AdmissionError proves that no submit payload was dispatched. Preserve the
-		// same reviewed body/witnesses and let the caller retry after backpressure.
+		// Admission or activation denial proves no submit payload was dispatched.
+		// Preserve the same reviewed body/witnesses without reporting them pending.
 		// Every error after a possible write remains ambiguous under the body hash.
 		var capacity provider.AdmissionError
-		if errors.As(err, &capacity) {
+		if errors.As(err, &capacity) || errors.Is(err, config.ErrMarketInactive) {
 			return "", err
 		}
 		return "", &PendingSubmissionError{Hash: tx.Hash}

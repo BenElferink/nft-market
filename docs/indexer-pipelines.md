@@ -1,6 +1,6 @@
 # Go indexing pipelines
 
-Implementation lives in `backend/internal/indexer`, `backend/internal/queue` and `backend/internal/store`. The fresh schema starts at `backend/migrations/001_init.sql`; apply later migrations through the release procedure. Chain and market pipelines have durable PostgreSQL queues and independent progress. Existing GKE deployments run separate commands; the implemented [`backend worker` supervisor](continuous-worker.md) runs separate engines in one continuous allocation. Target deployment remains a separate release operation.
+Implementation lives in `backend/internal/indexer`, `backend/internal/queue` and `backend/internal/store`. The fresh PostgreSQL 18 schema is `backend/baseline/schema.sql`; baseline installation is a separate reviewed operation. Chain and market pipelines have durable PostgreSQL queues and independent progress. The [`backend broker` supervisor](continuous-worker.md) runs separate engines in one continuous allocation. Target deployment remains a separate release operation.
 
 ## Startup and scheduling
 
@@ -162,7 +162,7 @@ Owner-signed resync captures distinct catalog and market generations and enqueue
 
 ## Operations and verification
 
-Use [GKE deployment](gke.md) for migration, backup/restore gating, private TLS and image rollout. [Pause/resume](indexer-pause.md) changes only workload replica counts. Inspect current cursor/window/pending/failure state before attempting repair; never delete progress tables to clear a stall.
+Use [Render operations](render-runtime.md) for baseline, backup/restore gating, private TLS and image rollout. [Pause/resume](indexer-pause.md) describes the broker and provider availability boundary. Inspect current cursor/window/pending/failure state before attempting repair; never delete progress tables to clear a stall.
 
 Go tests include real PostgreSQL claim races, expired/duplicate workers, crash/retry, stale epochs, atomic spend/repost reconciliation, metadata/venue/query parity and rollups. Set an isolated loopback `TEST_DATABASE_URL` named `aggro_go_ci` to execute these tests. Fixture parity and read-only provider proof do not establish a completed mainnet backfill or successful ledger settlement.
 

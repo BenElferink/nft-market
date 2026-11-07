@@ -16,7 +16,6 @@ import {
   Freshness,
   Metric,
   Notice,
-  Observation,
   Panel,
   Value,
 } from "./components";
@@ -178,27 +177,6 @@ export function DatabaseWorkspace({
     queryKey: ["database-activity"],
     enabled: tab === "activity",
     queryFn: ({ signal }) => get("/api/v1/database/activity", signal),
-    refetchInterval: 15_000,
-    refetchIntervalInBackground: false,
-  });
-  const volumes = useQuery({
-    queryKey: ["database-storage"],
-    enabled: tab === "storage",
-    queryFn: ({ signal }) => get("/api/v1/database/storage", signal),
-    refetchInterval: 15_000,
-    refetchIntervalInBackground: false,
-  });
-  const exporter = useQuery({
-    queryKey: ["database-source", "exporter"],
-    enabled: tab === "storage" || tab === "durability",
-    queryFn: ({ signal }) => get("/api/v1/exporter", signal),
-    refetchInterval: 15_000,
-    refetchIntervalInBackground: false,
-  });
-  const backups = useQuery({
-    queryKey: ["database-source", "backups"],
-    enabled: tab === "durability",
-    queryFn: ({ signal }) => get("/api/v1/backups", signal),
     refetchInterval: 15_000,
     refetchIntervalInBackground: false,
   });
@@ -368,8 +346,6 @@ export function DatabaseWorkspace({
           <Storage
             data={data}
             filter={filter}
-            volumes={volumes}
-            exporter={exporter}
           />
         ) : null}
         {tab === "maintenance" ? (
@@ -379,8 +355,6 @@ export function DatabaseWorkspace({
           <Durability
             data={data}
             filter={filter}
-            exporter={exporter}
-            backups={backups}
           />
         ) : null}
       </section>
@@ -591,45 +565,12 @@ function Activity({
     </>
   );
 }
-type EvidenceQuery = {
-  isPending: boolean;
-  isError: boolean;
-  error: Error | null;
-  data: unknown;
-};
-function ObservationResult({
-  query,
-  title,
-  children,
-}: {
-  query: EvidenceQuery;
-  title: string;
-  children?: (data: RecordData) => React.ReactNode;
-}) {
-  return query.isPending ? (
-    <Panel title={title}>
-      <Notice>Loading {title.toLowerCase()}…</Notice>
-    </Panel>
-  ) : query.isError ? (
-    <Panel title={title}>
-      <Notice alert>{query.error?.message}</Notice>
-    </Panel>
-  ) : (
-    <Observation value={query.data} title={title}>
-      {children}
-    </Observation>
-  );
-}
 function Storage({
   data,
   filter,
-  volumes,
-  exporter,
 }: {
   data: RecordData;
   filter: string;
-  volumes: EvidenceQuery;
-  exporter: EvidenceQuery;
 }) {
   const [params, setParams] = useSearchParams();
   const storage = record(data.storage);
@@ -660,51 +601,7 @@ function Storage({
         fallback={capabilities.status}
         name="Storage"
       />
-      <div className="database-grid">
-        <ObservationResult
-          query={volumes}
-          title="Persistent volumes / capacity"
-        >
-          {(payload) => (
-            <>
-              <p className="note">
-                Allocated capacity is separate from bytes used and PostgreSQL
-                logical size.
-              </p>
-              <DataTable
-                data={payload.volumes}
-                name="Database persistent volumes"
-                columns={[
-                  "name",
-                  "namespace",
-                  "phase",
-                  "storageClass",
-                  "capacityBytes",
-                  "requestedBytes",
-                ]}
-              />
-            </>
-          )}
-        </ObservationResult>
-        <ObservationResult
-          query={exporter}
-          title="Local exporter / storage evidence"
-        >
-          {(payload) => (
-            <>
-              <DataContent
-                data={payload.storage}
-                title="Storage source capabilities"
-              />
-              <DataTable
-                data={payload.metrics}
-                name="Allowlisted storage metrics"
-                columns={["name", "pod", "value", "sampledAt"]}
-              />
-            </>
-          )}
-        </ObservationResult>
-      </div>
+      <Notice>Native disk capacity and usage are not observed by this SQL-only console. PostgreSQL logical size is shown separately.</Notice>
       <RankedRelations data={storage.topRelations} />
       <div className="storage-coverage">
         <span>
@@ -893,8 +790,9 @@ function Maintenance({ data, filter }: { data: RecordData; filter: string }) {
                 "heapBlocksScanned",
                 "heapBlocksVacuumed",
                 "indexVacuumCount",
-                "deadTuples",
-                "maxDeadTuples",
+                ...(maintenance.progressVersion === 18
+                  ? ["deadTupleBytes", "maxDeadTupleBytes", "deadItemIds"]
+                  : ["deadTuples", "maxDeadTuples"]),
               ]}
             />
           </Panel>
@@ -950,13 +848,9 @@ function Maintenance({ data, filter }: { data: RecordData; filter: string }) {
 function Durability({
   data,
   filter,
-  exporter,
-  backups,
 }: {
   data: RecordData;
   filter: string;
-  exporter: EvidenceQuery;
-  backups: EvidenceQuery;
 }) {
   const durability = record(data.durability);
   const capabilities = record(data.capabilities);
@@ -1030,33 +924,8 @@ function Durability({
         </>
       ) : null}
       <div className="database-grid">
-        <ObservationResult
-          query={backups}
-          title="Backups / schedules and outcomes"
-        >
-          {(payload) => (
-            <DataTable
-              data={payload.items}
-              name="Database backups"
-              columns={[
-                "name",
-                "namespace",
-                "kind",
-                "cluster",
-                "phase",
-                "schedule",
-                "lastScheduledAt",
-                "startedAt",
-                "stoppedAt",
-              ]}
-            />
-          )}
-        </ObservationResult>
-        <ObservationResult
-          query={exporter}
-          title="CNPG exporter / WAL and archive"
-        />
       </div>
+      <Notice>Native backups and PITR configuration require independent verification. SQL WAL counters do not prove a usable backup or successful restore.</Notice>
       {durability.truncated ? (
         <Notice>
           Durability diagnostics were truncated at the collection bound.

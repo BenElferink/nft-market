@@ -59,17 +59,17 @@ prevent that mode from installing or building an application. Keep the normal
 preview workflow for changes to storefront inputs; an ignored-build status is not
 a preview or production deployment verification.
 
-For the separately gated managed target, see [Cloud Run definitions and offline preflight](cloud-run.md).
+For backend release, use [Render runtime and release operations](render-runtime.md): one private immutable image, four continuous roles and a separate backup cron against the fresh PostgreSQL 18 baseline. Source checks and local qualification are not a deployment claim.
 
 ## Release order
 
-1. Follow [GKE setup](gke.md): private database, migrations, verified WAL/backup restoration and early external/mainnet backfill. Confirm API health, response contracts, HTTPS and canonical/preview origin admission, including rejected-origin checks.
-2. Freeze the operator-controlled mainnet [contract release](../packages/contracts/README.md), install that public manifest in GKE and version the same manifest before building the storefront. Aggro trading remains unavailable until initialization is verified. The seed outref is a public one-shot script parameter, not a repeating environment variable.
-3. Run Go race and real PostgreSQL tests, decoder/query parity, browser construction→Go validation→mocked signing→submission, existing Aiken regressions, literal Secret/deployment tests and both image architectures. Verify signed-write tampering, stale ownership, invalid CBOR/witnesses, network mismatch, rate limits and private media permissions.
+1. Follow [Render setup](render-runtime.md): fresh private PostgreSQL 18 baseline, restricted role admission, native PITR and independent S3 backup/restore qualification, and external/mainnet coverage rebuild. Confirm API health, response contracts, HTTPS and canonical/preview origin admission, including rejected-origin checks.
+2. Freeze the operator-controlled mainnet [contract release](../packages/contracts/README.md), install that public manifest on the appropriate Render roles and version the same manifest before building the storefront. Keep `MARKET_IS_LIVE=false` independently at the API, broker and authorizer until the separate operator activation gate; a valid key, release or initialized registry does not activate trading. The seed outref is a public one-shot script parameter, not a repeating environment variable.
+3. Run Go race and real PostgreSQL tests, decoder/query parity, browser construction→Go validation→mocked signing→submission, existing Aiken regressions, Render role/Blueprint/entrypoint tests and both image architectures. Verify signed-write tampering, stale ownership, invalid CBOR/witnesses, network mismatch, rate limits and private media permissions.
 4. Run lint, typechecks, generated-contract drift checks and the storefront production build using only the two variables. Exercise all flows at 320/768/1440 widths, keyboard navigation, loading/empty/error states and API outages. Captured API browser fixtures are useful regression evidence but do not replace the deployed Go API pass.
-5. Complete the Codex Security repository scan across Go, browser transactions, Aiken and deployment boundaries. Resolve in-scope findings and rerun affected checks.
+5. Complete independent source review and the applicable authentication, authorization, transaction, persistence and deployment checks. Resolve in-scope findings and rerun affected checks. Preserve required reviews and hosted checks; no Codex Security workflow is part of this rebuild.
 6. Have the operator review concrete unsigned mainnet transactions, sign any agreed lifecycle smoke checks in their wallet and inspect confirmed ledger outputs and indexed reconciliation. Evaluation alone does not prove ledger settlement. Third-party actions additionally require the reviewed per-script capability gates and exact supported order forms in the [venue reference](third-party-venues.md); unverified actions stay disabled. New listings and offers target Aggro.
-7. After cutover validation, remove obsolete variables from the linked Vercel project and local storefront examples: database/TLS/pool settings, Kupo/Ogmios, Blockfrost, registry seeds, media origin, site-origin and quote overrides. Provider credentials remain in the backend-only file. Deploy the storefront once after the gates pass.
+7. After cutover validation, remove obsolete variables from the linked Vercel project and local storefront examples: database/TLS/pool settings, Kupo/Ogmios, Blockfrost, registry seeds, media origin, site-origin and quote overrides. Provider credentials remain confined to the broker; give other roles only their own database, mTLS and scoped AWS configuration. Deploy the storefront once after the gates pass.
 
 Do not publish a storefront claiming active trading before the operator release and audit gates. No permanent testnet environment is required; private synthetic UTxOs are confined to test providers and are rejected by the public API.
 
@@ -78,25 +78,27 @@ Do not publish a storefront claiming active trading before the operator release 
 The builder lazily loads Evolution through public Promise/Effect provider interfaces over the Go API. It verifies the versioned release and live protocol/network context, then constructs unsigned CBOR with exact tagged payouts, service fees, minimum UTxO, collateral and finite validity. The private Go fee authorizer resolves current ledger inputs, checks the actual transaction against intent and holder retention, evaluates it and returns the body hash plus confirmation amounts. The browser compares those before CIP-30 `signTx`.
 
 Fee-paying market and registry operations require a five-minute server quote
-before final review. Apply the additive loyalty migration and activate an explicit
-program at an authenticated stable history point before enabling trading. The
-API database role needs the migration's read grant on `chain_history_cursor`.
+before final review. On Render, the fresh baseline supplies the loyalty schema
+and restricted grants; activate an explicit program at an authenticated stable history point before enabling trading. The
+API database role needs the baseline's restricted read grant on `chain_history_cursor`.
 See [service fees and loyalty](service-fees.md) for rates, ownership proofs,
 immutable activation, rollback/replay and the separate operator trading gate.
 
 Submission sends the original unsigned CBOR and wallet witnesses to Go. Go accepts key signatures only, verifies signatures and required keys, revalidates freshness/expiry and submits without changing the body. Neither Vercel nor the wallet's `submitTx` is the submission provider. Shared wallet latches prevent simultaneous signing attempts.
 
-`/operator/registry` supports initialization, sorted publication, owner royalty/metadata updates, transfer and claim. It first displays the operation, unsigned CBOR, body hash and fees; the operator explicitly opens wallet review. Collection CMS remains a separate signed off-chain write with current on-chain ownership, revision checking and replay rejection. Uploaded bytes are immutable private GCS objects, with approved generation metadata in PostgreSQL and restrictive `/media/{id}` responses.
+`/operator/registry` supports initialization, sorted publication, owner royalty/metadata updates, transfer and claim. It first displays the operation, unsigned CBOR, body hash and fees; the operator explicitly opens wallet review. Collection CMS remains a separate signed off-chain write with current on-chain ownership, revision checking and replay rejection. Uploaded bytes are immutable private versioned S3 objects, with approved version/checksum metadata in PostgreSQL and restrictive `/media/{id}` responses.
 
 ## Verification before enabling trading
 
-Keep contract releases null and the market disabled until the operator approves
-the immutable release and activation sequence. Require exact-source security
+Keep each canonical release null until the operator approves its immutable
+manifest. Freezing that pin permits rebuilding its consumers; runtime manifest
+installation, registry initialization, signing and trading activation remain
+separate operator gates. Keep `MARKET_IS_LIVE=false` during pin preparation,
+rebuilds and runtime installation. Require exact-source security
 coverage, compatible schema/images, verified backup restoration and HTTPS, and
 operator-reviewed wallet lifecycle and owner-authorized write checks. Local
-fixtures and unsigned evaluation do not prove ledger settlement. A sealed scan
-applies to its recorded revision; retain subsequent remediation and verification
-evidence separately.
+fixtures and unsigned evaluation do not prove ledger settlement. Review and test
+evidence applies to its recorded revision; retain subsequent remediation and verification evidence separately.
 
 Current findings, verification results, audit archives and operator-deferred work
 are tracked in the **Aggro (NFT Market)** team's [focused projects](https://linear.app/yulegent/document/aggro-project-directory-and-organization-record-5530c931d106)
@@ -106,4 +108,4 @@ owns cross-feature release acceptance and the separate operator activation gate.
 These runbook requirements do not authorize seed funding, initialization,
 signing/submission or trading enablement.
 
-Holder pricing requires the coordinated immutable `holder-v1` release and [private authorizer setup](fee-authorizer.md). Additive migrations preserve lifetime counters while removing public API writes to fee records; do not deploy the restricted API without its private dependency. Zero fees omit the service output; one ADA is exact at the enterprise treasury address. Production activation remains a separate operator action.
+Holder pricing requires the coordinated immutable `holder-v1` release and [private authorizer setup](fee-authorizer.md). The fresh baseline separates private fee records from public API permissions; do not deploy the API without its private authorizer dependency. Historical off-chain credits and pending transactions are not restored or resubmitted by the rebuild. Zero fees omit the service output; one ADA is exact at the enterprise treasury address. Production activation remains a separate operator action.

@@ -3,6 +3,7 @@ package media
 import (
 	"context"
 	"errors"
+	"github.com/benelferink/nft-market/backend/internal/objectstore"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -18,7 +19,7 @@ type controlledObjects struct {
 	read func(context.Context) io.ReadCloser
 }
 
-func (o controlledObjects) Read(ctx context.Context, _ string, _ int64) (io.ReadCloser, error) {
+func (o controlledObjects) Read(ctx context.Context, _ objectstore.Locator) (io.ReadCloser, error) {
 	return o.read(ctx), nil
 }
 
@@ -33,7 +34,7 @@ func (r canceledReader) Close() error             { r.closed.Add(1); return nil 
 func TestMediaLateTruncationAbortsTransferAndReleasesResources(t *testing.T) {
 	db := integrationDB(t)
 	id := strings.Repeat("a", 32)
-	approvedMedia(t, db, id, 7823, 65536)
+	approvedMedia(t, db, id, "opaque-7823", 65536)
 	objects := &fakeObjects{readBytes: image("image/png", 40000)}
 	s := Service{DB: db, Objects: objects}
 	w := httptest.NewRecorder()
@@ -56,7 +57,7 @@ func TestMediaLateTruncationAbortsTransferAndReleasesResources(t *testing.T) {
 func TestMediaSlowStorageHasDeadlineHonorsCancellationAndCloses(t *testing.T) {
 	db := integrationDB(t)
 	id := strings.Repeat("a", 32)
-	approvedMedia(t, db, id, 7823, 65536)
+	approvedMedia(t, db, id, "opaque-7823", 65536)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	var closed atomic.Int32
@@ -81,7 +82,7 @@ func TestMediaSlowStorageHasDeadlineHonorsCancellationAndCloses(t *testing.T) {
 func TestMediaConcurrentSlowDeliveriesCannotExceedAdmission(t *testing.T) {
 	db := integrationDB(t)
 	id := strings.Repeat("a", 32)
-	approvedMedia(t, db, id, 7823, 65536)
+	approvedMedia(t, db, id, "opaque-7823", 65536)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	entered := make(chan struct{}, 16)

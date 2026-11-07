@@ -197,7 +197,7 @@ func TestJPGStrictSingletonDispatchCanonicalSQLRollbackReplay(t *testing.T) {
 			assertJPGStrictSingletonEvidence(t, f, proof)
 			checkJPGStrictSingletonMissingEvidence(t, e, f, source, outputs)
 			tokenRiotHistoryOnlyUpstream(t, e, 100000200)
-			if _, err = e.DB.Pool.Exec(ctx, `CREATE FUNCTION jpg_strict_fail_sale() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'forced singleton rollback'; END $$; CREATE TRIGGER jpg_strict_fail_sale BEFORE INSERT ON sales FOR EACH STATEMENT EXECUTE FUNCTION jpg_strict_fail_sale()`); err != nil {
+			if _, err = e.DB.Pool.Exec(ctx, `CREATE FUNCTION application.jpg_strict_fail_sale() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'forced singleton rollback'; END $$; CREATE TRIGGER jpg_strict_fail_sale BEFORE INSERT ON sales FOR EACH STATEMENT EXECUTE FUNCTION application.jpg_strict_fail_sale()`); err != nil {
 				t.Fatal(err)
 			}
 			work := Work{Kind: "spend-tx", Venue: "jpg-v2", Address: source.Address, TxHash: source.Spent.TxHash, Match: &source}
@@ -208,7 +208,7 @@ func TestJPGStrictSingletonDispatchCanonicalSQLRollbackReplay(t *testing.T) {
 			if err = e.DB.Pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM sales)+(SELECT count(*) FROM sale_members)+(SELECT count(*) FROM activity)+(SELECT count(*) FROM market_volume_totals WHERE volume_lovelace>0)`).Scan(&count); err != nil || count != 0 {
 				t.Fatal("partial singleton accounting escaped rollback", count, err)
 			}
-			if _, err = e.DB.Pool.Exec(ctx, `DROP TRIGGER jpg_strict_fail_sale ON sales; DROP FUNCTION jpg_strict_fail_sale()`); err != nil {
+			if _, err = e.DB.Pool.Exec(ctx, `DROP TRIGGER jpg_strict_fail_sale ON sales; DROP FUNCTION application.jpg_strict_fail_sale()`); err != nil {
 				t.Fatal(err)
 			}
 			for range 2 {

@@ -60,7 +60,7 @@ additive concurrent activity indexes, then deploy and verify the backend API
 before promoting the storefront. The index files support deterministic ordering,
 listing suppression, and accepted-offer lookups. They do not change stored event
 data. The migration runner retries invalid concurrent indexes as described in
-[GKE operations](gke.md).
+[Render operations](render-runtime.md).
 
 Backend integration tests require `TEST_DATABASE_URL` targeting the isolated,
 loopback-only `aggro_go_ci` database. The existing integration harness resets that

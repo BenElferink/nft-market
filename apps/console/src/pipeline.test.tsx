@@ -650,7 +650,7 @@ describe("bounded persisted hierarchy", () => {
   });
 });
 describe("database workspace", () => {
-  it("restores the Storage tab, separates volume capacity and offers bounded full-relation browsing", async () => {
+  it("restores the Storage tab, keeps native capacity unknown and offers bounded full-relation browsing", async () => {
     const fetch = vi.fn(fetcher);
     vi.stubGlobal("fetch", fetch);
     wrap(
@@ -660,7 +660,7 @@ describe("database workspace", () => {
     expect(
       await screen.findByRole("tab", { name: "Storage", selected: true }),
     ).toBeInTheDocument();
-    expect(await screen.findByText("pg-data")).toBeInTheDocument();
+    expect(await screen.findByText(/Native disk capacity and usage are not observed/)).toBeInTheDocument();
     expect(
       screen.getByRole("link", { name: "Browse all tables" }),
     ).toHaveAttribute("href", expect.stringContaining("detail=tables"));

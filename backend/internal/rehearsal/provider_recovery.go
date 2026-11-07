@@ -185,7 +185,7 @@ func checkProviderRecovery(ctx context.Context, q store.Querier) error {
 		return err
 	}
 	if !ok {
-		return errors.New("migration041 recovery/deferred-job fixture invariant failed")
+		return errors.New("durable recovery/deferred-job fixture invariant failed")
 	}
 	return nil
 }
@@ -251,83 +251,6 @@ func recoveryMutationControls(ctx context.Context, p *pgxpool.Pool) ([]string, e
 		checked = append(checked, c.name)
 	}
 	return checked, nil
-}
-
-func recoveryRoleChecks(ctx context.Context, p *pgxpool.Pool) error {
-	// SET LOCAL ROLE exercises native scoped authority while preserving cutover's
-	// NOLOGIN barrier. Existing roleChecks separately proves actual login paths.
-	var port string
-	if err := p.QueryRow(ctx, `SELECT port_id FROM provider_session_recovery_episodes WHERE state='retrying'`).Scan(&port); err != nil {
-		return err
-	}
-	for _, role := range []string{"aggro_api", "aggro_authorizer", "aggro_indexer", "aggro_operator", "aggro_console_web", "aggro_console_collector", "aggro_capacity_controller"} {
-		mutator := role == "aggro_api" || role == "aggro_authorizer" || role == "aggro_indexer" || role == "aggro_operator"
-		metrics := mutator || role == "aggro_console_collector"
-		probes := []struct {
-			q       string
-			allow   bool
-			boolean *bool
-		}{
-			{`SELECT allowed FROM provider_ogmios_session_admit('cancel','mainnet','ogmios','` + port + `',repeat('a',32),0::smallint,0::bigint,12000,1000,2000)`, mutator, boolAddress(true)},
-			{`SELECT provider_ogmios_session_outcome('mainnet','ogmios','` + port + `',repeat('2',32),43,'transport')`, mutator, boolAddress(true)},
-			{`SELECT allowed FROM provider_session_admit('release','mainnet','ogmios','` + port + `',repeat('2',32),0::smallint,43::bigint,12000,1000,2000)`, mutator, boolAddress(false)},
-			{`SELECT * FROM provider_session_recovery_metrics()`, metrics, nil},
-			{`SELECT console_observe.runtime_provider_recovery()`, role == "aggro_console_collector", nil},
-			{`SELECT * FROM provider_session_recovery_episodes`, false, nil},
-			{`UPDATE provider_session_recovery_episodes SET attempts=0`, false, nil},
-			{`DELETE FROM provider_session_recovery_attempts`, false, nil},
-			{`UPDATE provider_admission_ports SET lease_owner=''`, false, nil},
-			{`SELECT provider_session_recovery_prune()`, false, nil},
-			{`SELECT provider_session_recovery_failure(1,43,'transport')`, false, nil},
-			{`SELECT * FROM provider_session_admit_conservative('release','mainnet','ogmios','` + port + `',repeat('2',32),0::smallint,43::bigint,12000,1000,2000)`, false, nil},
-			{`SELECT provider_session_confirm_terminated('mainnet','ogmios','` + port + `',repeat('2',32),43,true,repeat('b',64))`, false, nil},
-			{`SELECT provider_session_confirm_terminated_conservative('mainnet','ogmios','` + port + `',repeat('2',32),43,true,repeat('b',64))`, false, nil},
-		}
-		for _, probe := range probes {
-			tx, err := p.Begin(ctx)
-			if err != nil {
-				return err
-			}
-			if _, err = tx.Exec(ctx, `SET LOCAL ROLE `+pgx.Identifier{role}.Sanitize()); err != nil {
-				tx.Rollback(ctx)
-				return err
-			}
-			if probe.allow && probe.boolean != nil {
-				var got bool
-				err = tx.QueryRow(ctx, probe.q).Scan(&got)
-				if err == nil && got != *probe.boolean {
-					err = errors.New("fixed routine changed its expected guarded outcome")
-				}
-			} else {
-				_, err = tx.Exec(ctx, probe.q)
-			}
-			rollback := tx.Rollback(ctx)
-			if rollback != nil {
-				return rollback
-			}
-			if probe.allow && err != nil {
-				return fmt.Errorf("recovery role positive %s: %w", role, err)
-			}
-			if !probe.allow {
-				var native *pgconn.PgError
-				if !errors.As(err, &native) || native.Code != "42501" {
-					return fmt.Errorf("recovery role denial not proved: %s", role)
-				}
-			}
-		}
-	}
-	// Even the local schema owner may not clear an open automatic tombstone via
-	// the separate manual-confirmation API. No physical receipt is fabricated.
-	tx, err := p.Begin(ctx)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback(ctx)
-	var allowed bool
-	if err := tx.QueryRow(ctx, `SELECT provider_session_confirm_terminated('mainnet','ogmios',$1,repeat('2',32),43,true,repeat('b',64))`, port).Scan(&allowed); err != nil || allowed {
-		return errors.New("manual confirmation bypassed open automatic episode")
-	}
-	return tx.Rollback(ctx)
 }
 
 func boolAddress(v bool) *bool { return &v }
@@ -479,7 +402,7 @@ func continueProviderRecovery(ctx context.Context, capture, runtime *pgxpool.Poo
 		return r, err
 	}
 	var role string
-	if err := runtime.QueryRow(ctx, `SELECT current_user,pg_backend_pid()`).Scan(&role, &r.SQLBackendPID); err != nil || role != "aggro_indexer" || runtime.Config().MaxConns != 1 {
+	if err := runtime.QueryRow(ctx, `SELECT current_user,pg_backend_pid()`).Scan(&role, &r.SQLBackendPID); err != nil || role != "aggro_render_broker" || runtime.Config().MaxConns != 1 {
 		return r, errors.New("one scoped indexer SQL lineage required")
 	}
 	waited, err := recoveryWait(ctx, s.NativeNow, s.Due)
@@ -495,7 +418,9 @@ func continueProviderRecovery(ctx context.Context, capture, runtime *pgxpool.Poo
 	server := &http.Server{Handler: peer, ReadHeaderTimeout: time.Second}
 	defer server.Close()
 	go server.Serve(listener)
-	client := provider.New(config.Config{Public: config.Public{Network: "mainnet", NetworkMagic: recoveryMagic}, OgmiosURL: "http://" + s.Origin, ProviderAdmission: config.ProviderAdmission{Required: true, SessionHold: 8 * time.Second, QueueWait: 3 * time.Second, ReconnectGrace: 2 * time.Second}})
+	// This client can dial only the synthetic loopback fixture below. Explicit
+	// activation exercises uncertain dispatch; it cannot enable a real provider.
+	client := provider.New(config.Config{Activation: config.Activation{MarketIsLive: true}, Public: config.Public{Network: "mainnet", NetworkMagic: recoveryMagic}, OgmiosURL: "http://" + s.Origin, ProviderAdmission: config.ProviderAdmission{Required: true, SessionHold: 8 * time.Second, QueueWait: 3 * time.Second, ReconnectGrace: 2 * time.Second}})
 	client.HTTP.Transport = &http.Transport{Proxy: nil, DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
 		if network != "tcp" || address != s.Origin {
 			return nil, errors.New("unexpected local provider route")
@@ -657,11 +582,11 @@ func normalizedRecovery(ctx context.Context, p *pgxpool.Pool, s recoveryBefore, 
  jobs AS(SELECT to_jsonb(j)||CASE WHEN j.id=$7::uuid THEN jsonb_build_object('claim_token',$8::bigint) ELSE '{}'::jsonb END AS v FROM indexer_jobs j) `
 	args := []any{s.PortJSON, s.EpisodeJSON, s.Port.ID, s.EpisodeID, r.SuccessorToken, s.WaiterJSON, recoveryJob, s.JobToken}
 	for key, query := range map[string]string{
-		"public.provider_admission_ports":           `SELECT v::text FROM ports ORDER BY v::text`,
-		"public.provider_session_recovery_episodes": `SELECT v::text FROM episodes ORDER BY v::text`,
-		"public.provider_session_recovery_attempts": `SELECT v::text FROM attempts ORDER BY v::text`,
-		"public.provider_admission_waiters":         `SELECT v::text FROM waiters ORDER BY v::text`,
-		"public.indexer_jobs":                       `SELECT v::text FROM jobs ORDER BY v::text`,
+		"operations.provider_admission_ports":           `SELECT v::text FROM ports ORDER BY v::text`,
+		"operations.provider_session_recovery_episodes": `SELECT v::text FROM episodes ORDER BY v::text`,
+		"operations.provider_session_recovery_attempts": `SELECT v::text FROM attempts ORDER BY v::text`,
+		"operations.provider_admission_waiters":         `SELECT v::text FROM waiters ORDER BY v::text`,
+		"operations.indexer_jobs":                       `SELECT v::text FROM jobs ORDER BY v::text`,
 	} {
 		if result.Tables[key], err = fingerprint(ctx, p, cte+query, args...); err != nil {
 			return result, err

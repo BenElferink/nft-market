@@ -38,7 +38,7 @@ func validateHistoryDatum(hash, datum string) error {
 // suppress new outputs, registry work or unrelated ordinary lookup failures.
 func (e *Engine) acceptedDatum(ctx context.Context, m provider.Match) error {
 	var recorded, pending bool
-	err := e.DB.Pool.QueryRow(ctx, `SELECT EXISTS(SELECT FROM accepted_unavailable_datums a WHERE a.outref=$1 AND a.datum_hash=$2 AND a.address=$3),public.accepted_datum_pending($1,$2)`, m.UTxO().Ref.String(), m.DatumHash, m.Address).Scan(&recorded, &pending)
+	err := e.DB.Pool.QueryRow(ctx, `SELECT EXISTS(SELECT FROM accepted_unavailable_datums a WHERE a.outref=$1 AND a.datum_hash=$2 AND a.address=$3),accepted_datum_pending($1,$2)`, m.UTxO().Ref.String(), m.DatumHash, m.Address).Scan(&recorded, &pending)
 	if err != nil {
 		return err
 	}
@@ -119,6 +119,10 @@ func (e *Engine) AcceptUnavailableDatums(ctx context.Context, raw []byte, apply 
 	if e.Provider.Config.Public.Network != m.Network {
 		return nil, errors.New("accepted manifest network mismatch")
 	}
+	fence, owned := maintenance.OperationFromContext(ctx)
+	if apply && e.Provider.Config.Runtime.Workload == "operator" && (!owned || fence.Kind != "repair" || fence.Owner == "" || fence.Token < 1) {
+		return nil, errors.New("datum acceptance requires a fenced repair operation")
+	}
 	hashes := make([]string, 0, len(m.Entries))
 	for _, entry := range m.Entries {
 		hashes = append(hashes, entry.Hash)
@@ -156,7 +160,7 @@ func (e *Engine) AcceptUnavailableDatums(ctx context.Context, raw []byte, apply 
 	// Uncorrelated IN subqueries build bounded membership sets even when the
 	// statement uses bind parameters. Preserve all three dependency identities
 	// and fence the matching rows in one global lock order without mutating jobs.
-	rows, err := tx.Query(ctx, `SELECT active FROM public.operator_lock_datum_claims($1::text[])`, refs)
+	rows, err := tx.Query(ctx, `SELECT active FROM operations.operator_lock_datum_claims($1::text[])`, refs)
 	if err != nil {
 		return nil, err
 	}
@@ -173,7 +177,6 @@ func (e *Engine) AcceptUnavailableDatums(ctx context.Context, raw []byte, apply 
 		return nil, err
 	}
 	available, existing := 0, 0
-	fence, _ := maintenance.OperationFromContext(ctx)
 	type acceptedWrite struct {
 		AcceptedDatumEntry
 		HasBytes bool `json:"hasBytes"`
@@ -224,7 +227,7 @@ func (e *Engine) AcceptUnavailableDatums(ctx context.Context, raw []byte, apply 
 			if err != nil {
 				return nil, err
 			}
-			if _, err = tx.Exec(ctx, `SELECT public.operator_accept_datums($1::jsonb,$2,$3,$4,$5,$6)`, body, m.Cohort, m.Evidence, m.EvidenceSHA256, fence.Owner, fence.Token); err != nil {
+			if _, err = tx.Exec(ctx, `SELECT operations.operator_accept_datums($1::jsonb,$2,$3,$4,$5,$6)`, body, m.Cohort, m.Evidence, m.EvidenceSHA256, fence.Owner, fence.Token); err != nil {
 				return nil, err
 			}
 		}

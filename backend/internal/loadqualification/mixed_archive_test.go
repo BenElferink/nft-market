@@ -51,7 +51,7 @@ func TestMixedArchiveUsesRealReaderOriginalBytesAndUnknownIntegrity(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	manifest.Generation = obj.Generation
+	manifest.VersionID = obj.VersionID
 	body, err := archive.EncodeManifest(manifest)
 	if err != nil {
 		t.Fatal(err)

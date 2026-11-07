@@ -14,7 +14,6 @@ import { DataTable, Notice, Panel } from "./components";
 import { age, format, label, numeric, record, rows } from "./format";
 
 const metrics: Record<string, string[]> = {
-  kubernetes: ["cpuCores", "memoryBytes", "pods", "readyPods", "restarts"],
   pipeline: [
     "historySlot",
     "historyAcceptedSlot",
@@ -57,8 +56,6 @@ const metrics: Record<string, string[]> = {
     "archivedCount",
     "archiveFailedCount",
   ],
-  exporter: ["targets", "successfulTargets"],
-  backups: ["total", "completed", "failed", "running"],
   databaseActivity: [
     "active",
     "idle",
@@ -127,7 +124,9 @@ export function chartPoints(
     const at = Date.parse(String(sample.sampledAt));
     const sampleData = record(sample.data);
     const value = numeric(sampleData[metric]);
-    const reset = metric.startsWith("wal")
+    const reset = (metric === "walWrites" || metric === "walSyncs") && "walIoStatsResetAt" in sampleData
+      ? sampleData.walIoStatsResetAt
+      : metric.startsWith("wal")
       ? (sampleData.walStatsResetAt ?? sampleData.statsResetAt)
       : metric.startsWith("archive")
         ? (sampleData.archiverStatsResetAt ?? sampleData.statsResetAt)

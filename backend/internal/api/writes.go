@@ -160,7 +160,7 @@ func (s *Server) approvedMedia(ctx context.Context, p, raw, existing string) boo
 		return false
 	}
 	var approved bool
-	err := s.DB.Pool.QueryRow(ctx, `SELECT EXISTS(SELECT FROM media WHERE id=$1 AND object_key LIKE $2 AND object_generation>0)`, id, "cardano/"+p+"/%").Scan(&approved)
+	err := s.DB.Pool.QueryRow(ctx, `SELECT EXISTS(SELECT FROM media WHERE id=$1 AND object_key LIKE $2 AND object_version_id<>'' AND object_version_id<>'null')`, id, "cardano/"+p+"/%").Scan(&approved)
 	return err == nil && approved
 }
 func (s *Server) settings(r *http.Request) (any, error) {

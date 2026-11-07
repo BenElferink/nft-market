@@ -257,11 +257,11 @@ func mixedSnapshotEqual(before, after rehearsal.Snapshot) bool {
 	if !ok || original.Rows < 3 || original != after.Invariants["claimsAndWindows"] {
 		return false
 	}
-	if _, ok := before.Tables["public.indexer_jobs"]; !ok {
+	if _, ok := before.Tables["operations.indexer_jobs"]; !ok {
 		return false
 	}
 	for name, want := range before.Tables {
-		if name == "public.indexer_jobs" {
+		if name == "operations.indexer_jobs" {
 			continue
 		}
 		if got, ok := after.Tables[name]; !ok || got != want {

@@ -119,7 +119,7 @@ func TestAdderNativeMultiEraByteIdentity(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			e, err := mapNative(&syncpb.FollowTipResponse{Action: &syncpb.FollowTipResponse_Apply{Apply: &syncpb.AnyChainBlock{NativeBytes: native}}, Tip: &syncpb.BlockRef{Slot: b.SlotNumber() + 2160, Hash: b.Hash().Bytes()}})
+			e, err := mapNative(&syncpb.FollowTipResponse{Action: &syncpb.FollowTipResponse_Apply{Apply: &syncpb.AnyChainBlock{NativeBytes: native}}, Tip: &syncpb.BlockRef{Slot: b.SlotNumber(), Hash: b.Hash().Bytes()}})
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -108,8 +108,8 @@ test.describe("painted tokens", () => {
     const footer = page.getByRole("contentinfo");
     await expect(footer.getByRole("link", { name: "Aggro PRO home" })).toHaveAttribute("href", "/");
     const nav = footer.getByRole("navigation", { name: "Footer" });
-    await expect(nav.getByRole("link")).toHaveCount(4);
-    for (const [label, href] of [["Market", "/"], ["Collections", "/collections"], ["Favorites", "/favorites"], ["Fee benefits", "/discounts"]]) {
+    await expect(nav.getByRole("link")).toHaveCount(5);
+    for (const [label, href] of [["Market", "/"], ["Collections", "/collections"], ["Redemptions", "/market/activity-redemption"], ["Favorites", "/favorites"], ["Fee benefits", "/discounts"]]) {
       await expect(nav.getByRole("link", { name: label, exact: true })).toHaveAttribute("href", href);
     }
     await expect(footer.getByTestId("pro-tag")).toHaveCSS("color", colors.foreground);

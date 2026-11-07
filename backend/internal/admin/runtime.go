@@ -4,9 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
-	"sync"
 	"time"
 
+	"github.com/benelferink/nft-market/backend/internal/config"
 	"github.com/benelferink/nft-market/backend/internal/store"
 	"github.com/jackc/pgx/v5"
 )
@@ -26,23 +26,6 @@ type RuntimeDiagnostics struct {
 	Platform      string                   `json:"platform"`
 	ReadOnly      bool                     `json:"readOnly"`
 	Sources       map[string]RuntimeSource `json:"sources"`
-}
-type runtimeCache struct {
-	mu      sync.Mutex
-	at      time.Time
-	loading bool
-	sources map[string]RuntimeSource
-}
-
-func legacyRuntimeObservation(o Observation, section, platform string) Observation {
-	if platform == "cloud-run" {
-		switch sectionName(section) {
-		case "kubernetes", "exporter", "backups":
-			o.Status = "historical"
-			o.Reason = "Kubernetes, PVC and CNPG evidence is historical; it does not describe the selected Cloud Run runtime"
-		}
-	}
-	return o
 }
 
 func runtimeSource(source, reason string) RuntimeSource {
@@ -80,7 +63,7 @@ func runtimeRows(ctx context.Context, db *store.DB, query string) ([]json.RawMes
 
 func readRuntimeSQL(ctx context.Context, db *store.DB) map[string]RuntimeSource {
 	out := map[string]RuntimeSource{}
-	for key, source := range map[string]string{"workers": "postgresql-worker-snapshots", "provider": "postgresql-shared-admission", "providerRecovery": recoverySource, "archive": "postgresql-archive-outbox", "capacity": "postgresql-capacity-decisions"} {
+	for key, source := range map[string]string{"workers": "postgresql-worker-snapshots", "provider": "postgresql-shared-admission", "providerRecovery": recoverySource, "archive": "postgresql-archive-outbox"} {
 		out[key] = runtimeSource(source, "Bounded SQL observation is unavailable")
 	}
 	if db == nil || db.Pool == nil {
@@ -167,22 +150,7 @@ func readRuntimeSQL(ctx context.Context, db *store.DB) map[string]RuntimeSource 
 		}
 		out["archive"] = s
 	}
-	items, err = runtimeRows(ctx, db, `SELECT to_jsonb(d) FROM(SELECT * FROM console_observe.runtime_capacity ORDER BY observed_at DESC,decision_id DESC LIMIT 20)d`)
-	if err == nil && len(items) > 0 {
-		var head struct {
-			ObservedAt time.Time `json:"observed_at"`
-		}
-		if json.Unmarshal(items[0], &head) == nil {
-			s := observedRuntime(out["capacity"].Source, map[string]any{"items": items, "coverage": "Latest 20 bounded decisions; no resize authority"}, head.ObservedAt)
-			if runtimeStale(head.ObservedAt, 10*time.Minute) {
-				s.Status = "stale"
-				s.Reason = "Capacity evidence is older than ten minutes"
-			}
-			out["capacity"] = s
-		}
-	} else if err == nil {
-		out["capacity"] = runtimeSource(out["capacity"].Source, "No capacity decision has been observed")
-	}
+
 	return out
 }
 
@@ -190,42 +158,11 @@ func (s *Server) runtime(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 4*time.Second)
 	defer cancel()
 	r = r.WithContext(ctx)
-	refresh := r.URL.Query().Get("refresh")
-	if refresh != "" && refresh != "platform" {
+	if r.URL.RawQuery != "" {
 		reply(w, 400, map[string]string{"error": "Invalid diagnostic request."})
 		return
 	}
-	d := RuntimeDiagnostics{SchemaVersion: 1, Platform: s.Settings.RuntimePlatform, ReadOnly: true, Sources: readRuntimeSQL(r.Context(), s.DB)}
-	if d.Platform == "" {
-		d.Platform = "legacy"
-	}
-	for _, key := range []string{"cloudRun", "cloudSQL", "cloudBackups", "cloudRecovery", "cloudMetrics"} {
-		d.Sources[key] = runtimeSource(key, "Native platform evidence has not been requested or configured")
-	}
-	if d.Platform == "cloud-run" {
-		if refresh == "platform" {
-			s.refreshCloud(r.Context())
-		}
-		s.runtimeCache.mu.Lock()
-		for key, source := range s.runtimeCache.sources {
-			if source.SampledAt != nil && runtimeStale(*source.SampledAt, 5*time.Minute) {
-				source.Status = "stale"
-				source.Reason = "Native platform observation is older than five minutes"
-			}
-			d.Sources[key] = source
-		}
-		s.runtimeCache.mu.Unlock()
-		d.Sources["kubernetes"] = runtimeSource("historical-kubernetes", "Kubernetes, PVC and CNPG evidence is historical and not applicable to the selected Cloud Run runtime")
-		x := d.Sources["kubernetes"]
-		x.Status = "not-applicable"
-		d.Sources["kubernetes"] = x
-	} else {
-		for _, key := range []string{"cloudRun", "cloudSQL", "cloudBackups", "cloudRecovery", "cloudMetrics"} {
-			x := d.Sources[key]
-			x.Status = "not-applicable"
-			x.Reason = "Cloud Run is not the selected runtime"
-			d.Sources[key] = x
-		}
-	}
+	d := RuntimeDiagnostics{SchemaVersion: 1, Platform: config.RuntimeRender, ReadOnly: true, Sources: readRuntimeSQL(r.Context(), s.DB)}
+	applyRenderRuntimeSources(d.Sources, s.Settings.Activation)
 	reply(w, 200, d)
 }

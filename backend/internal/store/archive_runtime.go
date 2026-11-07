@@ -3,9 +3,9 @@ package store
 import (
 	"context"
 
-	"cloud.google.com/go/storage"
 	"github.com/benelferink/nft-market/backend/internal/archive"
 	"github.com/benelferink/nft-market/backend/internal/config"
+	"github.com/benelferink/nft-market/backend/internal/objectstore"
 )
 
 // OpenEvidenceArchive makes no client or object request when disabled. The
@@ -19,12 +19,12 @@ func OpenEvidenceArchive(ctx context.Context, db *DB, c config.Archive) (*Eviden
 	if err := policy.Validate(); err != nil {
 		return nil, nil, err
 	}
-	client, err := storage.NewClient(ctx)
+	client, close, err := objectstore.Open(ctx, c.Bucket, c.Prefix)
 	if err != nil {
 		return nil, nil, err
 	}
-	objects := archive.GCS{Client: client, Policy: policy}
-	return &EvidenceArchive{DB: db, Objects: objects, Policy: policy, EvictionEnabled: c.EvictionEnabled, LegacyReadsReady: false}, client.Close, nil
+	objects := archive.S3{Store: client, Policy: policy}
+	return &EvidenceArchive{DB: db, Objects: objects, Policy: policy, EvictionEnabled: c.EvictionEnabled, LegacyReadsReady: false}, func() error { close(); return nil }, nil
 }
 
 // RunArchiveOnce performs bounded selection, one outbox delivery and optional

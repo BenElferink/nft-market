@@ -4,129 +4,18 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"log/slog"
-	"sync"
 	"time"
 
 	"github.com/benelferink/nft-market/backend/internal/store"
 )
 
-// RunCollector samples bounded read-only sources. It does not open API, auth,
-// signing, provider fallback, migration, or business-write capabilities.
-func RunCollector(ctx context.Context, db *store.DB) error {
-	return runCollector(ctx, db, false)
-}
-
-// RunSQLCollector runs beside the continuous worker using its separately capped
-// collector-role pool. It never polls request services or a cloud/Kubernetes API.
+// RunSQLCollector publishes bounded SQL observations independently of visitors.
+// The broker owns its separately capped observation pool.
 func RunSQLCollector(ctx context.Context, db *store.DB) error {
-	return runCollector(ctx, db, true)
-}
-
-func runCollector(ctx context.Context, db *store.DB, sqlOnly bool) error {
 	if db == nil || db.Pool == nil {
 		return fmt.Errorf("collector database is required")
 	}
-	var lock sync.Mutex
-	var targets []exporterTarget
-	var targetsAt time.Time
-	var kube *kubeClient
-	if !sqlOnly {
-		kube, _ = newKubeClient()
-	}
-	var workers sync.WaitGroup
-	repeat := func(interval time.Duration, fn func(context.Context)) {
-		workers.Add(1)
-		go func() {
-			defer workers.Done()
-			ticker := time.NewTicker(interval)
-			defer ticker.Stop()
-			for {
-				if ctx.Err() != nil {
-					return
-				}
-				c, cancel := context.WithTimeout(ctx, 12*time.Second)
-				fn(c)
-				cancel()
-				select {
-				case <-ctx.Done():
-					return
-				case <-ticker.C:
-				}
-			}
-		}()
-	}
-	workers.Add(1)
-	go func() {
-		defer workers.Done()
-		runSQLObserver(ctx, db)
-	}()
-	sections := []string{"kubernetes", "exporter", "backups"}
-	if sqlOnly {
-		sections = nil
-	}
-	for _, section := range sections {
-		section := section
-		repeat(time.Duration(sectionIntervals[section])*time.Second, func(sampleCtx context.Context) {
-			var data any
-			status, reason, source := "ok", "", section
-			switch section {
-			case "kubernetes":
-				source = "kubernetes"
-				if kube == nil {
-					status, reason = "unavailable", "Kubernetes in-cluster credentials are unavailable"
-				} else {
-					value, t, s, r, e := collectKubernetes(sampleCtx, kube)
-					status, reason = s, r
-					lock.Lock()
-					if e == nil {
-						data = value
-						targets = t
-						targetsAt = time.Now()
-					} else {
-						targets = nil
-						targetsAt = time.Time{}
-					}
-					lock.Unlock()
-				}
-			case "exporter":
-				source = "cnpg-exporter"
-				lock.Lock()
-				observedTargets := append([]exporterTarget{}, targets...)
-				observedAt := targetsAt
-				lock.Unlock()
-				if time.Since(observedAt) > 90*time.Second {
-					status, reason = "unavailable", "CNPG pod discovery is stale"
-				} else {
-					value, s, r, e := collectExporters(sampleCtx, observedTargets)
-					status, reason = s, r
-					if e == nil {
-						data = value
-					}
-				}
-			case "backups":
-				source = "kubernetes-cnpg"
-				if kube == nil {
-					status, reason = "unavailable", "Kubernetes in-cluster credentials are unavailable"
-				} else {
-					value, e := collectBackups(sampleCtx, kube)
-					if e != nil {
-						status, reason = "unavailable", "CNPG backups could not be observed"
-					} else {
-						data = value
-					}
-				}
-			}
-			// Reserve a separate short deadline for persistence even if a source times out.
-			writeCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
-			defer cancel()
-			if err := saveObservation(writeCtx, db, section, source, status, reason, data); err != nil {
-				slog.Warn("console collector observation write failed", "section", section)
-			}
-		})
-	}
-	<-ctx.Done()
-	workers.Wait()
+	runSQLObserver(ctx, db)
 	return ctx.Err()
 }
 func aggregateHistory(ctx context.Context, db *store.DB) error {
@@ -234,57 +123,6 @@ func historyAggregate(section string, data map[string]any) map[string]any {
 			stages[id] = safe
 		}
 		out["stages"] = stages
-	case "kubernetes":
-		out["pods"] = len(array("pods"))
-		ready := 0
-		restarts := 0.0
-		cpus, mems := []*float64{}, []*float64{}
-		activePods := 0
-		for _, item := range array("pods") {
-			p, _ := item.(map[string]any)
-			if p["ready"] == true {
-				ready++
-			}
-			n, _ := p["restarts"].(float64)
-			restarts += n
-			// Terminal pods remain inventory evidence, but no longer consume
-			// application resources or require a current metrics sample.
-			if p["phase"] == "Succeeded" || p["phase"] == "Failed" {
-				continue
-			}
-			activePods++
-			containers, _ := p["containers"].([]any)
-			if len(containers) == 0 {
-				cpus = append(cpus, nil)
-				mems = append(mems, nil)
-			}
-			for _, item := range containers {
-				c, _ := item.(map[string]any)
-				cpu, cpuOK := c["cpuCores"].(float64)
-				mem, memOK := c["memoryBytes"].(float64)
-				if cpuOK {
-					cpus = append(cpus, &cpu)
-				} else {
-					cpus = append(cpus, nil)
-				}
-				if memOK {
-					mems = append(mems, &mem)
-				} else {
-					mems = append(mems, nil)
-				}
-			}
-		}
-		// A known empty active pod set has zero usage. Missing inventory or
-		// an active pod without container measurements must remain unknown.
-		if _, knownPods := data["pods"].([]any); knownPods && activePods == 0 {
-			zero := 0.0
-			cpus = append(cpus, &zero)
-			mems = append(mems, &zero)
-		}
-		out["readyPods"] = ready
-		out["restarts"] = restarts
-		out["cpuCores"] = sumPointers(cpus)
-		out["memoryBytes"] = sumPointers(mems)
 	case "database":
 		for _, key := range []string{"logicalBytes", "connections", "transactionsCommitted", "transactionsRolledBack", "blocksRead", "blocksHit", "deadlocks", "temporaryBytes", "statsResetAt", "tuplesReturned", "tuplesFetched", "tuplesInserted", "tuplesUpdated", "tuplesDeleted", "blocksReadMs", "blockWriteMs"} {
 			out[key] = data[key]
@@ -294,6 +132,9 @@ func historyAggregate(section string, data map[string]any) map[string]any {
 		archiver, _ := durability["archiver"].(map[string]any)
 		for target, source := range map[string]string{"walRecords": "records", "walBytes": "bytes", "walWrites": "writes", "walSyncs": "syncs", "walStatsResetAt": "statsResetAt"} {
 			out[target] = wal[source]
+		}
+		if at, exists := wal["ioStatsResetAt"]; exists {
+			out["walIoStatsResetAt"] = at
 		}
 		for target, source := range map[string]string{"archivedCount": "archivedCount", "archiveFailedCount": "failedCount", "archiverStatsResetAt": "statsResetAt"} {
 			out[target] = archiver[source]
@@ -322,27 +163,6 @@ func historyAggregate(section string, data map[string]any) map[string]any {
 		for _, key := range []string{"connections", "active", "idle", "idleInTransaction", "waiting", "blocked", "maxConnections", "oldestTransactionAgeSeconds"} {
 			out[key] = summary[key]
 		}
-	case "exporter":
-		out["targets"] = data["targets"]
-		out["successfulTargets"] = data["successfulTargets"]
-	case "backups":
-		out["total"] = len(array("items"))
-		completed, failed, running := 0, 0, 0
-		for _, item := range array("items") {
-			b, _ := item.(map[string]any)
-			if b["kind"] != "Backup" {
-				continue
-			}
-			switch b["phase"] {
-			case "completed":
-				completed++
-			case "failed":
-				failed++
-			default:
-				running++
-			}
-		}
-		out["completed"], out["failed"], out["running"] = completed, failed, running
 	}
 	return out
 }

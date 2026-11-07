@@ -284,8 +284,8 @@ func (s *Server) verify(ctx context.Context) error {
 	return s.Provider.Verify(ctx, addresses)
 }
 
-// Google appends client,frontend to XFF. Only that suffix is authenticated;
-// arbitrary user-supplied prefixes are ignored, including invalid strings.
+// clientIP uses the socket peer until the native ingress identity contract is
+// qualified. Forwarded headers never let callers choose their rate-limit bucket.
 func (s *Server) clientIP(r *http.Request) string {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
@@ -295,28 +295,5 @@ func (s *Server) clientIP(r *http.Request) string {
 	if err != nil {
 		return host
 	}
-	peer = peer.Unmap()
-	trusted := false
-	for _, prefix := range s.Config.TrustedProxyCIDRs {
-		if prefix.Contains(peer) {
-			trusted = true
-			break
-		}
-	}
-	if !trusted || !s.Config.TrustedFrontendIP.IsValid() {
-		return peer.String()
-	}
-	parts := strings.Split(strings.Join(r.Header.Values("X-Forwarded-For"), ","), ",")
-	if len(parts) < 2 {
-		return peer.String()
-	}
-	frontend, err := netip.ParseAddr(strings.TrimSpace(parts[len(parts)-1]))
-	if err != nil || frontend.Unmap() != s.Config.TrustedFrontendIP {
-		return peer.String()
-	}
-	client, err := netip.ParseAddr(strings.TrimSpace(parts[len(parts)-2]))
-	if err != nil || !client.IsGlobalUnicast() {
-		return peer.String()
-	}
-	return client.Unmap().String()
+	return peer.Unmap().String()
 }

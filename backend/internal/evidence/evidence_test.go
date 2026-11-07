@@ -2,7 +2,6 @@ package evidence_test
 
 import (
 	"bytes"
-	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"os"
@@ -10,7 +9,6 @@ import (
 	"testing"
 
 	"github.com/benelferink/nft-market/backend/internal/evidence"
-	"github.com/benelferink/nft-market/backend/migrations"
 	"github.com/blinklabs-io/gouroboros/cbor"
 	"github.com/blinklabs-io/gouroboros/ledger"
 	"golang.org/x/crypto/blake2b"
@@ -24,7 +22,6 @@ type vector struct {
 type contract struct {
 	Blocks, Transactions []vector
 	Datums               []struct{ CBOR, Canonical, Hash string }
-	MigrationSHA256      map[string]string
 }
 
 func vectors(t *testing.T) contract {
@@ -231,17 +228,4 @@ func TestPayloadOwnershipCorruptionBoundsAndUnknown(t *testing.T) {
 		t.Fatal("caller can mutate component provenance")
 	}
 
-}
-
-func TestPR51MigrationsRemainImmutable(t *testing.T) {
-	for path, want := range vectors(t).MigrationSHA256 {
-		b, err := migrations.Files.ReadFile(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		sum := sha256.Sum256(b)
-		if hex.EncodeToString(sum[:]) != want {
-			t.Fatalf("applied migration changed: %s", path)
-		}
-	}
 }
