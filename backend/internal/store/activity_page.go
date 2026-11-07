@@ -122,6 +122,7 @@ func (db *DB) ActivityPage(ctx context.Context, o ActivityPageOptions) (Activity
 	 FROM activity a LEFT JOIN collections c ON c.chain=a.chain AND c.policy_id=a.policy_id
 	 LEFT JOIN assets asset ON asset.chain=a.chain AND asset.unit=a.unit
 	 WHERE a.chain=$1
+	 AND `+ordinaryNFTDiscoverySQL("a.body", "asset.quantity", "COALESCE(asset.asset_name,NULLIF(substring(a.unit from 57),''),a.body->'asset'->>'assetName')")+`
 	 AND ($2='' OR a.body->>'venue'=$2 OR ($2='jpg-v2' AND a.body->>'venue' IN ('jpg-v2','jpg-v3')))
 	 `+position+`
 	 AND NOT (a.kind='list' AND EXISTS (

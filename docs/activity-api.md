@@ -109,6 +109,15 @@ listing IDs before card projection, since projections preserve the source venue.
 The final card filter, eligibility and ordering still apply before the page limit;
 JPG aliases and nonrepresentative member search retain their existing scope.
 
+Sales and activity discovery exclude ordinary rows when indexed supply exceeds
+one, or when an original asset quantity exceeds one and indexed supply is absent.
+CIP-68 reference/fungible labels are excluded as standalone NFT events. Unknown
+and burned supply retain historical events. Raw market orders, order-scoped
+member events and collection bids preserve their original quantities and economic
+values. These checks apply before pagination. Listing discovery is stricter:
+known catalogue supply takes precedence, and raw orders require a known singleton
+member rather than inferring supply from a quantity-one ask.
+
 Prices remain integer strings, and display dates come from the same authoritative
 timestamp columns used for ordering (undated listings omit their date). The
 timestamp ceiling prevents newer current rows from shifting a session; historical backfill, removals, reorganizations or

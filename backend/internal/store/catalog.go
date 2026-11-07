@@ -19,13 +19,13 @@ func (db *DB) Collections(ctx context.Context, limit int, after string) ([]Docum
 	return db.Documents(ctx, `SELECT body - ARRAY['catalogWindow','catalogEtag'] FROM collections WHERE chain='cardano' AND policy_id>$1 AND COALESCE(nft_count,0)>0 ORDER BY policy_id LIMIT $2`, after, limit)
 }
 func (db *DB) CollectionBatch(ctx context.Context, ids []string) ([]Document, error) {
-	return db.Documents(ctx, `SELECT body - ARRAY['catalogWindow','catalogEtag'] FROM collections WHERE chain='cardano' AND policy_id=ANY($1::text[]) ORDER BY policy_id`, ids)
+	return db.Documents(ctx, `SELECT body - ARRAY['catalogWindow','catalogEtag'] FROM collections WHERE chain='cardano' AND policy_id=ANY($1::text[]) AND COALESCE(nft_count,0)>0 ORDER BY policy_id`, ids)
 }
 func (db *DB) RecentListings(ctx context.Context, limit int) ([]Document, error) {
-	return db.Documents(ctx, `SELECT l.body || jsonb_strip_nulls(jsonb_build_object('name',a.body->>'name','image',a.body->>'image','files',a.body->'files','description',a.body->>'description','traits',a.body->'traits')) || CASE WHEN l.body ? 'marketOrder' THEN '{}'::jsonb ELSE jsonb_build_object('asset',(l.body->'asset')||jsonb_build_object('quantity',COALESCE(a.quantity,l.body->'asset'->>'quantity'))) END FROM market_listing_cards l LEFT JOIN assets a ON a.chain=l.chain AND a.unit=l.unit WHERE l.chain='cardano' AND COALESCE(a.quantity,l.body->'asset'->>'quantity')='1' AND left(lower(COALESCE(a.asset_name,l.body->'asset'->>'assetName')),8) NOT IN ('000643b0','0014df10','001bc280') ORDER BY listed_at_ms DESC,l.id LIMIT $1`, limit)
+	return db.Documents(ctx, `SELECT f.body || jsonb_strip_nulls(jsonb_build_object('name',a.body->>'name','image',a.body->>'image','files',a.body->'files','description',a.body->>'description','traits',a.body->'traits')) || CASE WHEN f.body ? 'marketOrder' THEN '{}'::jsonb ELSE jsonb_build_object('asset',(f.body->'asset')||jsonb_build_object('quantity',COALESCE(a.quantity,f.body->'asset'->>'quantity'))) END FROM market_listing_cards f LEFT JOIN assets a ON a.chain=f.chain AND a.unit=f.unit WHERE f.chain='cardano' AND `+catalogueCardNFTSQL+` ORDER BY f.listed_at_ms DESC,f.id LIMIT $1`, limit)
 }
 func (db *DB) RecentOffers(ctx context.Context, limit int) ([]Document, error) {
-	return db.Documents(ctx, `SELECT body FROM offers WHERE chain='cardano' ORDER BY (body->>'createdAtSlot')::bigint DESC NULLS LAST,id DESC LIMIT $1`, limit)
+	return db.Documents(ctx, `SELECT f.body FROM offers f LEFT JOIN assets a ON a.chain=f.chain AND a.unit=f.unit WHERE f.chain='cardano' AND (f.kind='collection' OR `+ordinaryNFTDiscoverySQL("f.body", "a.quantity", "substring(f.unit from 57)")+`) ORDER BY (f.body->>'createdAtSlot')::bigint DESC NULLS LAST,f.id DESC LIMIT $1`, limit)
 }
 func Stub(asset Document) Document {
 	unit := String(asset, "unit")
@@ -55,11 +55,11 @@ func (db *DB) AssetPage(ctx context.Context, unit string) (Document, error) {
 	if len(unit) < 56 {
 		return nil, errors.New("invalid asset unit")
 	}
-	listings, e := db.Documents(ctx, `SELECT body FROM market_listing_assets WHERE chain='cardano' AND unit=$1 ORDER BY `+listingPriceRankSQL+`,price_num,id`, unit)
+	listings, e := db.Documents(ctx, `SELECT body FROM (SELECT f.* FROM market_listing_assets f LEFT JOIN assets a ON a.chain=f.chain AND a.unit=f.unit WHERE f.chain='cardano' AND f.unit=$1 AND `+catalogueResolvableCardSQL+`) eligible ORDER BY `+listingPriceRankSQL+`,price_num,id`, unit)
 	if e != nil {
 		return nil, e
 	}
-	offers, e := db.Documents(ctx, `SELECT body FROM market_offer_targets WHERE chain='cardano' AND (unit=$1 OR (body ? 'marketOrder' AND kind='collection' AND policy_id=left($1,56))) ORDER BY amount_lovelace::numeric DESC,id,unit LIMIT 100`, unit)
+	offers, e := db.Documents(ctx, `SELECT f.body FROM market_offer_targets f LEFT JOIN assets a ON a.chain=f.chain AND a.unit=f.unit WHERE f.chain='cardano' AND (f.unit=$1 OR (f.body ? 'marketOrder' AND f.kind='collection' AND f.policy_id=left($1,56))) AND (f.kind='collection' OR `+ordinaryNFTDiscoverySQL("f.body", "a.quantity", "substring(f.unit from 57)")+`) ORDER BY f.amount_lovelace::numeric DESC,f.id,f.unit LIMIT 100`, unit)
 	if e != nil {
 		return nil, e
 	}
@@ -68,7 +68,7 @@ func (db *DB) AssetPage(ctx context.Context, unit string) (Document, error) {
 		return nil, e
 	}
 	offers = append(offers, peers...)
-	sales, e := db.Documents(ctx, `SELECT body FROM market_sale_assets WHERE chain='cardano' AND unit=$1 ORDER BY sold_at_ms DESC,id LIMIT 100`, unit)
+	sales, e := db.Documents(ctx, `SELECT f.body FROM market_sale_assets f LEFT JOIN assets a ON a.chain=f.chain AND a.unit=f.unit WHERE f.chain='cardano' AND f.unit=$1 AND `+ordinaryNFTDiscoverySQL("f.body", "a.quantity", "substring(f.unit from 57)")+` ORDER BY f.sold_at_ms DESC,f.id LIMIT 100`, unit)
 	if e != nil {
 		return nil, e
 	}
@@ -76,6 +76,10 @@ func (db *DB) AssetPage(ctx context.Context, unit string) (Document, error) {
 	if e != nil {
 		return nil, e
 	}
+	listings = catalogueCards(unit, asset, listings)
+	// Historical sales can remain visible with unknown/burned supply without
+	// treating them as proof that a current standalone NFT exists.
+	resolvedSales := catalogueCards(unit, asset, sales)
 	collection, e := db.Collection(ctx, unit[:56])
 	if e != nil {
 		return nil, e
@@ -98,12 +102,12 @@ func (db *DB) AssetPage(ctx context.Context, unit string) (Document, error) {
 			}
 		}
 		resolved = Document{"listing": l, "listed": marketDocumentListed(l)}
-	} else if asset != nil {
+	} else if catalogueNFT(unit, asset) {
 		stub := Stub(asset)
 		listings = append(listings, stub)
 		resolved = Document{"listing": stub, "listed": false}
-	} else if len(sales) > 0 {
-		sale := sales[0]
+	} else if len(resolvedSales) > 0 {
+		sale := resolvedSales[0]
 		l := Document{"id": "asset:" + unit, "venue": "aggro", "chain": "cardano", "utxo": Document{"txHash": strings.Repeat("0", 64), "index": 0}, "asset": sale["asset"], "name": sale["name"], "image": sale["image"], "priceLovelace": "0", "seller": "", "collectionPolicyId": unit[:56]}
 		resolved = Document{"listing": l, "listed": false}
 	}
@@ -141,7 +145,7 @@ func (db *DB) Desk(ctx context.Context, policy string, limit, offset int) (Docum
 	if collection == nil {
 		return Document{"collection": nil, "listings": []Document{}, "offers": []Document{}, "sales": []Document{}, "latestMintImage": "", "hasMore": false}, nil
 	}
-	unitsDocs, e := db.Documents(ctx, `SELECT jsonb_build_object('unit',unit) FROM(SELECT unit FROM assets WHERE chain='cardano' AND policy_id=$1 AND `+nftSQL+` UNION SELECT unit FROM listings WHERE chain='cardano' AND collection_policy_id=$1 AND NOT(body ? 'marketOrder') AND body->'asset'->>'quantity'='1' AND left(lower(body->'asset'->>'assetName'),8) NOT IN ('000643b0','0014df10','001bc280')) u ORDER BY unit LIMIT $2 OFFSET $3`, policy, limit+1, offset)
+	unitsDocs, e := db.Documents(ctx, `SELECT jsonb_build_object('unit',unit) FROM(SELECT unit FROM assets WHERE chain='cardano' AND policy_id=$1 AND `+nftSQL+` UNION SELECT l.unit FROM listings l WHERE l.chain='cardano' AND l.collection_policy_id=$1 AND NOT(l.body ? 'marketOrder') AND l.body->'asset'->>'quantity'='1' AND substring(lower(l.unit) from 57 for 8) NOT IN ('000643b0','0014df10','001bc280') AND NOT EXISTS(SELECT 1 FROM assets a WHERE a.chain=l.chain AND a.unit=l.unit)) u ORDER BY unit LIMIT $2 OFFSET $3`, policy, limit+1, offset)
 	if e != nil {
 		return nil, e
 	}
@@ -189,7 +193,7 @@ func (db *DB) Desk(ctx context.Context, policy string, limit, offset int) (Docum
 			rows = append(rows, ask)
 		}
 	}
-	offers, e := db.Documents(ctx, `SELECT body FROM market_offer_targets WHERE chain='cardano' AND policy_id=$1 ORDER BY amount_lovelace::numeric DESC,id,unit LIMIT $2 OFFSET $3`, policy, limit+1, offset)
+	offers, e := db.Documents(ctx, `SELECT f.body FROM market_offer_targets f LEFT JOIN assets a ON a.chain=f.chain AND a.unit=f.unit WHERE f.chain='cardano' AND f.policy_id=$1 AND (f.kind='collection' OR `+ordinaryNFTDiscoverySQL("f.body", "a.quantity", "substring(f.unit from 57)")+`) ORDER BY f.amount_lovelace::numeric DESC,f.id,f.unit LIMIT $2 OFFSET $3`, policy, limit+1, offset)
 	if e != nil {
 		return nil, e
 	}
@@ -289,7 +293,7 @@ func (db *DB) Activity(ctx context.Context, policy, unit string) ([]Document, er
 		focusJoin = ` LEFT JOIN LATERAL (SELECT unit FROM activity_members m WHERE m.chain=a.chain AND m.activity_id=a.id AND m.policy_id=$1 AND m.unit<>'' ORDER BY CASE m.role WHEN 'traded' THEN 0 WHEN 'offered' THEN 1 ELSE 2 END,m.unit LIMIT 1) member ON true LEFT JOIN assets focused ON focused.chain=a.chain AND focused.unit=member.unit`
 		projection = ` || CASE WHEN a.body->>'priceScope'='order' THEN jsonb_build_object('unit',COALESCE(member.unit,''),'policyId',$1::text,'name',COALESCE(NULLIF(focused.name,''),substr(member.unit,57),''),'image',COALESCE(focused.image,'')) ELSE '{}'::jsonb END`
 	}
-	query := `SELECT a.body||jsonb_build_object('collectionLogo',COALESCE(c.logo,''),'collectionTitle',COALESCE(c.title,''))` + projection + ` FROM activity a LEFT JOIN collections c ON c.chain=a.chain AND c.policy_id=` + collectionPolicy + focusJoin + ` WHERE a.chain='cardano'`
+	query := `SELECT a.body||jsonb_build_object('collectionLogo',COALESCE(c.logo,''),'collectionTitle',COALESCE(c.title,''))` + projection + ` FROM activity a LEFT JOIN collections c ON c.chain=a.chain AND c.policy_id=` + collectionPolicy + focusJoin + ` LEFT JOIN assets catalogue ON catalogue.chain=a.chain AND catalogue.unit=a.unit WHERE a.chain='cardano' AND ` + ordinaryNFTDiscoverySQL("a.body", "catalogue.quantity", "COALESCE(catalogue.asset_name,NULLIF(substring(a.unit from 57),''),a.body->'asset'->>'assetName')")
 	args := []any{}
 	if unit != "" {
 		args = append(args, unit)
@@ -433,7 +437,7 @@ func (db *DB) RefreshHome(ctx context.Context) error {
 		unique := map[string]Document{}
 		for _, days := range []int{1, 7, 30, 90} {
 			key := fmt.Sprint(days)
-			rows, e := Documents(ctx, tx, `SELECT body FROM (SELECT DISTINCT ON(unit) body,price_lovelace,sold_at_ms,id FROM sales WHERE chain='cardano' AND COALESCE(body->>'priceScope','')<>'order' AND sold_at_ms>EXTRACT(EPOCH FROM now()-make_interval(days=>$1))*1000 ORDER BY unit,price_lovelace::numeric DESC,sold_at_ms DESC,id) highest ORDER BY price_lovelace::numeric DESC,sold_at_ms DESC,id LIMIT 100`, days)
+			rows, e := Documents(ctx, tx, `SELECT body FROM (SELECT DISTINCT ON(s.unit) s.body,s.price_lovelace,s.sold_at_ms,s.id FROM sales s LEFT JOIN assets a ON a.chain=s.chain AND a.unit=s.unit WHERE s.chain='cardano' AND COALESCE(s.body->>'priceScope','')<>'order' AND `+ordinaryNFTDiscoverySQL("s.body", "a.quantity", "COALESCE(a.asset_name,NULLIF(substring(s.unit from 57),''),s.body->'asset'->>'assetName')")+` AND s.sold_at_ms>EXTRACT(EPOCH FROM now()-make_interval(days=>$1))*1000 ORDER BY s.unit,s.price_lovelace::numeric DESC,s.sold_at_ms DESC,s.id) highest ORDER BY price_lovelace::numeric DESC,sold_at_ms DESC,id LIMIT 100`, days)
 			if e != nil {
 				return e
 			}
