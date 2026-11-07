@@ -186,15 +186,7 @@
           }
         }
       },
-      "expected": {
-        "name": "Bud",
-        "image": "https://gateway.pinata.cloud/ipfs/QmBud",
-        "files": [
-          {
-            "src": "https://gateway.pinata.cloud/ipfs/QmBud"
-          }
-        ]
-      }
+      "expected": {}
     },
     {
       "id": "cip25-single",
@@ -211,15 +203,7 @@
           }
         }
       },
-      "expected": {
-        "name": "Only",
-        "image": "https://gateway.pinata.cloud/ipfs/QmOnly",
-        "files": [
-          {
-            "src": "https://gateway.pinata.cloud/ipfs/QmOnly"
-          }
-        ]
-      }
+      "expected": {}
     },
     {
       "id": "cip25-label-fallback",

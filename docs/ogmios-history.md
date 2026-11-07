@@ -1,6 +1,8 @@
 # Historical indexing with the retained managed ports
 
-The deployment uses `HISTORY_SOURCE=ogmios` (Go configuration default). Kupo
+This describes `HISTORY_SOURCE=ogmios`, the generic Go configuration default.
+Render uses `HISTORY_SOURCE=adder`; both sources share the retained-history
+reducer and metadata projection rules below. Kupo
 remains a live-query provider; its pruned MiniKupo responses never establish
 historical creation/spending coverage or catalog completeness. `HISTORY_SOURCE=kupo`
 retains the existing full-history Kupo implementation and its strict response-bound
@@ -308,6 +310,27 @@ interpretation incomplete without altering ledger supply. Empty byte strings and
 CIP-25 v2 byte asset names are valid. Byte asset keys use exact token bytes, so
 textual display aliases cannot select a different token's metadata.
 
+CIP-25 text names use exact UTF-8 matching. Hexadecimal text is not a substitute
+for a v1 asset name; explicit v2 policy and asset names require byte keys. Matching
+does not remove CIP-67 labels, change
+case, ignore `#`, or substitute the only unrelated entry in a policy map. Label-0
+legacy metadata retains exact hexadecimal-text compatibility as a separate
+display fallback.
+
+CIP-68 constructor-0 direct metadata (versions 1–3) and nested metadata (version
+4) share the same projection in native Adder and Ogmios ingestion. Nested metadata
+selects `[bytes("721")][policy bytes][asset-name bytes without the CIP-67 label]`
+before converting display values, including non-UTF-8 and empty asset names. The
+reference NFT and each 222/333/444 user token therefore select the same exact
+identity. The retained legacy bare-map and two-field constructor-0 forms remain
+readable. Unsupported constructors/versions, missing paths and unresolved hashed
+datums leave the asset incomplete; a later authenticated preimage can repair it.
+Current unspent reference metadata takes display precedence over mint metadata.
+Original datum CBOR and witness hashes remain unchanged. These rules follow
+[CIP-25](https://cips.cardano.org/cip/CIP-0025) and
+[CIP-68](https://cips.cardano.org/cip/CIP-0068); local synthetic fixtures establish
+parser/projection behavior, not production CIP-68 acceptance.
+
 The retained metadata repair logic handles prefixes previously ingested with
 detailed JSON treated as plain CIP-25 objects. The fresh baseline does not import
 an old prefix or run historical migration scripts. Any separately reviewed repair
@@ -419,3 +442,36 @@ excluded takers. An exact full-Value paired source refund takes precedence over
 unrestricted larger seller/change outputs; without an exact refund, only one
 unambiguous normalized refund can qualify. These role checks never credit
 native-output minimum padding as an economic payment.
+
+### Late datum metadata repair prerequisite
+
+Before enabling full historical backfill with late CIP-68 datum repair, the owner
+must run `backend operator install-metadata-datum-index-v1` using the same fixed,
+time-limited owner URL file and disabled-trading admission as the provider upgrade
+command. This installs only the static additive concurrent
+`catalogue.chain_history_datum_metadata_page` index; immutable baseline and forward
+upgrade receipts remain unchanged. The repair worker verifies its exact valid
+index definition before processing. Existing mismatched or invalid indexes are
+refused for operator inspection, never automatically dropped or replaced. A
+canceled concurrent build may leave an invalid index requiring that review.
+
+Discovery retains authenticated datum bytes and durably schedules hash-scoped
+metadata work without scanning its dependent outputs. Existing asset workers page
+one output and at most32 unit entries (at most128 reference/user projections) per
+lease-fenced commit, retaining an outref/array-offset cursor in each continuation.
+Projection and continuation either commit together or roll back. Jobs resume after
+restart, read current unspent references, and preserve burns and owner-controlled
+collection fields. This is eventual local repair; the source cursor does not wait
+for the complete dependency cohort. Tests use only disposable local PostgreSQL; production index installation and
+backfill remain separate operator actions.
+
+Deploying these parser/repair changes does not rewrite an already indexed prefix.
+Previously accepted permissive CIP-25 display fields remain in canonical metadata;
+the existing per-field repair positions intentionally skip same-point values, so
+running that repair again does not establish their removal. Any demonstrated old
+misattribution requires a separately reviewed canonical correction or rebuild from
+an authenticated prefix. No such live row is inferred from synthetic regressions.
+An existing CIP-68 reference whose preimage was retained before this repair was
+installed also does not automatically emit a new witness job: the existing
+history-backed policy catalogue resync can reproject it from the current retained
+reference. Collection-derived naming updates on its next collection refresh.

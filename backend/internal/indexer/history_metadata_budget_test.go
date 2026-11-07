@@ -44,7 +44,7 @@ func TestHistoryMetadataRepairDenseBatchesResumeWholeBlocks(t *testing.T) {
 					names[asset] = store.Document{"name": fmt.Sprintf("name-%d", n)}
 				}
 				raw := historyRawTx(fmt.Sprintf("%064x", block+100), []any{}, []any{}, store.Document{p: mints})
-				raw["metadata"] = store.Document{"labels": store.Document{"721": store.Document{"json": store.Document{p: names}}}}
+				raw["metadata"] = store.Document{"labels": store.Document{"721": metadataFixtureLabel(p, names)}}
 				b := store.Document{"height": block, "slot": (block + 1) * 100, "id": fmt.Sprintf("%064x", block+1), "transactions": []any{raw}}
 				if block > 0 {
 					b["ancestor"] = fmt.Sprintf("%064x", block)

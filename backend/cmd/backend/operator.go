@@ -26,19 +26,19 @@ func runOperator(ctx context.Context, c config.Config, args []string) (result er
 	if len(args) == 0 || c.Activation.MarketIsLive {
 		return errors.New("operator requires a named operation with trading disabled")
 	}
-	if args[0] == "upgrade-provider-recovery-v1" {
+	if args[0] == "upgrade-provider-recovery-v1" || args[0] == "install-metadata-datum-index-v1" {
 		defer func() {
 			if result != nil {
-				result = errors.New("provider recovery owner upgrade refused")
+				result = errors.New("fixed owner upgrade refused")
 			}
 		}()
 	} else if os.Getenv("DATABASE_OWNER_URL_FILE") != "" {
 		return errors.New("owner URL file is reserved for the fixed upgrade command")
 	}
 	switch args[0] {
-	case "upgrade-provider-recovery-v1":
+	case "upgrade-provider-recovery-v1", "install-metadata-datum-index-v1":
 		if len(args) != 1 {
-			return errors.New("fixed provider recovery upgrade accepts no arguments")
+			return errors.New("fixed owner upgrade accepts no arguments")
 		}
 		var err error
 		c.DatabaseURL, err = upgradeOwnerURL(c)
@@ -78,7 +78,7 @@ func runOperator(ctx context.Context, c config.Config, args []string) (result er
 		return errors.New("unsupported operator operation")
 	}
 	limit := 5 * time.Minute
-	if args[0] == "upgrade-provider-recovery-v1" {
+	if args[0] == "upgrade-provider-recovery-v1" || args[0] == "install-metadata-datum-index-v1" {
 		deadline, err := upgradeDeadline(time.Now())
 		if err != nil {
 			return err
@@ -98,7 +98,7 @@ func runOperator(ctx context.Context, c config.Config, args []string) (result er
 		result = errors.Join(result, db.CloseContext(closeCtx))
 	}()
 	write := func(value any) error { return json.NewEncoder(os.Stdout).Encode(value) }
-	if args[0] == "upgrade-provider-recovery-v1" {
+	if args[0] == "upgrade-provider-recovery-v1" || args[0] == "install-metadata-datum-index-v1" {
 		conn, err := db.Pool.Acquire(operation)
 		if err != nil {
 			return err
@@ -106,6 +106,13 @@ func runOperator(ctx context.Context, c config.Config, args []string) (result er
 		defer conn.Release()
 		if _, err := upgradeDeadline(time.Now()); err != nil {
 			return err
+		}
+		if args[0] == "install-metadata-datum-index-v1" {
+			applied, err := baseline.InstallMetadataDatumIndex(operation, conn.Conn())
+			if err != nil {
+				return err
+			}
+			return write(store.Document{"index": "chain_history_datum_metadata_page", "applied": applied, "baseIdentity": baseline.Identity, "tradingEnabled": false})
 		}
 		applied, err := baseline.ApplyProviderRecoveryUpgrade(operation, conn.Conn())
 		if err != nil {

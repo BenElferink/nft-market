@@ -39,7 +39,9 @@ func TestHistoryMarketFailureHandoffIsBoundedAndUsesLocalSpendEvidence(t *testin
 			t.Fatal(err)
 		}
 	}
-	if _, err := e.DB.Pool.Exec(ctx, `INSERT INTO queue_failures(job_id,queue,payload,parked_at) SELECT id,queue,payload,now() FROM indexer_jobs`); err != nil {
+	// Seed failures only for the exhausted market cohort, not independent
+	// metadata work durably scheduled by the retained datum above.
+	if _, err := e.DB.Pool.Exec(ctx, `INSERT INTO queue_failures(job_id,queue,payload,parked_at) SELECT id,queue,payload,now() FROM indexer_jobs WHERE queue='market-indexer-item' AND finished_at IS NOT NULL`); err != nil {
 		t.Fatal(err)
 	}
 	for _, want := range []int{20, 21, 21} {

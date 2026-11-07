@@ -61,7 +61,7 @@ func TestHistoryRejectsTamperedWitnessDatum(t *testing.T) {
 func TestHistoryMetadataLabels(t *testing.T) {
 	tx := historyFixtureTransaction()
 	p := strings.Repeat("a", 56)
-	tx["metadata"] = store.Document{"labels": store.Document{"721": store.Document{"json": store.Document{p: store.Document{"01": store.Document{"name": "historical", "image": "https://example.com/a.png"}}}}}}
+	tx["metadata"] = store.Document{"labels": store.Document{"721": store.Document{"json": store.Document{p: store.Document{"\x01": store.Document{"name": "historical", "image": "https://example.com/a.png"}}}}}}
 	decoded, err := decodeHistoryTransaction(tx, Block{}, "mainnet")
 	if err != nil || store.String(CIP25(decoded.Metadata, p+"01"), "name") != "historical" {
 		t.Fatal(decoded, err)

@@ -239,11 +239,10 @@ func Metadata(v any) store.Document {
 	}
 	return out
 }
-func lookupAsset(raw any, name string) any {
+func lookupAsset(raw any, name string, legacyHex bool) any {
 	assets := mapOf(raw)
-	_, byteKeyed := raw.(historyMetadataMap)
 	if typed, ok := raw.(historyMetadataMap); ok {
-		if typed.ByteKeys[name] {
+		if legacyHex && typed.ByteKeys[name] {
 			return assets[name]
 		}
 		// Byte keys only identify exact token bytes; textual compatibility
@@ -258,27 +257,19 @@ func lookupAsset(raw any, name string) any {
 			return nil
 		}
 	}
-	wanted := []string{cardano.DisplayName(name, ""), name, strings.ToLower(name)}
+	// Asset identities are case-sensitive bytes. DisplayName strips CIP-67
+	// labels and replaces unreadable names, so it must not identify metadata.
+	wanted := []string{}
+	if decoded, err := hex.DecodeString(name); err == nil && utf8.Valid(decoded) {
+		wanted = append(wanted, string(decoded))
+	}
+	if legacyHex {
+		wanted = append(wanted, name)
+	}
 	for _, key := range wanted {
 		if v := assets[key]; v != nil {
 			return v
 		}
-	}
-	compact := strings.ToLower(strings.ReplaceAll(wanted[0], "#", ""))
-	count := 0
-	var only any
-	for k, v := range assets {
-		if strings.EqualFold(k, "version") {
-			continue
-		}
-		count++
-		only = v
-		if strings.ToLower(strings.ReplaceAll(k, "#", "")) == compact {
-			return v
-		}
-	}
-	if count == 1 && !byteKeyed {
-		return only
 	}
 	return nil
 }
@@ -294,11 +285,27 @@ func cnftSource(d store.Document) string {
 	}
 	return ""
 }
-func fromLabel(label store.Document, unit string) store.Document {
+func fromLabel(raw any, unit string, legacy bool) store.Document {
+	label := mapOf(raw)
 	if label == nil {
 		return store.Document{}
 	}
-	nested := Metadata(lookupAsset(label[unit[:56]], unit[56:]))
+	assets := label[unit[:56]]
+	if !legacy {
+		policies, typed := raw.(historyMetadataMap)
+		bytePolicy := typed && policies.ByteKeys[unit[:56]]
+		// Explicit v2 requires byte identities. Byte-keyed historical metadata
+		// without an explicit version is also readable, with no text aliases.
+		if JoinText(label["version"]) == "2" || bytePolicy {
+			names, namesOK := assets.(historyMetadataMap)
+			if !bytePolicy || !namesOK || !names.ByteKeys[unit[56:]] {
+				return store.Document{}
+			}
+			return Metadata(names.Values[unit[56:]])
+		}
+		return Metadata(lookupAsset(assets, unit[56:], false))
+	}
+	nested := Metadata(lookupAsset(assets, unit[56:], true))
 	if store.String(nested, "image") != "" {
 		return nested
 	}
@@ -310,7 +317,7 @@ func fromLabel(label store.Document, unit string) store.Document {
 	if asset == nil {
 		return nested
 	}
-	tokenName := JoinText(lookupAsset(label["tokens"], unit[56:]))
+	tokenName := JoinText(lookupAsset(label["tokens"], unit[56:], legacy))
 	if declared == "" && tokenName == "" {
 		return nested
 	}
@@ -347,11 +354,11 @@ func CIP25(root any, unit string) store.Document {
 		return store.Document{}
 	}
 	d := mapOf(root)
-	current := fromLabel(mapOf(d["721"]), unit)
+	current := fromLabel(d["721"], unit, false)
 	if store.String(current, "image") != "" {
 		return current
 	}
-	return MergeMetadata(current, fromLabel(mapOf(d["0"]), unit))
+	return MergeMetadata(current, fromLabel(d["0"], unit, true))
 }
 
 func plutusJSON(v any) any {
@@ -400,12 +407,80 @@ func plutusJSON(v any) any {
 	}
 	return v
 }
-func CIP68(raw any) store.Document {
-	d, e := cardano.Datum(raw)
-	if e != nil {
+
+// cip68Metadata selects a nested v4 path before converting any bytes to display
+// text. Policy IDs and unlabelled names must match the actual ledger identity.
+// Legacy direct maps and two-field constructor-0 datums remain readable.
+func cip68Metadata(raw any, unit string) (store.Document, bool) {
+	d, err := cardano.Datum(raw)
+	if err != nil || d == nil {
+		return nil, false
+	}
+	version := int64(0)
+	if constructor, fields, ok := cardano.Constr(d); ok {
+		if constructor != 0 || len(fields) < 2 || len(fields) > 3 {
+			return nil, false
+		}
+		n, valid := historyMetadataInteger(fields[1])
+		if !valid || !n.IsInt64() || n.Int64() < 1 || n.Int64() > 4 {
+			return nil, false
+		}
+		version = n.Int64()
+		if version == 4 && len(fields) != 3 {
+			return nil, false
+		}
+		d = fields[0]
+	}
+	if nested, ok := cip68ByteMapValue(d, []byte("721")); ok {
+		if version != 4 || !cardano.Unit.MatchString(unit) || len(unit) < 64 {
+			return nil, false
+		}
+		policy, _ := hex.DecodeString(unit[:56])
+		name, _ := hex.DecodeString(unit[64:])
+		policies, found := cip68ByteMapValue(nested, policy)
+		if !found {
+			return nil, false
+		}
+		d, found = cip68ByteMapValue(policies, name)
+		if !found {
+			return nil, false
+		}
+	} else if version == 4 {
+		return nil, false
+	}
+	// Conversion is permissive for display values, including constructors.
+	// It must not turn a wrapped payload or selected v4 leaf into a valid map.
+	switch d.(type) {
+	case map[any]any, map[string]any:
+	default:
+		return nil, false
+	}
+	interpreted := mapOf(plutusJSON(d))
+	if interpreted == nil {
+		return nil, false
+	}
+	return Metadata(interpreted), true
+}
+
+func cip68ByteMapValue(raw any, key []byte) (any, bool) {
+	m, ok := raw.(map[any]any)
+	if !ok {
+		return nil, false
+	}
+	v, found := m[cbor.ByteString(string(key))]
+	return v, found
+}
+
+func CIP68(raw any, units ...string) store.Document {
+	unit := ""
+	if len(units) > 0 {
+		unit = units[0]
+	}
+	metadata, _ := cip68Metadata(raw, unit)
+	if metadata == nil {
 		return store.Document{}
 	}
-	return Metadata(plutusJSON(d))
+	return metadata
 }
 func MergeMetadata(current, incoming store.Document) store.Document {
 	out := store.Document{}

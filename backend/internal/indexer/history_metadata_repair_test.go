@@ -29,10 +29,23 @@ func seedMetadataRepair(t *testing.T, e *Engine, height, slot int64, hash string
 // mint/burn metadata. Reusing the returned document still models exact replay.
 var metadataTransactionSequence atomic.Uint64
 
+// Fixture mint names are hex ledger identities. Encode them as v2 byte keys,
+// rather than conflating textual "41" with raw token bytes 0x41 ("A").
+func metadataFixtureLabel(p string, names store.Document) store.Document {
+	rows := []any{}
+	for name, metadata := range names {
+		rows = append(rows, store.Document{"k": store.Document{"bytes": name}, "v": detailedMetadataTestValue(metadata)})
+	}
+	return store.Document{"json": store.Document{"map": []any{
+		store.Document{"k": store.Document{"bytes": p}, "v": store.Document{"map": rows}},
+		store.Document{"k": store.Document{"string": "version"}, "v": store.Document{"int": json.Number("2")}},
+	}}}
+}
+
 func metadataTx(p, name, quantity string, metadata store.Document) store.Document {
 	raw := historyRawTx(fmt.Sprintf("f00d%060x", metadataTransactionSequence.Add(1)), []any{}, []any{}, store.Document{p: store.Document{name: quantity}})
 	if metadata != nil {
-		raw["metadata"] = store.Document{"labels": store.Document{"721": store.Document{"json": store.Document{p: store.Document{name: metadata}}}}}
+		raw["metadata"] = store.Document{"labels": store.Document{"721": metadataFixtureLabel(p, store.Document{name: metadata})}}
 	}
 	return raw
 }

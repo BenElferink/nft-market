@@ -249,7 +249,7 @@ func (e *Engine) syncAsset(ctx context.Context, j *queue.Job, w Work) error {
 						return err
 					}
 				}
-				metadata = CIP68(datum)
+				metadata = CIP68(datum, w.Unit)
 			}
 			var koios []store.Document
 			err = e.Provider.Request(ctx, "POST", strings.TrimRight(e.Provider.Config.KoiosURL, "/")+"/asset_info", "", store.Document{"_asset_list": [][]string{{w.Policy, w.Unit[56:]}}}, &koios, 2000000)

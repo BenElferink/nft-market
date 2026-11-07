@@ -287,7 +287,7 @@ func syntheticNativeFixture(t testing.TB, failed bool) (provider.OriginalBlock, 
 	expected["datums"] = store.Document{dh: hex.EncodeToString(datum)}
 	expected["redeemers"] = []any{store.Document{"validator": store.Document{"purpose": "spend", "index": int64(0)}, "redeemer": "d87980"}, store.Document{"validator": store.Document{"purpose": "mint", "index": int64(0)}, "redeemer": "d87a80"}}
 	expected["validityInterval"] = store.Document{"invalidBefore": uint64(9007199254740993), "invalidAfter": uint64(9007199254740995)}
-	expected["metadata"] = store.Document{"labels": store.Document{"721": store.Document{"json": store.Document{hex.EncodeToString(policy): store.Document{"41": store.Document{"name": "native-evidence"}}}}}}
+	expected["metadata"] = store.Document{"labels": store.Document{"721": store.Document{"json": store.Document{hex.EncodeToString(policy): store.Document{"A": store.Document{"name": "native-evidence"}}}}}}
 	if failed {
 		expected["spends"] = "collaterals"
 		expected["collaterals"] = []any{store.Document{"transaction": store.Document{"id": hex.EncodeToString(b)}, "index": int64(0)}}
