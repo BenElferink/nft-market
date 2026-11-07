@@ -39,7 +39,9 @@ The storefront needs only its API URL and network.
 
 Collection asset discovery keeps search (`q`), sort, direction (`dir`), venue and
 selected traits in that collection's URL. Browser Back/Forward and refresh
-restore these controls; editing them replaces the current history entry so
+restore these controls. Edits update the controlled fields from the URL
+synchronously, even while the router's search-parameter update is deferred.
+Editing them replaces the current history entry so
 typing does not create a trail of entries. Clear resets search and filters
 together. Another collection's ordinary link starts with defaults. Unknown or
 malformed URL values are ignored; unavailable restored traits remain selected
