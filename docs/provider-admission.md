@@ -9,8 +9,9 @@ until an admitted worker observation is supplied; no old successful tip is reuse
 
 ## Free limits and accounting
 
-The selected baseline is one Ogmios connection, five Kupo requests/second and
-five UTxO RPC calls/stream opens per second per configured physical port. The
+The selected baseline is one current SQL-fenced Ogmios owner, five Kupo
+requests/second and five UTxO RPC calls/stream opens per second per configured
+physical port. Remote socket retirement and accounting remain unknown. The
 request limit is a PostgreSQL-clock sliding one-second window, not a per-pod
 counter or a wall-second bucket. URL case, HTTP/WebSocket variants, explicit
 default ports and URL paths cannot multiply a host/port's budget. Credentials and
