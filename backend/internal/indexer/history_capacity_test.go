@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -21,11 +22,38 @@ type historyCapacityFixture struct {
 	failNext                           atomic.Bool
 }
 
+// Only this local peer synchronizes its accounting after actual transport close.
+// It is not evidence that an external provider retires or accounts immediately.
+type historyCapacityBody struct {
+	io.ReadWriteCloser
+	ctx  context.Context
+	done <-chan struct{}
+	once sync.Once
+	err  error
+}
+
+func (b *historyCapacityBody) Close() error {
+	b.once.Do(func() {
+		b.err = b.ReadWriteCloser.Close()
+		select {
+		case <-b.done:
+		case <-b.ctx.Done():
+			b.err = errors.Join(b.err, b.ctx.Err())
+		}
+	})
+	return b.err
+}
+
+type historyCapacityTransport func(*http.Request) (*http.Response, error)
+
+func (f historyCapacityTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
 // Model the scarce connection itself, rather than stubbing Connect. Every
 // proof and stream uses a real authenticated WebSocket on the same endpoint.
-func newHistoryCapacityFixture(t *testing.T, e *Engine, next func(context.Context) store.Document) *historyCapacityFixture {
+func newHistoryCapacityFixture(t *testing.T, e *Engine, ctx context.Context, next func(context.Context) store.Document) *historyCapacityFixture {
 	t.Helper()
 	f := &historyCapacityFixture{}
+	var retirements sync.Map
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("dmtr-api-key") != "capacity-fixture" {
 			t.Error("connection lost provider authentication")
@@ -39,7 +67,16 @@ func newHistoryCapacityFixture(t *testing.T, e *Engine, next func(context.Contex
 			w.WriteHeader(http.StatusTooManyRequests)
 			return
 		}
-		defer f.active.Add(-1)
+		retired, ok := retirements.Load(r.Header.Get("Sec-WebSocket-Key"))
+		if !ok {
+			f.active.Add(-1)
+			t.Error("fixture connection lacks retirement identity")
+			return
+		}
+		defer func() {
+			f.active.Add(-1)
+			close(retired.(chan struct{}))
+		}()
 		conn, err := websocket.Accept(w, r, nil)
 		if err != nil {
 			return
@@ -72,19 +109,77 @@ func newHistoryCapacityFixture(t *testing.T, e *Engine, next func(context.Contex
 			}
 		}
 	}))
+	// Wrap this client only; never modify the global HTTP transport.
+	base := e.Provider.HTTP.Transport
+	if base == nil {
+		base = http.DefaultTransport
+	}
+	client := *e.Provider.HTTP
+	client.Transport = historyCapacityTransport(func(r *http.Request) (*http.Response, error) {
+		key := r.Header.Get("Sec-WebSocket-Key")
+		done := make(chan struct{})
+		if key == "" {
+			return nil, errors.New("missing fixture connection identity")
+		}
+		if _, loaded := retirements.LoadOrStore(key, done); loaded {
+			return nil, errors.New("duplicate fixture connection identity")
+		}
+		defer retirements.Delete(key)
+		response, err := base.RoundTrip(r)
+		if err != nil || response.StatusCode != http.StatusSwitchingProtocols {
+			return response, err
+		}
+		body, ok := response.Body.(io.ReadWriteCloser)
+		if !ok {
+			response.Body.Close()
+			return nil, errors.New("fixture upgrade body is not duplex")
+		}
+		response.Body = &historyCapacityBody{ReadWriteCloser: body, ctx: ctx, done: done}
+		return response, nil
+	})
+	e.Provider.HTTP = &client
 	t.Cleanup(func() { e.Close(); server.Close() })
 	e.Provider.Config.OgmiosURL = server.URL
 	e.Provider.Config.OgmiosKey = "capacity-fixture"
 	return f
 }
 
+func TestHistoryCapacityFixtureRejectsUnclosedOverlap(t *testing.T) {
+	e := integrationEngine(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	f := newHistoryCapacityFixture(t, e, ctx, func(context.Context) store.Document { return store.Document{"direction": "forward"} })
+	first, err := e.Provider.Connect(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer first.Close()
+	if _, err = first.Call(ctx, "nextBlock", store.Document{}); err != nil {
+		t.Fatal(err)
+	}
+	// Deliberately bypass the engine gate to test the peer's one-slot rejection.
+	other, response, err := websocket.Dial(ctx, e.Provider.Config.OgmiosURL, &websocket.DialOptions{
+		HTTPClient: e.Provider.HTTP, HTTPHeader: http.Header{"Dmtr-Api-Key": {"capacity-fixture"}},
+	})
+	if other != nil {
+		other.CloseNow()
+	}
+	if err == nil || response == nil || response.StatusCode != http.StatusTooManyRequests || f.rejected.Load() != 1 || f.active.Load() != 1 {
+		t.Fatal("unclosed overlap bypassed fixture capacity", err, f.rejected.Load(), f.active.Load())
+	}
+	first.Close()
+	if f.active.Load() != 0 {
+		t.Fatal("local close returned before exact peer retirement")
+	}
+}
+
 func TestHistoryCapacityProofPullProofAndCancellation(t *testing.T) {
 	e := integrationEngine(t)
 	e.Provider.Config.HistorySource = "ogmios"
 	seedHistoryCursor(t, e, 100)
-	f := newHistoryCapacityFixture(t, e, func(context.Context) store.Document { return store.Document{"direction": "forward"} })
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
+	f := newHistoryCapacityFixture(t, e, ctx, func(context.Context) store.Document { return store.Document{"direction": "forward"} })
 	if _, err := e.historyPoint(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -102,6 +197,11 @@ func TestHistoryCapacityProofPullProofAndCancellation(t *testing.T) {
 		t.Fatal("retained proof blocked the history pull", err)
 	}
 	defer closeStream()
+	// The upgrade can reach the client before the peer records acceptance.
+	// Complete a response before using that counter to detect extra dials.
+	if _, err = s.Call(ctx, "nextBlock", store.Document{}); err != nil {
+		t.Fatal("retained pull did not complete its acceptance barrier", err)
+	}
 	before := f.accepted.Load()
 	waitCtx, stop := context.WithTimeout(ctx, 40*time.Millisecond)
 	_, _, err = e.connectHistoryStream(waitCtx)
@@ -143,9 +243,9 @@ func TestHistoryCapacityConnectFailureReleasesGate(t *testing.T) {
 	e := integrationEngine(t)
 	e.Provider.Config.HistorySource = "ogmios"
 	seedHistoryCursor(t, e, 100)
-	f := newHistoryCapacityFixture(t, e, nil)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
+	f := newHistoryCapacityFixture(t, e, ctx, nil)
 	if _, err := e.historyPoint(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -162,9 +262,9 @@ func TestHistoryCapacityConnectFailureReleasesGate(t *testing.T) {
 func TestHistoryCapacityNonHistoryStreamDoesNotTakeProofGate(t *testing.T) {
 	e := integrationEngine(t)
 	e.Provider.Config.HistorySource = "kupo"
-	f := newHistoryCapacityFixture(t, e, nil)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
+	f := newHistoryCapacityFixture(t, e, ctx, nil)
 	unlock, err := e.lockHistoryProof(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -213,7 +313,7 @@ func TestHistoryCapacityGateReleasedBeforeCommit(t *testing.T) {
 				}
 			}
 			index := 0
-			f := newHistoryCapacityFixture(t, e, func(context.Context) store.Document {
+			f := newHistoryCapacityFixture(t, e, ctx, func(context.Context) store.Document {
 				if index >= len(blocks) {
 					t.Error("history stream read past bounded fixture")
 					return store.Document{}
