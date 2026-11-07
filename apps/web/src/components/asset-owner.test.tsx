@@ -31,6 +31,27 @@ describe("AssetOwner", () => {
     );
   });
 
+  it("renders a verified payment-only owner without inventing a stake address or showing a lookup failure", async () => {
+    const paymentOnly = "Ae2tdPwUPEYwFx4dmJheyNPPYXtvHbJLeCaA96o6Y2iiUL18cAt7AizN2zG";
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify({ address: paymentOnly, stakeAddress: null }), { headers: { "content-type": "application/json" } })));
+    render(<AssetOwner chain="cardano" unit={unit} fallback={owner} />);
+    await waitFor(() => expect(screen.getByTestId("asset-owner")).toHaveAttribute("title", paymentOnly));
+    expect(screen.getByText("Owner", { exact: true })).toBeInTheDocument();
+    expect(screen.queryByText("Indexed seller")).not.toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Retry owner lookup" })).not.toBeInTheDocument();
+  });
+
+  it("does not promote an indexed seller when the live holder cannot be identified", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify({ address: null, stakeAddress: null }), { headers: { "content-type": "application/json" } })));
+    render(<AssetOwner chain="cardano" unit={unit} fallback={owner} />);
+    expect(await screen.findByText("Live owner not identified.")).toBeInTheDocument();
+    expect(screen.getByText("Indexed seller")).toBeInTheDocument();
+    expect(screen.queryByText("Owner", { exact: true })).not.toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Retry owner lookup" })).not.toBeInTheDocument();
+  });
+
   it("uses the new indexed fallback when switching assets and the new live lookup fails", async () => {
     const fetcher = vi.fn()
       .mockImplementationOnce(async () => new Response(JSON.stringify({ address: live, stakeAddress: "stake1previous-holder" }), { headers: { "content-type": "application/json" } }))

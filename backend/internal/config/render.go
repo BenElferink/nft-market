@@ -6,8 +6,9 @@ import (
 )
 
 const (
-	BrokerActive  = "active"
-	BrokerStandby = "standby"
+	BrokerActive   = "active"
+	BrokerStandby  = "standby"
+	BrokerRequests = "requests"
 )
 
 func (c *Config) loadBrokerMode(command string) error {
@@ -29,13 +30,16 @@ func (c Config) validateBrokerMode(command string) error {
 	switch c.BrokerMode {
 	case "", BrokerActive:
 		return nil
-	case BrokerStandby:
+	case BrokerStandby, BrokerRequests:
 		if command == "broker" && c.HistorySource == "adder" && !c.Activation.MarketIsLive {
+			if c.BrokerMode == BrokerRequests && (c.OgmiosURL == "" || c.KupoURL == "") {
+				return errors.New("broker requests mode requires configured Ogmios and Kupo endpoints")
+			}
 			return nil
 		}
-		return errors.New("broker standby requires HISTORY_SOURCE=adder and MARKET_IS_LIVE=false")
+		return errors.New("broker standby/requests requires HISTORY_SOURCE=adder and MARKET_IS_LIVE=false")
 	default:
-		return errors.New("BROKER_MODE must be standby or active")
+		return errors.New("BROKER_MODE must be standby, requests or active")
 	}
 }
 

@@ -165,7 +165,9 @@ func load(command string) (Config, error) {
 			return c, fmt.Errorf("%s is retired; ingress identity requires native Render qualification", key)
 		}
 	}
-	if c.BrokerMode != BrokerStandby {
+	// Neither non-ingesting mode constructs a chain source. Direct source
+	// construction still requires its original qualification gates.
+	if c.BrokerMode != BrokerStandby && c.BrokerMode != BrokerRequests {
 		if err := ValidateChainSource(&c); err != nil {
 			return c, err
 		}
