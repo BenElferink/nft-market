@@ -1,0 +1,52 @@
+name: Render qualification backup
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: render-production-delivery
+  cancel-in-progress: false
+
+jobs:
+  qualify:
+    if: github.repository == 'BenElferink/nft-market' && github.ref == 'refs/heads/main' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 23
+    environment: render-production
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.12"
+      - name: Admit only reviewed current-main backup qualification
+        run: python3 scripts/render-backup-qualification.py --check-admission
+      - name: Check controller without native credentials
+        run: python3 -m unittest discover -s scripts -p test_render_backup_qualification.py
+      - name: Execute exactly one qualification on the existing backup cron
+        timeout-minutes: 18
+        env:
+          RENDER_API_KEY: ${{ secrets.RENDER_DEPLOY_API_KEY }}
+        run: python3 scripts/render-backup-qualification.py
+      - name: Independently reconcile original command restoration
+        if: always()
+        timeout-minutes: 3
+        env:
+          RENDER_API_KEY: ${{ secrets.RENDER_DEPLOY_API_KEY }}
+        run: python3 scripts/render-backup-qualification.py --cleanup
+      - name: Preserve sanitized qualification and cleanup evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: backup-qualification-${{ github.run_id }}-${{ github.run_attempt }}
+          path: backup-qualification-receipts/*.json
+          if-no-files-found: ignore
+          retention-days: 30

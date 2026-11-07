@@ -118,6 +118,71 @@ command change. The Render cron trigger has no per-run command argument and can
 cancel an active run; do not treat it as an unguarded invocation mechanism. No
 provider, signing, ingestion or trading activation is part of this mode.
 
+### GitHub invocation of one reviewed qualification
+
+The `Render qualification backup` workflow is trusted-main `workflow_dispatch`
+only, protected by the existing `render-production` environment and shared
+`render-production-delivery` concurrency group. It receives only the existing
+Render deployment API credential. Database and AWS credentials remain exclusively
+on the existing backup cron; no new workload, grant, bucket or executor is made.
+Mutation also requires merged/current-main provenance, exact-source Deploy tooling
+success and success of every other triggered push workflow, using its latest
+attempt. Descriptor-only arming need not invent Go/Docker runs that its paths do
+not trigger. The checked-in `scripts/render-backup-qualification-admission.json` is dormant:
+`executionApproved` is false and image/deployment/config/time/budget pins are null.
+
+Before a separately authorized dispatch, review one genuine completed ingestion
+observation, pin all five existing inactive roles' image/platform/deploy and exact
+aggregate configuration hashes, bind the earliest acceptable post-ingestion
+snapshot time, and fill a fresh cost ledger/pricing observation. The admission
+requires a $50 cumulative ceiling and a positive bounded incremental estimate
+added to the prior ledger, which already includes existing reservations. Do not
+double-count those reservations; round the prior ledger upward to integer cents. Existing cron minimum compute is already paid; the estimate
+must still cover any incremental runtime and retained dump/source-version storage.
+The controller validates the admission arithmetic, not invoices or future costs.
+At least one version-pinned source reference is required by the dormant template;
+this is a deliberately narrow prerequisite, not proof that all SQL is populated.
+
+The controller first requires an idle cron, unchanged inactive roles and schedule,
+and a window outside 02:10–03:30 UTC. It journals the exact original command,
+PATCHes only `serviceDetails.envSpecificDetails.dockerCommand` to the fixed UUID
+command under GNU timeout (600 seconds, then 15-second termination grace), and
+rechecks identity, configuration, deployment and events. PATCH is **not assumed
+save-only**: a new deployment or unexpected event stops forward work and attempts
+restoration. GitHub history also requires this to be the sole dispatch of this dedicated
+workflow across all revisions and outcomes. A fresh runner or source commit
+cannot authorize repetition of its fixed UUID. Even a prior failed/unarmed
+dispatch requires attended reconciliation, never automatic re-dispatch.
+The cron trigger is issued at most once; a lost response is reconciled
+through exact new run events, never another trigger. A successful terminal event
+plus exactly one attributed, single-instance qualification JSON receipt must bind
+the fixed UUID, post-ingestion snapshot, fixed S3 namespace and committed counts.
+A daily receipt, duplicate receipt or `alreadyComplete: true` cannot satisfy this
+new-snapshot exercise. Only the two observed Render start/success wrappers may accompany the exact
+receipt; unknown log strings refuse acceptance and are not retained.
+
+The main controller has a 15-minute limit. Every outcome invokes independent
+command cleanup with a separate two-minute bound, and the workflow runs cleanup
+again in an `always()` step. Cleanup restores only the exact command it installed;
+a foreign command is never overwritten. An uncertain restoration PATCH is never
+repeated: later cleanup performs GET-only reconciliation. Receipts separately
+report `commandRestored`, terminal/unknown run state and overall cleanup status.
+Restoring a command does not cancel an uncertain run. Any unresolved run or
+restoration is an attended operator obligation, not success.
+
+No cloud-side automatic expiry is claimed. If the GitHub runner disappears, the
+temporary command may persist into a future schedule until it is reconciled. The
+fixed qualification UUID prevents repeated completed/failed attempts from making
+new dumps, but an attempt that never started could still run later; restore the
+original command before leaving this operation unattended. Never dispatch again
+or reuse a UUID to bypass an unknown outcome. The workflow issues no deploy POST,
+manual backup credential access, provider calls, SQL replay or trading changes.
+
+The sanitized committed receipt and original command readback establish only
+this independent snapshot. Full referenced-object downloads, packet comparison,
+populated native PITR, restored jobs/tail/readiness and RPO/RTO remain separate
+recovery acceptance steps.
+
 ## Recovery tooling and activation boundary
 
 For local archive reconstruction, run the same binary with no arguments and:

@@ -1,0 +1,50 @@
+{
+  "schemaVersion": 1,
+  "executionApproved": false,
+  "qualificationId": "15b8b58f-1fa2-4c42-8358-240c7ae55af8",
+  "expiresAt": null,
+  "notBeforeSnapshot": null,
+  "roles": {
+    "broker": {
+      "image": null,
+      "platform": null,
+      "deployId": null,
+      "config": null
+    },
+    "api": {
+      "image": null,
+      "platform": null,
+      "deployId": null,
+      "config": null
+    },
+    "console": {
+      "image": null,
+      "platform": null,
+      "deployId": null,
+      "config": null
+    },
+    "authorizer": {
+      "image": null,
+      "platform": null,
+      "deployId": null,
+      "config": null
+    },
+    "backup": {
+      "image": null,
+      "platform": null,
+      "deployId": null,
+      "config": null
+    }
+  },
+  "backupBucket": "aggro-backup-374315430813-us-east-2",
+  "backupPrefix": "database/",
+  "minimumSourceReferences": 1,
+  "budget": {
+    "capCents": 5000,
+    "incrementalMaxCents": null,
+    "ledgerSHA256": null,
+    "pricingVerifiedAt": null,
+    "pricingURL": "https://render.com/pricing",
+    "priorLedgerCents": null
+  }
+}
