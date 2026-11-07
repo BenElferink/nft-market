@@ -25,7 +25,7 @@ export function selectPaths(paths) {
       // Testdata and embedded migrations/openapi/registry must also stay covered.
       if (!path.startsWith('backend/cmd/')) jobs.storefront_go_api = true;
     }
-    if (path.startsWith('apps/web/') || path === 'playwright.go-api.config.ts') {
+    if (path.startsWith('apps/web/') || path === 'playwright.go-api.config.ts' || path === 'playwright.readonly-wallet.config.ts') {
       jobs.storefront_go_api = true;
     }
     // test:integration discovers these under both packages and apps/web, so new

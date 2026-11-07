@@ -56,3 +56,29 @@ closes.
 See [storefront design and interaction](../../docs/storefront-design.md) for shared
 visual tokens, keyboard controls, reduced-motion behavior, and the isolated local
 UI QA harness.
+
+### Read-only wallet/fee browser fixture
+
+`pnpm exec playwright test --config playwright.readonly-wallet.config.ts` runs a
+production-built disposable storefront against the real Go public API handlers
+and a disposable PostgreSQL18 fixture. Set `TEST_DATABASE_URL` to an explicitly
+local `aggro_go_ci` database as required by `backend/internal/testdb`; the harness
+resets only that test database. It requires the repository's pinned Node and Go
+versions. The separate test directory is never collected by the ordinary browser
+suite and has no environment-dependent skips.
+
+Only the copied app receives a synthetic wallet. The production trading status
+provider, false activation flags and null release remain intact. A test-only
+private fee responder returns bounded named summary scenarios; it does **not**
+verify a cryptographic login, compute SQL loyalty, resolve holder evidence, or
+call KMS/provider services. Its `syntheticSession` and
+`cryptographicLoginVerified=false` receipt makes that boundary explicit. All
+proof, quote, chain, transaction and registry requests fail closed and are
+counted; browser cases require zero attempted signing/submission calls.
+
+Coverage includes guest isolation, base/payment-only and synthetic holder prices,
+loading/error/invalid-session recovery, late-response cancellation, wallet/network
+changes, disabled acquisition, keyboard access, both themes and three widths.
+Existing loyalty identity/holder, private transport and activation tests own the
+real handler/cryptographic rules. These local browser results are not deployment,
+real-wallet authentication, private KMS, settlement or stable-credit evidence.

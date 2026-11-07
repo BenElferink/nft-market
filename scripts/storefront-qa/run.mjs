@@ -18,6 +18,12 @@ import http from "node:http";
 import { createQAAPI } from "./fixture.mjs";
 if (process.env.AGGRO_STOREFRONT_QA !== "1")
   throw Error("Explicit AGGRO_STOREFRONT_QA=1 is required.");
+const readonlyAPI = process.env.AGGRO_READONLY_QA_API_URL;
+if (readonlyAPI) {
+  const url = new URL(readonlyAPI);
+  if (url.protocol !== "http:" || url.hostname !== "127.0.0.1" || !url.port || url.pathname !== "/" || url.search || url.hash || url.username || url.password)
+    throw Error("Read-only QA API must be a literal loopback origin.");
+}
 const sourceRoot = fileURLToPath(new URL("../..", import.meta.url));
 const sourcePort = Number(process.env.QA_SOURCE_PORT ?? 44120),
   apiPort = Number(process.env.QA_API_PORT ?? 44121),
@@ -106,7 +112,7 @@ try {
     resolve(web, "src/components/wallet-session.tsx"),
     resolve(web, "src/components/wallet-session.original.tsx"),
   );
-  const walletFixture = resolve(web, "e2e/fixtures/mock-wallet.tsx");
+  const walletFixture = resolve(web, readonlyAPI ? "e2e/fixtures/mock-readonly-wallet.tsx" : "e2e/fixtures/mock-wallet.tsx");
   await writeFile(
     walletFixture,
     (await readFile(walletFixture, "utf8")).replaceAll(
@@ -116,41 +122,43 @@ try {
   );
   await writeFile(
     resolve(web, "src/components/wallet-session.tsx"),
-    '"use client";\nexport * from "../../e2e/fixtures/mock-wallet";\n',
+    `"use client";\nexport * from "../../e2e/fixtures/${readonlyAPI ? "mock-readonly-wallet" : "mock-wallet"}";\n`,
   );
-  await cp(
+  if (!readonlyAPI) await cp(
     resolve(web, "e2e/fixtures/mock-trading.tsx"),
     resolve(web, "src/components/trading-status.tsx"),
   );
-  source = spawn(
-    process.execPath,
-    [resolve(root, "apps/web/e2e/public-api-fixture.mjs")],
-    {
-      cwd: root,
-      env: { ...process.env, PLAYWRIGHT_API_PORT: String(sourcePort) },
-      stdio: "inherit",
-    },
-  );
-  let ready = false;
-  for (let i = 0; i < 100; i++) {
-    if (source.exitCode !== null)
-      throw Error("The read-only fixture API exited before becoming ready.");
-    try {
-      const response = await fetch(`http://127.0.0.1:${sourcePort}/healthz`);
-      if (response.ok) {
-        ready = true;
-        break;
-      }
-    } catch {}
-    await new Promise((resolve) => setTimeout(resolve, 100));
+  if (!readonlyAPI) {
+    source = spawn(
+      process.execPath,
+      [resolve(root, "apps/web/e2e/public-api-fixture.mjs")],
+      {
+        cwd: root,
+        env: { ...process.env, PLAYWRIGHT_API_PORT: String(sourcePort) },
+        stdio: "inherit",
+      },
+    );
+    let ready = false;
+    for (let i = 0; i < 100; i++) {
+      if (source.exitCode !== null)
+        throw Error("The read-only fixture API exited before becoming ready.");
+      try {
+        const response = await fetch(`http://127.0.0.1:${sourcePort}/healthz`);
+        if (response.ok) {
+          ready = true;
+          break;
+        }
+      } catch {}
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    if (!ready) throw Error("The read-only fixture API did not become ready.");
+    api = await createQAAPI({
+      port: apiPort,
+      sourceURL: `http://127.0.0.1:${sourcePort}`,
+    });
   }
-  if (!ready) throw Error("The read-only fixture API did not become ready.");
-  api = await createQAAPI({
-    port: apiPort,
-    sourceURL: `http://127.0.0.1:${sourcePort}`,
-  });
   process.env.NEXT_PUBLIC_NETWORK = "mainnet";
-  process.env.NEXT_PUBLIC_API_URL = `http://127.0.0.1:${apiPort}`;
+  process.env.NEXT_PUBLIC_API_URL = readonlyAPI ?? `http://127.0.0.1:${apiPort}`;
   const require = createRequire(resolve(web, "package.json")),
     next = require("next");
   const dev = process.env.QA_DEV === "1";
@@ -184,7 +192,7 @@ try {
     server.listen(webPort, "127.0.0.1", resolve);
   });
   console.log(
-    `QA snapshot ${root}\nIsolated UI QA app http://127.0.0.1:${webPort}; fixture API http://127.0.0.1:${apiPort}; no real wallet or chain actions.`,
+    `QA snapshot ${root}\nIsolated UI QA app http://127.0.0.1:${webPort}; fixture API ${readonlyAPI ?? `http://127.0.0.1:${apiPort}`}; no real wallet or chain actions.`,
   );
 } catch (error) {
   console.error(error);

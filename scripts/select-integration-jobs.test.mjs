@@ -117,3 +117,7 @@ test('missing or malformed event files still emit full GitHub outputs', () => {
     assert.equal(readFileSync(output, 'utf8'), 'browser_tx_go=true\nstorefront_go_api=true\n'.repeat(2));
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('read-only wallet config selects the existing Go API browser job', () => {
+  assert.deepEqual(selectPaths(['playwright.readonly-wallet.config.ts']), { browser_tx_go: false, storefront_go_api: true });
+});

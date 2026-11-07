@@ -173,10 +173,18 @@ func TestPublicCatalogBrowserQA(t *testing.T) {
 	frontend := fmt.Sprintf("http://127.0.0.1:%d", webPort)
 	c := config.Config{Public: config.Public{Network: "mainnet", NetworkMagic: 764824073, APIOrigin: origin, StorefrontOrigin: frontend}, KupoURL: upstream.URL, OgmiosURL: upstream.URL, AllowedOrigins: map[string]bool{frontend: true}, ADAUSDOverride: "0.5"}
 	s := Server{DB: db, Provider: provider.New(c), Config: c}
+	var readonly *readonlyWalletFixture
+	if os.Getenv("NFT_MARKET_READONLY_WALLET_QA") == "true" {
+		readonly = newReadonlyWalletFixture()
+		s.Authorizer = readonly
+	}
 	handler := s.Handler()
 	var mu sync.RWMutex
 	failures := []string{}
 	wrapped := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if readonly != nil && readonly.control(w, r) {
+			return
+		}
 		if r.URL.Path == "/__fixture/failures" && r.Method == "POST" {
 			var input struct {
 				Paths []string `json:"paths"`
