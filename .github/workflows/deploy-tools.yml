@@ -9,6 +9,10 @@ on:
       - scripts/test_render_blueprint.py
       - scripts/render-delivery.py
       - scripts/test_render_delivery.py
+      - scripts/render-backup-qualification.py
+      - scripts/render-backup-qualification-admission.json
+      - scripts/test_render_backup_qualification.py
+      - .github/workflows/render-backup-qualification.yml
       - scripts/render-broker-qualification.py
       - scripts/test_render_broker_qualification.py
       - scripts/qualify-broker-sql.py
@@ -38,6 +42,10 @@ on:
       - .github/workflows/render-delivery.yml
       - scripts/render-delivery.py
       - scripts/test_render_delivery.py
+      - scripts/render-backup-qualification.py
+      - scripts/render-backup-qualification-admission.json
+      - scripts/test_render_backup_qualification.py
+      - .github/workflows/render-backup-qualification.yml
       - scripts/render-broker-qualification.py
       - scripts/test_render_broker_qualification.py
       - scripts/qualify-broker-sql.py
