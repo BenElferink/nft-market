@@ -271,7 +271,15 @@ class Delivery:
         if deploy_id:
             require(identifier == deploy_id, 'newer_deploy')
         detail = self.api('GET', self.path(role, '/deploys/' + identifier))
-        require(detail['id'] == identifier and detail['image']['ref'] == image, 'deploy_identity')
+        require(detail['id'] == identifier, 'deploy_identity')
+        reference = detail['image'].get('ref')
+        if role == 'backup' and reference == '':
+            # Render cron deploys omit ref. Bind the configured digest via the
+            # service and still verify the resolved platform below on every poll.
+            service = self.api('GET', self.path(role))
+            require(service['id'] == ROLES[role][0] and service['imagePath'] == image, 'deploy_identity')
+        else:
+            require(reference == image, 'deploy_identity')
         sha = detail['image'].get('sha')
         if sha is None or sha == '':
             # Render may not have resolved the image during an early poll.
