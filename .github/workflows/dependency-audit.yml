@@ -47,10 +47,8 @@ jobs:
           node-version-file: package.json
           package-manager-cache: false
       - run: pnpm audit --prod
-      # No patched braces version exists. Its only remaining path is the Next
-      # lint plugin's trusted rootDir settings, outside the application runtime.
-      # Production remains unexcepted above; all other tooling advisories fail.
+      # Both production and full tooling audits have no advisory exceptions.
       # Do not use pnpm --ignore: it writes a workspace-wide manifest exception.
-      # Rationale/recheck instructions: docs/dependency-advisories.md.
+      # Audit policy: docs/dependency-advisories.md.
       - run: node --test scripts/audit-tooling.test.mjs
       - run: node scripts/audit-tooling.mjs
