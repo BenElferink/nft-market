@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/service/kms"
@@ -169,6 +170,9 @@ func runRenderBroker(ctx, startup context.Context, db *store.DB, c config.Config
 	if c.BrokerMode == config.BrokerStandby {
 		return runRenderStandbyBroker(ctx, db, c)
 	}
+	if c.BrokerMode == config.BrokerRequests {
+		return runRenderRequestBroker(ctx, db, c)
+	}
 	newProvider := func(workload string) *provider.Client {
 		p := provider.New(c)
 		p.Workload = workload
@@ -260,6 +264,14 @@ func renderStandbyHandler() http.Handler {
 	return serviceauth.Allow(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Cache-Control", "no-store")
+		// Operation callers use the broker wire-error contract, not the health
+		// payload. Standby must remain unavailable without becoming a malformed
+		// upstream response in the API (including live asset-owner reads).
+		if strings.HasPrefix(r.URL.Path, "/v1/") {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_ = json.NewEncoder(w).Encode(map[string]string{"code": "admission-unavailable"})
+			return
+		}
 		live := r.Method == http.MethodGet && r.URL.Path == "/health/live" && r.URL.RawQuery == ""
 		status := http.StatusServiceUnavailable
 		if live {

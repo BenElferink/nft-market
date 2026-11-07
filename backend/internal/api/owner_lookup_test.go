@@ -16,6 +16,7 @@ import (
 	"github.com/benelferink/nft-market/backend/internal/config"
 	"github.com/benelferink/nft-market/backend/internal/provider"
 	"github.com/benelferink/nft-market/backend/internal/store"
+	"github.com/blinklabs-io/gouroboros/ledger/common"
 	"github.com/coder/websocket"
 	"github.com/fxamacker/cbor/v2"
 )
@@ -36,6 +37,8 @@ func TestOwnerReadSkipsUnneededDatumAndReferenceScriptRequests(t *testing.T) {
 	}
 	var richRequests atomic.Int32
 	var venueOutput atomic.Bool
+	var returnedAddress atomic.Value
+	returnedAddress.Store(wallet)
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.URL.Path == "/checkpoints":
@@ -52,7 +55,7 @@ func TestOwnerReadSkipsUnneededDatumAndReferenceScriptRequests(t *testing.T) {
 			}
 			// An unrelated inline datum and reference script must not be fetched
 			// to display the wallet owner. Those upstreams are deliberately down.
-			fmt.Fprintf(w, `[{"transaction_id":%q,"output_index":0,"address":%q,"value":{"coins":2000000,"assets":{%q:1}},"datum_hash":%q,"datum_type":"inline","script_hash":%q}]`, hash, wallet, unit[:56]+"."+unit[56:], hash, strings.Repeat("e", 56))
+			fmt.Fprintf(w, `[{"transaction_id":%q,"output_index":0,"address":%q,"value":{"coins":2000000,"assets":{%q:1}},"datum_hash":%q,"datum_type":"inline","script_hash":%q}]`, hash, returnedAddress.Load().(string), unit[:56]+"."+unit[56:], hash, strings.Repeat("e", 56))
 		case strings.HasPrefix(r.URL.Path, "/datums/") || strings.HasPrefix(r.URL.Path, "/scripts/"):
 			richRequests.Add(1)
 			w.WriteHeader(503)
@@ -91,6 +94,35 @@ func TestOwnerReadSkipsUnneededDatumAndReferenceScriptRequests(t *testing.T) {
 	owner := value.(store.Document)
 	if owner["address"] != wallet || owner["stakeAddress"] != cardano.Stake(wallet) || richRequests.Load() != 0 {
 		t.Fatalf("owner read hydrated unrelated output data: owner=%v richRequests=%d", owner, richRequests.Load())
+	}
+	// A verified payment-only holder is a successful owner lookup with no
+	// stake credential. An unrecognized script is not a wallet owner.
+	enterprise, err := cardano.FromKeys(strings.Repeat("c", 56), "", "mainnet")
+	if err != nil {
+		t.Fatal(err)
+	}
+	script, err := common.NewAddressFromParts(common.AddressTypeScriptNone, cardano.NetworkID("mainnet"), key, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, address string
+		want          any
+	}{
+		{"enterprise", enterprise, enterprise},
+		{"unknown-script", script.String(), nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			returnedAddress.Store(tc.address)
+			value, err := s.owner(r)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := value.(store.Document)
+			if got["address"] != tc.want || got["stakeAddress"] != nil || richRequests.Load() != 0 {
+				t.Fatalf("payment-only/undecodable script owner fabricated: %v", got)
+			}
+		})
 	}
 	// Raw reads must retain a known venue's embedded seller datum and never
 	// present the locking script as the owner.

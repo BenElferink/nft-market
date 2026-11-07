@@ -67,7 +67,9 @@ The initial Blueprint sets `BROKER_MODE=standby`. This mode starts the restricte
 SQL connection, SQL observer and private mTLS listener, but does not construct
 provider clients, open archive storage or run background jobs or ingestion.
 Authenticated `GET /health/live` identifies standby mode; readiness and provider
-operations return HTTP 503. Unauthenticated or wrong-role peers remain denied.
+operations return HTTP 503. Named operations use the normal broker
+`admission-unavailable` wire error; health retains its mode/ready response.
+Unauthenticated or wrong-role peers remain denied.
 This permits foundation qualification without claiming application readiness.
 It does not authorize routing production traffic to the incomplete backend.
 
@@ -79,6 +81,36 @@ the verified target configuration. Never mark qualification flags true merely
 to start a service. Switching back to standby stops provider-dependent service
 and ingestion after the prior revision drains; it does not prove remote session
 retirement or undo previously committed projections.
+
+### Owner reads before ingestion
+
+`BROKER_MODE=requests` is an explicit non-ingesting broker composition. It starts
+only the existing restricted SQL pool, SQL observer and authenticated named
+provider operations. It does not construct chain engines, Adder, evidence
+archive clients, AWS clients or workers. It requires `HISTORY_SOURCE=adder`,
+`MARKET_IS_LIVE=false`, configured Ogmios/Kupo endpoints and the normal durable
+provider admission. It does not waive the native qualification flags for any
+future `active` mode or direct chain-source construction.
+
+Asset-owner reads still verify the provider network/checkpoint before querying
+the live unspent outputs; they can fail on admission, provider outage or identity
+mismatch. An enterprise/Byron holder can have an address with no stake address.
+An undecodable script holder is unknown. The storefront labels a historical
+fallback as **Indexed seller**, never as a verified current owner. Trading and
+submission remain disabled; no owner read is permission to sign or trade.
+
+Request-mode health liveness identifies `mode=requests`. Readiness remains HTTP
+503 with `ready=false`: it does not pretend that an idle SQL listener proves
+provider readiness, and health polling does not consume provider quota. Qualify
+the actual public owner operation separately with the approved provider budget.
+The existing delivery guard still requires persistent `standby`; installing this
+code alone neither changes that guard nor configures or enables the mode. A
+separately reviewed GitHub-delivered configuration transition must bind the exact
+image, unchanged private identities, provider endpoints/credential destinations,
+Free-plan budget and mode-specific verification. Keep the ingestion qualification
+flags false and do not switch to `active` merely to repair owner display. After
+native read verification, record that evidence separately from ingestion or
+trading readiness.
 
 For a bounded experiment that leaves the persistent broker in standby, see
 [timed broker qualification](render-broker-qualification.md). Its GitHub-only

@@ -23,7 +23,10 @@ import (
 	"time"
 
 	"github.com/benelferink/nft-market/backend/baseline"
+	"github.com/benelferink/nft-market/backend/internal/api"
+	"github.com/benelferink/nft-market/backend/internal/broker"
 	"github.com/benelferink/nft-market/backend/internal/config"
+	"github.com/benelferink/nft-market/backend/internal/provider"
 	"github.com/benelferink/nft-market/backend/internal/serviceauth"
 	"github.com/benelferink/nft-market/backend/internal/store"
 	"github.com/benelferink/nft-market/backend/internal/testdb"
@@ -54,7 +57,7 @@ func standbyCertificates(t *testing.T) func(serviceauth.Role) serviceauth.Creden
 			t.Fatal(err)
 		}
 		uri, _ := url.Parse(role.URI())
-		cert := &x509.Certificate{SerialNumber: big.NewInt(2), NotBefore: time.Now().Add(-time.Minute), NotAfter: time.Now().Add(time.Hour), DNSNames: []string{"broker.internal"}, URIs: []*url.URL{uri}, KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth, x509.ExtKeyUsageClientAuth}}
+		cert := &x509.Certificate{SerialNumber: big.NewInt(2), NotBefore: time.Now().Add(-time.Minute), NotAfter: time.Now().Add(time.Hour), DNSNames: []string{"broker.internal"}, IPAddresses: []net.IP{net.ParseIP("127.0.0.1")}, URIs: []*url.URL{uri}, KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth, x509.ExtKeyUsageClientAuth}}
 		der, err := x509.CreateCertificate(rand.Reader, cert, ca, pub, key)
 		if err != nil {
 			t.Fatal(err)
@@ -95,6 +98,13 @@ func checkStandbyResponse(t *testing.T, client *http.Client, origin, method, pat
 		t.Fatal(err)
 	}
 	defer resp.Body.Close()
+	if strings.HasPrefix(path, "/v1/") {
+		raw, err := io.ReadAll(resp.Body)
+		if err != nil || resp.StatusCode != status || string(raw) != "{\"code\":\"admission-unavailable\"}\n" || resp.Header.Get("Cache-Control") != "no-store" {
+			t.Fatalf("%s %s: status=%d body=%q err=%v", method, path, resp.StatusCode, raw, err)
+		}
+		return
+	}
 	var result struct {
 		OK    bool   `json:"ok"`
 		Ready bool   `json:"ready"`
@@ -262,5 +272,39 @@ func TestRenderStandbyRuntimeRejectsActiveTrading(t *testing.T) {
 	err := runRenderStandbyBroker(context.Background(), nil, config.Config{BrokerMode: config.BrokerStandby, HistorySource: "adder", Activation: config.Activation{MarketIsLive: true}})
 	if err == nil {
 		t.Fatal("live standby admitted")
+	}
+}
+
+// Exercise the real strict decoder, not a fake Remote returning the expected
+// error. A standby health payload used to fail decoding before this sentinel.
+func TestRenderStandbyOwnerLookupPreservesUnavailable(t *testing.T) {
+	credentials := standbyCertificates(t)
+	server, err := renderPrivateHTTP("", renderStandbyHandler(), credentials(serviceauth.Broker))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewUnstartedServer(server.Handler)
+	ts.TLS = server.TLSConfig
+	ts.StartTLS()
+	defer ts.Close()
+	remote, err := broker.NewClient(ts.URL, credentials(serviceauth.API))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer remote.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if err := remote.Verify(provider.WithPublicBudget(ctx), nil); !errors.Is(err, provider.ErrAdmissionUnavailable) {
+		t.Fatalf("standby error lost its typed unavailable contract: %v", err)
+	}
+	cfg := config.Config{Public: config.Public{Network: "mainnet"}}
+	upstream := provider.New(cfg)
+	upstream.Remote = remote
+	public := (&api.Server{Config: cfg, Provider: upstream}).Handler()
+	req := httptest.NewRequest(http.MethodGet, "/assets/cardano/"+strings.Repeat("a", 56)+"01/owner", nil).WithContext(ctx)
+	response := httptest.NewRecorder()
+	public.ServeHTTP(response, req)
+	if response.Code != http.StatusServiceUnavailable || response.Body.String() != "{\"error\":\"Service temporarily unavailable.\"}\n" || response.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("owner must remain unavailable, never a fabricated/null successful holder: status=%d body=%q", response.Code, response.Body.String())
 	}
 }
