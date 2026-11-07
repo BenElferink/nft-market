@@ -67,6 +67,9 @@ func apply(t *testing.T, c *pgx.Conn) {
 	if err != nil || !installed {
 		t.Fatalf("baseline install: %v %v", installed, err)
 	}
+	if _, err := baseline.ApplyProviderRecoveryUpgrade(context.Background(), c); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestPostgreSQL18FreshIdentityAndReset(t *testing.T) {

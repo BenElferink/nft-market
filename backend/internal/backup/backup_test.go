@@ -134,6 +134,9 @@ func TestPostgreSQL18SnapshotBackupAndRestore(t *testing.T) {
 	if _, e = baseline.Apply(ctx, owner); e != nil {
 		t.Fatal(e)
 	}
+	if _, err := baseline.ApplyProviderRecoveryUpgrade(ctx, owner); err != nil {
+		t.Fatal(err)
+	}
 	password := "backup_fixture_password_0123456789_ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 	if e = baseline.ProvisionLogin(ctx, owner, "aggro_render_backup", password); e != nil {
 		t.Fatal(e)
@@ -226,6 +229,24 @@ func TestPostgreSQL18SnapshotBackupAndRestore(t *testing.T) {
 	}
 	if e = restored.QueryRow(ctx, `SELECT identity FROM operations.database_identity`).Scan(&identity); e != nil || identity != baseline.Identity {
 		t.Fatal("restored schema identity missing", e)
+	}
+	// The immutable base checksum alone is insufficient: the forward receipt and
+	// exact replacement body must survive the same real dump/restore snapshot.
+	var upgrade, artifact, sourceBody, restoredBody string
+	if e = restored.QueryRow(ctx, `SELECT id,artifact_sha256 FROM operations.forward_upgrades`).Scan(&upgrade, &artifact); e != nil || upgrade != baseline.ProviderRecoveryUpgrade || artifact != baseline.ProviderRecoveryUpgradeSHA256() {
+		t.Fatal("restored forward receipt differs", e)
+	}
+	const recoveryFunction = "operations.provider_ogmios_session_admit(text,text,text,text,text,smallint,bigint,integer,integer,integer)"
+	if e = owner.QueryRow(ctx, `SELECT prosrc FROM pg_proc WHERE oid=$1::regprocedure`, recoveryFunction).Scan(&sourceBody); e != nil {
+		t.Fatal(e)
+	}
+	if e = restored.QueryRow(ctx, `SELECT prosrc FROM pg_proc WHERE oid=$1::regprocedure`, recoveryFunction).Scan(&restoredBody); e != nil || sourceBody != restoredBody {
+		t.Fatal("restored recovery function differs", e)
+	}
+	// --no-privileges deliberately leaves grants uninstalled; no runtime-ready
+	// claim is permitted until the separate restore capability stage reapplies them.
+	if e = baseline.VerifyForwardUpgrade(ctx, restored); e == nil {
+		t.Fatal("restore without restricted grants admitted")
 	}
 	// Failed uploads cannot produce complete receipts or retention proof.
 	_, _ = owner.Exec(ctx, `UPDATE operations.backup_runs SET started_at=started_at-interval '1 day' WHERE id=$1`, result.ID)
