@@ -454,8 +454,8 @@ selectors exclude only receipt policies derived from the current approved key
 and reviewed [key history](../backend/registry/fee-authorization-history.json);
 ordinary wallet value accounting and return keep those assets. Before rotating
 an approved fee key, archive the previous key under its network in that reviewed
-file so old receipts remain classified. No production key is invented while
-release manifests are null.
+file so old receipts remain classified. Synthetic fixture keys must never become
+production receipt identities.
 
 V1 buys consume qualifying holder evidence as ordinary wallet inputs and return
 the complete assets to verified active change. Those input keys require actual

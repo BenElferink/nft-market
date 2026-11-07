@@ -90,8 +90,11 @@ Submission sends the original unsigned CBOR and wallet witnesses to Go. Go accep
 
 ## Verification before enabling trading
 
-Keep contract releases null and the market disabled until the operator approves
-the immutable release and activation sequence. Require exact-source security
+Keep each canonical release null until the operator approves its immutable
+manifest. Freezing that pin permits rebuilding its consumers; runtime manifest
+installation, registry initialization, signing and trading activation remain
+separate operator gates. Keep `MARKET_IS_LIVE=false` during pin preparation,
+rebuilds and runtime installation. Require exact-source security
 coverage, compatible schema/images, verified backup restoration and HTTPS, and
 operator-reviewed wallet lifecycle and owner-authorized write checks. Local
 fixtures and unsigned evaluation do not prove ledger settlement. Review and test
