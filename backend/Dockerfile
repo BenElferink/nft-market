@@ -57,6 +57,7 @@ COPY --from=adder-build /aggro-adder /app/aggro-adder
 COPY --from=console-assets /src/apps/console/dist /app/console
 COPY --chmod=0555 deploy/render/entrypoint.sh /app/entrypoint
 COPY --chmod=0555 scripts/render-broker-qualification-remote.sh /app/qualify-broker
+COPY --chmod=0555 scripts/render-broker-backfill-remote.sh /app/backfill-broker
 ENV RUNTIME_PLATFORM=render DATABASE_CONNECTION_MODE=render-private-tls \
     MARKET_IS_LIVE=false ADDER_BRIDGE_PATH=/app/aggro-adder \
     CONSOLE_ASSET_DIR=/app/console HOME=/home/aggro
