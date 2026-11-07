@@ -9,11 +9,11 @@ func (db *DB) ResolveAssets(ctx context.Context, units []string) (Document, erro
 	if err != nil {
 		return nil, err
 	}
-	asks, err := db.Documents(ctx, `SELECT DISTINCT ON (unit) body FROM market_listing_assets WHERE chain='cardano' AND unit=ANY($1::text[]) ORDER BY unit,`+listingPriceRankSQL+`,price_num,id`, units)
+	asks, err := db.Documents(ctx, `SELECT DISTINCT ON (unit) body FROM (SELECT f.* FROM market_listing_assets f LEFT JOIN assets a ON a.chain=f.chain AND a.unit=f.unit WHERE f.chain='cardano' AND f.unit=ANY($1::text[]) AND `+catalogueResolvableCardSQL+`) eligible ORDER BY unit,`+listingPriceRankSQL+`,price_num,id`, units)
 	if err != nil {
 		return nil, err
 	}
-	sales, err := db.Documents(ctx, `SELECT DISTINCT ON (unit) body FROM market_sale_assets WHERE chain='cardano' AND unit=ANY($1::text[]) ORDER BY unit,sold_at_ms DESC,id`, units)
+	sales, err := db.Documents(ctx, `SELECT DISTINCT ON (unit) body FROM (SELECT f.* FROM market_sale_assets f LEFT JOIN assets a ON a.chain=f.chain AND a.unit=f.unit WHERE f.chain='cardano' AND f.unit=ANY($1::text[]) AND `+catalogueResolvableCardSQL+`) eligible ORDER BY unit,sold_at_ms DESC,id`, units)
 	if err != nil {
 		return nil, err
 	}
@@ -41,7 +41,7 @@ func (db *DB) ResolveAssets(ctx context.Context, units []string) (Document, erro
 			if ref, ok := listing["asset"].(map[string]any); ok && MarketOrderDocument(listing) == nil {
 				ref["quantity"] = a["quantity"]
 			}
-		} else if listing == nil && a != nil {
+		} else if listing == nil && catalogueNFT(unit, a) {
 			listing = Stub(a)
 		} else if listing == nil && bySale[unit] != nil {
 			sale := bySale[unit]
