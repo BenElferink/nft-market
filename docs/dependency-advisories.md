@@ -18,3 +18,11 @@ GHSA-vfj7-8cjw-p6xm, was removed after GitHub
 because it was not practically exploitable. No dependency upgrade or glob API
 substitution is required for that withdrawal. If the advisory is reported again,
 the tooling gate fails rather than restoring the exception.
+
+The scoped `@typescript-eslint/typescript-estree>minimatch` override selects
+`11.0.1` for [GHSA-g3hv-75wg-m249](https://github.com/isaacs/minimatch/security/advisories/GHSA-g3hv-75wg-m249).
+The parser's upstream range still selects affected 10.x versions. Its consumer
+uses `minimatch(filePath, pattern, { dot: true })` for default-project admission;
+keep matching and typed-parser admission/rejection checks when updating this
+boundary. Other minimatch consumers retain their own compatible major versions.
+Remove this override once the parser directly requires a patched release.

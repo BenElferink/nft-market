@@ -90,6 +90,11 @@ application; verify its actual state and publication metadata separately.
 
 `backend.yml` runs the backend race suite against the fresh PostgreSQL 18.4
 baseline and a separate PostgreSQL 18.4 job for restricted Render identities.
+The race job runs `go test -race -count=1 -p 1 -timeout=20m ./...` within a
+45-minute job limit. All package tests remain enabled. Packages run serially
+because their shared fresh-schema fixture lock otherwise consumes package
+timeouts while other packages own the database; individual fixture and setup
+bounds remain unchanged.
 The new job installs matching PG18 dump/restore clients and creates separate
 loopback `aggro_baseline_ci`, `aggro_backup_ci` and `aggro_object_ci` databases.
 It runs the baseline's actual restricted-login callers, non-superuser owner
@@ -178,6 +183,30 @@ routes on demand through the dev server. It stays on one worker because media,
 outage and pagination tests mutate a shared fixture. Large-catalog test setup
 waits for the observable 100-row fixture after Next's collection cache revalidates;
 it does not disable that cache or relax the expected row count.
+
+Default discovery excludes only the named private-harness suites below. The
+collection regression checks both the default CLI alias and each dedicated
+configuration without starting servers. These suites are not covered by the
+default fixture job; run their explicit configurations when their flows change:
+
+| Suites | Explicit Playwright configuration / prerequisite |
+| --- | --- |
+| Foreign venues | `playwright.venues.config.ts`; Go and disposable PostgreSQL |
+| Native venues and complete Value | `playwright.native-venues.config.ts`; isolated mock-wallet app |
+| Composed venues | `playwright.composed-venues.config.ts`; isolated composition app |
+| Staged venues | `playwright.staged-venues.config.ts`; isolated staged-operation app |
+| Storefront experience | `playwright.storefront-qa.config.ts`; isolated storefront snapshot |
+| Market reference | `scripts/storefront-qa/market-reference.config.mjs`; separately started snapshot from `scripts/storefront-qa/run.mjs` |
+
+Run `pnpm exec playwright test --config <configuration>` for the named harness.
+The holder-benefits spec still explicitly skips without `AGGRO_HOLDER_QA_URL`;
+its connected app and `/__holder-qa` fixture are not provisioned by the default
+job. Its presence in discovery is not connected-holder acceptance evidence.
+
+The fixture CI job uses line output and an HTML report, stops after five failed
+tests, and attempts artifact upload on failure or cancellation. This preserves
+actionable failures instead of spending the whole job retrying incompatible
+suites. A stopped run does not qualify its unrun cases.
 
 Chromium jobs install only Playwright's headless shell and its system dependencies.
 Browser and Go/API reports are retained on failure. Fixture and unavailable-API

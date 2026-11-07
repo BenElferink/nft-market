@@ -257,10 +257,9 @@ test.describe("chrome geometry", () => {
       colors.accentInk,
     );
     await expect(page.getByTestId("listing-card").filter({ hasText: "Alpha" }).getByRole("button", { name: "Buy", exact: true })).toHaveCSS("color", colors.accentInk);
-    await expect(page.getByRole("contentinfo").getByTestId("pro-tag")).toHaveCSS(
-      "color",
-      colors.accent,
-    );
+    const pro = page.getByRole("contentinfo").getByTestId("pro-tag");
+    await expect(pro).toHaveCSS("color", colors.foreground);
+    expect(await pro.evaluate(element => getComputedStyle(element, "::before").backgroundColor)).toBe(colors.accent);
   });
 
   test("reduced motion keeps the ambient field static", async ({ page }) => {

@@ -30,14 +30,16 @@ func (db *DB) ActivityEscrow(ctx context.Context, id string) (Document, error) {
 	return db.Document(ctx, `SELECT body FROM offers WHERE chain='cardano' AND id=$1 AND body->>'marketProfile'='cnft-v3-exchanger'`, id)
 }
 
-// The canonical profile prefix and keyset cursor are a bounded range over the
-// offers primary key (chain,id). No full history, JSON or source-asset scan.
+// Keep the default-collation primary-key range and keyset cursor. The next
+// alphabetic prefix is an upper bound under both C and en_US.utf8; a punctuation
+// sentinel (":" -> ";") is not. The exact byte-prefix predicate excludes
+// neighboring profile names within that range without a collation/index change.
 func (db *DB) ActivityEscrowCandidates(ctx context.Context, cursor string) ([]Document, string, bool, error) {
 	after, e := activityEscrowCursor(cursor)
 	if e != nil {
 		return nil, "", false, e
 	}
-	rows, e := db.Documents(ctx, `SELECT body FROM offers WHERE chain='cardano' AND id>=$1 AND id<$2 AND id>$3 ORDER BY id LIMIT $4`, "cnft-v3-exchanger:", "cnft-v3-exchanger;", after, ActivityEscrowPageSize+1)
+	rows, e := db.Documents(ctx, `SELECT body FROM offers WHERE chain='cardano' AND id>=$1 AND id<$2 AND id>$3 AND starts_with(id,$1) ORDER BY id LIMIT $4`, "cnft-v3-exchanger:", "cnft-v3-exchanges", after, ActivityEscrowPageSize+1)
 	if e != nil {
 		return nil, "", false, e
 	}

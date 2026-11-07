@@ -112,11 +112,14 @@ jobs:
       - uses: ./.github/actions/setup-pnpm
       - name: Install Chromium
         run: pnpm exec playwright install --with-deps --only-shell chromium
-      - run: pnpm test:e2e
+      - name: Verify browser suite routing without starting servers
+        run: node --test scripts/browser-suite-routing.test.mjs
+      - run: pnpm test:e2e --max-failures=5 --reporter=line,html
         env:
           CI: true
+          PLAYWRIGHT_HTML_OPEN: never
       - name: Upload Playwright report
-        if: failure()
+        if: ${{ failure() || cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: playwright-fixture-api
