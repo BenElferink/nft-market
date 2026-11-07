@@ -29,10 +29,14 @@ func main() {
 	}
 }
 func run() error {
-	if len(os.Args) != 1 {
-		return errors.New("dbbackup takes no arguments")
+	qualificationID, err := qualificationArgument(os.Args[1:])
+	if err != nil {
+		return err
 	}
 	if os.Getenv("BACKUP_RESTORE_LOCATOR_FILE") != "" {
+		if qualificationID != "" {
+			return errors.New("qualification cannot reconstruct a backup")
+		}
 		return reconstruct()
 	}
 	cfg, err := config.LoadForWorkload("backup")
@@ -100,7 +104,7 @@ func run() error {
 		return source.VerifyMetadata(ctx, l)
 	}
 
-	result, err := backup.Run(ctx, db.Pool, objects, backup.Options{Bucket: bucket, Prefix: prefix, MaxBytes: maxBytes, Dump: backup.PGDump("/usr/lib/postgresql/18/bin/pg_dump"), VerifyReference: verify})
+	result, err := backup.Run(ctx, db.Pool, objects, backup.Options{QualificationID: qualificationID, Bucket: bucket, Prefix: prefix, MaxBytes: maxBytes, Dump: backup.PGDump("/usr/lib/postgresql/18/bin/pg_dump"), VerifyReference: verify})
 	if err != nil {
 		return err
 	}
@@ -156,4 +160,19 @@ func reconstruct() error {
 	}
 	fmt.Fprintln(os.Stdout, "verified SQL archive reconstructed; no database was modified")
 	return nil
+}
+
+// The default daily invocation remains argument-free. No arbitrary flags, UUID
+// aliases, positional IDs, or generic force mode are accepted.
+func qualificationArgument(args []string) (string, error) {
+	if len(args) == 0 {
+		return "", nil
+	}
+	if len(args) != 2 || args[0] != "--qualification" {
+		return "", errors.New("expected --qualification UUID or no arguments")
+	}
+	if err := backup.ValidateQualificationID(args[1]); err != nil {
+		return "", err
+	}
+	return args[1], nil
 }

@@ -36,9 +36,10 @@ archive size while the verified spool is copied into the new operator output.
 
 ## Snapshot and receipt semantics
 
-A database advisory lock serializes attempts. A completed backup for the current
-UTC day returns its existing immutable receipt. A failed attempt can retry with
-a new ID. The job uses PostgreSQL 18's exported repeatable-read snapshot for both
+A database advisory lock serializes attempts. A completed daily backup for the current
+UTC day and configured bucket/prefix returns its existing immutable receipt. A
+failed daily attempt can retry with a new ID. Named qualification backups use a
+separate namespace and never satisfy this daily lookup. The job uses PostgreSQL 18's exported repeatable-read snapshot for both
 `pg_dump --format=custom` and the exact media/archive version references. Source
 writes after snapshot export cannot change either side of that restore point.
 The image must contain `/usr/lib/postgresql/18/bin/pg_dump` and `pg_restore`; a
@@ -58,6 +59,10 @@ recent seven successful daily restore points are:
 SELECT id, started_at, completed_at, bucket, object_key, version_id, sha256, size_bytes
 FROM operations.backup_runs
 WHERE state = 'complete'
+  AND bucket = :'backup_bucket'
+  AND object_key = :'backup_prefix'
+      || to_char(started_at AT TIME ZONE 'UTC', 'YYYY-MM-DD')
+      || '/' || id::text || '/manifest.json'
 ORDER BY started_at DESC, id DESC
 LIMIT 7;
 ```
@@ -69,6 +74,49 @@ is permitted. This conservatively preserves current SQL references, the native
 seven-day PITR window and every retained independent dump. Future garbage
 collection must prove reachability across all three before deletion; until that
 proof exists, collection fails closed. Retention is not a storage-cost cap.
+
+## Named qualification snapshots
+
+For an explicitly reviewed post-ingestion recovery snapshot, the same backup
+workload supports exactly:
+
+```text
+/app/entrypoint backup --qualification <canonical-nonzero-UUID>
+```
+
+The UUID must use lowercase hexadecimal and the standard hyphenated form. It
+names one attempt, not a force flag. The command retains the same restricted
+backup database login, AWS identity, two-connection cap, advisory lock, exported
+snapshot, byte/deadline bounds, source-reference validation and retention rules.
+Do not run it on an API/broker workload or move backup credentials there.
+
+The SQL receipt uses the supplied UUID and the manifest lives under
+`<BACKUP_PREFIX>qualification/<UUID>/manifest.json`. A completed repeated UUID
+returns `alreadyComplete: true` only after authenticating that exact manifest,
+its database/schema/ID and its complete SQL version-pin set. A pending or failed
+UUID, a daily UUID collision, a different bucket/prefix, a changed manifest or
+missing/extra/changed pin fails without another dump. A failed/uncertain attempt
+needs investigation; generating a new UUID is a separately reviewed new attempt.
+Orphan versions remain retained. The no-argument command keeps its original
+three-field JSON receipt and daily retry semantics.
+
+A successful qualification receipt adds `qualification` with `snapshotAt`,
+`chunks`, `sourceReferences` and the unique committed `pins` count to the existing
+`id`, exact `manifest` locator and `alreadyComplete` fields. These are emitted
+only after SQL receipt commit and pin verification. The timestamp identifies the
+exported snapshot, not the later download/packet collection. The receipt does not
+prove full object-byte availability or target recovery: reconstruct the exact
+manifest/chunks, validate referenced versions, restore privately, and compare the
+restored business-state packet separately. Qualification receipts cannot count
+as daily scheduled evidence; the query above excludes their namespace, and seven
+scheduled successes still require seven attributed scheduler observations.
+
+This runtime mode neither changes the cron configuration nor triggers a run. A
+separate reviewed GitHub operation must bind the actual image/service, authorize
+the snapshot's compute/storage cost and account for restoration of any temporary
+command change. The Render cron trigger has no per-run command argument and can
+cancel an active run; do not treat it as an unguarded invocation mechanism. No
+provider, signing, ingestion or trading activation is part of this mode.
 
 ## Recovery tooling and activation boundary
 
