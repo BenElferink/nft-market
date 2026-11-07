@@ -136,6 +136,8 @@ test("catalog leaderboard filters stay local, clear, and retain canonical keyboa
   await expect(drawer.getByRole("radio", { name: "24h", exact: true })).toBeChecked();
   await expect(drawer.getByRole("button", { name: "Clear", exact: true })).toBeDisabled();
   await page.keyboard.press("Escape");
+  await expect(drawer).toBeHidden();
+  await expect(desk.getByTestId("top-collections-filters-open")).toBeFocused();
   await expect(desk).toContainText("last 24 hours");
   const row = desk.getByTestId("collection-row").first();
   await row.focus();
