@@ -62,6 +62,7 @@ type followStream interface {
 
 var errUpstreamUnavailable = errors.New("upstream unavailable")
 var errIntersectionUnavailable = errors.New("native intersection unavailable")
+var errResourceExhausted = errors.New("upstream resource exhausted")
 
 // An explicit history/intersection rejection is not a transient outage. Keep
 // only a fixed category: provider messages may contain URLs or credentials.
@@ -69,11 +70,20 @@ func followTipFailure(err error) error {
 	if connect.CodeOf(err) == connect.CodeNotFound {
 		return errIntersectionUnavailable
 	}
+	return requestFailure(err)
+}
+
+func requestFailure(err error) error {
+	if connect.CodeOf(err) == connect.CodeResourceExhausted {
+		return errResourceExhausted
+	}
 	return errUpstreamUnavailable
 }
 
 func pipelineFailure(err error) Frame {
 	switch {
+	case errors.Is(err, errResourceExhausted):
+		return Frame{Error: "resource-exhausted"}
 	case errors.Is(err, errIntersectionUnavailable):
 		return Frame{Error: "intersection-unavailable"}
 	case errors.Is(err, errUpstreamUnavailable):
@@ -267,10 +277,10 @@ func Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 					return (&net.Dialer{Timeout: 2 * time.Second}).DialContext(ctx, network, address)
 				}
 			}
-			client = sdk.NewClient(sdk.WithBaseUrl(q.URL), sdk.WithHeaders(headers), sdk.WithHttpClient(&http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return errors.New("redirect denied") }}), sdk.WithConnectOptions(connect.WithReadMaxBytes(MaxNativeBytes+65536)))
+			client = sdk.NewClient(sdk.WithBaseUrl(q.URL), sdk.WithHeaders(headers), sdk.WithHttpClient(&http.Client{Transport: noReplayTransport{base: transport}, CheckRedirect: func(*http.Request, []*http.Request) error { return errors.New("redirect denied") }}), sdk.WithConnectOptions(connect.WithReadMaxBytes(MaxNativeBytes+65536)))
 			r, err := client.ReadGenesisWithContext(ctx, connect.NewRequest(&querypb.ReadGenesisRequest{}))
 			if err != nil {
-				f = Frame{Error: "unavailable"}
+				f = pipelineFailure(requestFailure(err))
 			} else if r.Msg.GetCardano() == nil || r.Msg.GetCardano().GetNetworkMagic() != q.Magic {
 				f = Frame{Error: "network-mismatch"}
 			} else {

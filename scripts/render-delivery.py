@@ -90,6 +90,8 @@ def request(method, url, token=None, body=None, expected=200, allow_missing=Fals
             require(response.status == expected or (not exact_status and method == 'POST' and response.status in (201, 202)), 'http_status')
             raw = response.read(2 * 1024 * 1024 + 1)
             require(len(raw) <= 2 * 1024 * 1024, 'http_response_limit')
+            if response.status == 204 and raw == b'':
+                return None
             return strict_json(raw)
     except urllib.error.HTTPError as exc:
         try:
@@ -220,7 +222,7 @@ class Delivery:
         self.platform = platform
         self.root = Path(directory)
         self.root.mkdir(mode=0o700, parents=True, exist_ok=False)
-        self.api = api or (lambda method, path, body=None: request(method, 'https://api.render.com/v1' + path, os.environ['RENDER_API_KEY'], body))
+        self.api = api or (lambda method, path, body=None: request(method, 'https://api.render.com/v1' + path, os.environ['RENDER_API_KEY'], body, expected=200, allow_missing=method == 'GET'))
         self.sleep, self.clock = sleep, clock
         self.started = clock()
         self.before = {}

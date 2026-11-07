@@ -28,6 +28,8 @@ func TestFollowTipFailureRetainsTypedRejectionWithoutProviderText(t *testing.T) 
 		err   error
 		label string
 	}{
+		{"quota", connect.NewError(connect.CodeResourceExhausted, errors.New(canary+" unavailable")), "resource-exhausted"},
+		{"wrapped-quota", fmt.Errorf("%s: %w", canary, connect.NewError(connect.CodeResourceExhausted, io.EOF)), "resource-exhausted"},
 		{"not-found", connect.NewError(connect.CodeNotFound, errors.New(canary+" unavailable")), "intersection-unavailable"},
 		{"wrapped-not-found", fmt.Errorf("%s: %w", canary, connect.NewError(connect.CodeNotFound, io.EOF)), "intersection-unavailable"},
 		{"unavailable", connect.NewError(connect.CodeUnavailable, errors.New(canary+" not_found")), "unavailable"},
@@ -36,6 +38,15 @@ func TestFollowTipFailureRetainsTypedRejectionWithoutProviderText(t *testing.T) 
 		{"clean-stream-end", nil, "unavailable"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			// Unary genesis preserves quota, while not-found is not an intersection
+			// rejection for this method and retains its existing outage category.
+			unaryLabel := tc.label
+			if unaryLabel == "intersection-unavailable" {
+				unaryLabel = "unavailable"
+			}
+			if got := pipelineFailure(requestFailure(tc.err)); got.OK || got.Error != unaryLabel {
+				t.Fatal("unary error classification", got)
+			}
 			// Same classifier is used when FollowTip opening returns an error.
 			if got := pipelineFailure(followTipFailure(tc.err)); got.OK || got.Error != tc.label {
 				t.Fatal("opening error classification", got)
