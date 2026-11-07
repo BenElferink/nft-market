@@ -42,6 +42,10 @@ protocol messages and stream events are counted separately; none is silently
 declared a billable unit. The existing v1alpha original-CBOR sample is not a
 v1beta Adder qualification.
 
+A separately reviewed [finite native qualification](finite-native-qualification.md)
+can exercise the actual source and indexer in a test binary with both flags false.
+Its explicit sample boundary and disposable SQL are not production qualification.
+
 The accepted `NativeBytes` format is one exact node-to-client CBOR wrapper
 `[block_type, original_block]`. Missing bytes, normalized-only protobuf,
 unwrapped bytes, trailing data and eras after Conway fail closed. In particular,
