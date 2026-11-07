@@ -11,8 +11,8 @@ from pathlib import Path
 
 
 def blueprint(image, credential, database_host):
-    if not re.fullmatch(r'docker\.io/[a-z0-9][a-z0-9_-]*/aggro-backend@sha256:[a-f0-9]{64}', image):
-        raise ValueError('an immutable Docker Hub aggro-backend digest is required')
+    if not re.fullmatch(r'docker\.io/[a-z0-9][a-z0-9_-]*/nft-market@sha256:[a-f0-9]{64}', image):
+        raise ValueError('an immutable Docker Hub nft-market digest is required')
     if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9 _.-]{0,79}', credential):
         raise ValueError('exact existing Render registry credential name required')
     if not re.fullmatch(r'dpg-[a-z0-9]+(?:-[a-z0-9]+)*', database_host):
@@ -64,11 +64,11 @@ def blueprint(image, credential, database_host):
         return result
 
     return {'previews': {'generation': 'off'}, 'services': [
-        service('api', 'aggro-render-api', 'web', 'starter', 2),
-        service('broker', 'aggro-render-broker', 'pserv', 'standard', 4),
-        service('fee-authorizer', 'aggro-render-authorizer', 'pserv', 'starter', 2),
-        service('admin', 'aggro-render-console', 'web', 'starter', 2),
-        service('backup', 'aggro-render-backup', 'cron', 'starter', 1),
+        service('api', 'nft-market-api', 'web', 'starter', 2),
+        service('broker', 'nft-market-broker', 'pserv', 'standard', 4),
+        service('fee-authorizer', 'nft-market-authorizer', 'pserv', 'starter', 2),
+        service('admin', 'nft-market-console', 'web', 'starter', 2),
+        service('backup', 'nft-market-backup', 'cron', 'starter', 1),
     ]}
 
 

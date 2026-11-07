@@ -86,7 +86,7 @@ retirement or undo previously committed projections.
    checks when Actions billing or access prevents them.
 2. GitHub builds once from the reviewed merged revision. For local qualification
    only, the equivalent non-publishing build is:
-   `docker buildx build --platform linux/amd64 --target render-runtime -f backend/Dockerfile --load -t NAMESPACE/aggro-backend:REVISION .`.
+   `docker buildx build --platform linux/amd64 --target render-runtime -f backend/Dockerfile --load -t NAMESPACE/nft-market:REVISION .`.
    The target contains the backend, isolated Adder bridge, console assets and
    PostgreSQL18 dump/restore clients. It runs as UID 65532 with GID 1000 so Render-mounted secret files are
    readable without root privileges. The named `aggro` user has `/bin/sh` and a
@@ -96,13 +96,13 @@ retirement or undo previously committed projections.
    The runtime explicitly installs `ca-certificates` for AWS and provider HTTPS;
    verify `/etc/ssl/certs/ca-certificates.crt` exists and public TLS verification
    succeeds. The PostgreSQL base alone does not provide those public trust roots.
-3. The publisher requires a **private** `aggro-backend` Docker Hub repository.
+3. The publisher requires a **private** `nft-market` Docker Hub repository.
    GitHub publishes the immutable image, reads back its registry digest, and verifies
    the platform/entrypoint and installed binary versions. Every service and
    cron must reference that exact digest, never a mutable tag. Give Render a
    separate read-only pull credential; it does not belong in service env vars.
 4. Generate a secret-free Blueprint with `scripts/render-blueprint.py --image
-   docker.io/NAMESPACE/aggro-backend@sha256:DIGEST --registry-credential NAME
+   docker.io/NAMESPACE/nft-market@sha256:DIGEST --registry-credential NAME
    --database-host INTERNAL_HOST --output /private/tmp/render.yaml`.
    Validate it against [Render's schema](https://render.com/schema/render.yaml.json)
    or its Blueprint validator. JSON output is valid YAML. It defines two public

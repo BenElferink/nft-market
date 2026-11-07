@@ -41,7 +41,8 @@
       "codex/nft-354-cron-deploy-reference": false,
       "codex/nft-356-dependency-audit-fixes": false,
       "codex/nft-351-wallet-delivery": false,
-      "codex/nft-351-console-delivery": false
+      "codex/nft-351-console-delivery": false,
+      "codex/nft-357-resource-names": false
     }
   },
   "ignoreCommand": "node --test ../../scripts/vercel-source-only.test.mjs && node ../../scripts/vercel-source-only.mjs",

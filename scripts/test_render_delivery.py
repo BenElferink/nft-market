@@ -14,7 +14,7 @@ SPEC = importlib.util.spec_from_file_location('delivery', Path(__file__).with_na
 d = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(d)
 SOURCE = 'a' * 40
-OLD = d.IMAGE + '@sha256:' + '1' * 64
+OLD = d.PREVIOUS_IMAGE + '@sha256:' + '1' * 64
 NEW_DIGEST = 'sha256:' + '2' * 64
 NEW = d.IMAGE + '@' + NEW_DIGEST
 PLATFORM = 'sha256:' + '3' * 64
@@ -40,18 +40,23 @@ class FakeRender:
         self.jobs = []
         self.events = []
         self.groups = []
+        self.database = {'id': d.DATABASE, 'owner': {'id': d.WORKSPACE}, 'environmentId': d.ENVIRONMENT,
+                         'region': 'ohio', 'version': '18', 'databaseName': 'aggro', 'databaseUser': 'aggro_owner',
+                         'plan': '1c-4g', 'ipAllowList': [], 'status': 'available', 'role': 'primary',
+                         'suspended': 'not_suspended', 'name': 'aggro-render-pg18', 'diskSizeGB': 20}
+
         self.on_post = None
         for index, (role, (sid, kind, plan, command)) in enumerate(d.ROLES.items()):
             details = {'runtime': 'image', 'region': 'ohio', 'plan': plan,
                        'envSpecificDetails': {'dockerCommand': '/app/entrypoint ' + command, 'preDeployCommand': ''},
-                       'schedule': '0 3 * * *', 'numInstances': 1}
+                       'schedule': '0 3 * * *', 'numInstances': 1, 'url': 'aggro-render-' + role + ':10000'}
             if role in ('api', 'broker'):
                 details['envSpecificDetails']['preDeployCommand'] = '/app/runtimecheck --mode identity --account 374315430813 --role-arn arn:aws:iam::374315430813:role/aggro-render-' + role + ' --service-id ' + sid + ' --workspace-id ' + d.WORKSPACE + ' --environment-id ' + d.ENVIRONMENT
-            self.services[role] = {'id': sid, 'type': kind, 'name': 'aggro-render-' + role,
+            self.services[role] = {'id': sid, 'type': kind, 'name': 'aggro-render-' + role, 'slug': 'aggro-render-' + role,
                                    'ownerId': d.WORKSPACE, 'environmentId': d.ENVIRONMENT,
                                    'registryCredential': {'id': d.REGISTRY}, 'autoDeployTrigger': 'off',
                                    'imagePath': OLD, 'serviceDetails': details, 'createdAt': '2026-10-31T00:00:00Z'}
-            self.env[role] = {'MARKET_IS_LIVE': 'false', 'RUNTIME_PLATFORM': 'render', 'DATABASE_URL': CANARY}
+            self.env[role] = {'MARKET_IS_LIVE': 'false', 'RUNTIME_PLATFORM': 'render', 'DATABASE_URL': CANARY, 'DATABASE_SSL_SERVERNAME': d.DATABASE}
             if role == 'broker':
                 self.env[role].update(BROKER_MODE='standby', UTXORPC_ORIGINAL_CBOR_VERIFIED='false', UTXORPC_METERING_VERIFIED='false')
             self.deploys[role] = {'id': 'dep-' + str(index) * 20, 'status': 'live',
@@ -60,12 +65,20 @@ class FakeRender:
 
     def __call__(self, method, path, body=None):
         self.calls.append((method, path, copy.deepcopy(body)))
+        if path == '/postgres/' + d.DATABASE:
+            if method == 'PATCH':
+                assert body == {'name': 'nft-market-pg18'}
+                self.database['name'] = body['name']
+            else:
+                assert method == 'GET'
+            return copy.deepcopy(self.database)
         if path.startswith('/env-groups?'):
             return copy.deepcopy(self.groups)
         role = next(r for r in d.ROLES if path.startswith('/services/' + d.ROLES[r][0]))
         suffix = path[len('/services/' + d.ROLES[role][0]):]
         if method == 'PATCH':
-            assert set(body) == {'image'}
+            assert set(body) == {'name', 'image'}
+            self.services[role]['name'] = body['name']
             self.services[role]['imagePath'] = body['image']['imagePath']
             return copy.deepcopy(self.services[role])
         if method == 'POST':
@@ -105,10 +118,14 @@ class DeliveryTests(unittest.TestCase):
     def test_success_has_only_exact_image_mutations_in_order_and_no_activation_claim(self):
         self.runner.run(lambda: None)
         mutations = [(m, p, b) for m, p, b in self.fake.calls if m != 'GET']
-        self.assertEqual([m for m, _, _ in mutations], ['PATCH', 'POST'] * 5)
-        self.assertEqual([p for m, p, b in mutations if m == 'PATCH'], [self.runner.path(r) for r in d.ROLES])
-        for method, _, body in mutations:
-            self.assertEqual(body, {'image': {'imagePath': NEW, 'ownerId': d.WORKSPACE, 'registryCredentialId': d.REGISTRY}} if method == 'PATCH' else {})
+        self.assertEqual([m for m, _, _ in mutations], ['PATCH', 'POST'] * 5 + ['PATCH'])
+        self.assertEqual([p for m, p, b in mutations if m == 'PATCH'], [self.runner.path(r) for r in d.ROLES] + ['/postgres/' + d.DATABASE])
+        for method, path, body in mutations:
+            if path.startswith('/postgres/'):
+                self.assertEqual(body, {'name': 'nft-market-pg18'})
+                continue
+            role = next(r for r in d.ROLES if path.startswith(self.runner.path(r)))
+            self.assertEqual(body, {'name': 'nft-market-' + role, 'image': {'imagePath': NEW, 'ownerId': d.WORKSPACE, 'registryCredentialId': d.REGISTRY}} if method == 'PATCH' else {})
         complete = json.loads((self.runner.root / 'complete.json').read_text())
         self.assertFalse(complete['privateAuthenticatedReadinessVerified'])
         self.assertFalse(complete['backupRunTriggered'])
@@ -117,6 +134,58 @@ class DeliveryTests(unittest.TestCase):
             self.assertNotIn(CANARY, file.read_text())
             self.assertEqual(file.stat().st_mode & 0o777, 0o600)
         self.health_mock.assert_called_once()
+
+    def test_name_address_and_database_guards(self):
+        for field in ('name', 'slug', 'url', 'database'):
+            with self.subTest(field=field), tempfile.TemporaryDirectory() as tmp:
+                fake = FakeRender(self.clock)
+                runner = d.Delivery(SOURCE, NEW_DIGEST, PLATFORM, Path(tmp) / 'r', fake, self.clock.sleep, self.clock)
+                def changed(method, path, body=None):
+                    result = fake(method, path, body)
+                    if method == 'PATCH' and path.startswith('/services/'):
+                        if field == 'name': fake.services['broker']['name'] = 'aggro-render-broker'
+                        if field == 'slug': fake.services['broker']['slug'] = 'nft-market-broker'
+                        if field == 'url': fake.services['broker']['serviceDetails']['url'] = 'nft-market-broker:10000'
+                    if method == 'PATCH' and path.startswith('/postgres/') and field == 'database':
+                        fake.database['databaseName'] = 'nft-market'
+                    return result
+                runner.api = changed
+                with self.assertRaises(d.Refused): runner.run(lambda: None)
+                self.assertFalse((runner.root / 'complete.json').exists())
+                if field != 'database': self.assertFalse(any(m == 'POST' for m, _, _ in fake.calls))
+
+    def test_only_allowlisted_previous_repositories_and_names(self):
+        for role in d.ROLES:
+            for field, value in [('name', 'foreign'), ('imagePath', 'docker.io/foreign/nft-market@' + NEW_DIGEST),
+                                 ('imagePath', d.IMAGE + ':latest')]:
+                with self.subTest(role=role, field=field):
+                    original = self.fake.services[role][field]
+                    self.fake.services[role][field] = value
+                    with self.assertRaises(d.Refused): self.runner.state(role)
+                    self.fake.services[role][field] = original
+        self.fake.database['name'] = 'foreign'
+        with self.assertRaisesRegex(d.Refused, 'database_identity'): self.runner.run(lambda: None)
+        self.assertFalse(any(m != 'GET' for m, _, _ in self.fake.calls))
+
+    def test_already_published_image_with_old_name_is_not_silently_accepted(self):
+        for role in d.ROLES:
+            self.fake.services[role]['imagePath'] = NEW
+            self.fake.deploys[role]['image'] = {'ref': NEW, 'sha': PLATFORM}
+        with self.assertRaisesRegex(d.Refused, 'incomplete_name_migration'): self.runner.run(lambda: None)
+        self.assertFalse(any(m != 'GET' for m, _, _ in self.fake.calls))
+
+    def test_unknown_database_patch_result_is_not_retried(self):
+        original = self.fake
+        def lose(method, path, body=None):
+            result = original(method, path, body)
+            if method == 'PATCH' and path.startswith('/postgres/'):
+                raise d.Refused('http_request_failed')
+            return result
+        self.runner.api = lose
+        with self.assertRaises(d.Refused): self.runner.run(lambda: None)
+        self.assertEqual(sum(m == 'PATCH' and p.startswith('/postgres/') for m, p, _ in original.calls), 1)
+        self.assertTrue((self.runner.root / 'database-name-intent.json').exists())
+        self.assertFalse((self.runner.root / 'complete.json').exists())
 
     def test_preflight_rejects_drift_without_mutation(self):
         changes = [
@@ -261,7 +330,9 @@ class DeliveryTests(unittest.TestCase):
                 self.runner.latest(role, OLD)
 
     def test_already_live_digest_is_read_only_and_partial_rollout_refused(self):
+        self.fake.database['name'] = 'nft-market-pg18'
         for role in d.ROLES:
+            self.fake.services[role]['name'] = 'nft-market-' + role
             self.fake.services[role]['imagePath'] = NEW
             self.fake.deploys[role]['image'] = {'ref': NEW, 'sha': PLATFORM}
         self.runner.run(lambda: None)
@@ -289,6 +360,17 @@ class DeliveryTests(unittest.TestCase):
         with self.assertRaisesRegex(d.Refused, 'cron_running'): self.runner.run(lambda: None)
         self.assertFalse(any(m != 'GET' for m, _, _ in self.fake.calls))
 
+    def test_slow_readback_cannot_cross_cron_window_into_name_patch(self):
+        real = self.fake
+        def slow(method, path, body=None):
+            result = real(method, path, body)
+            if method == 'GET' and '/deploys/dep-' in path and self.runner.before:
+                self.clock.value = self.clock.value.replace(hour=2, minute=29, second=31)
+            return result
+        self.runner.api = slow
+        with self.assertRaisesRegex(d.Refused, 'backup_window'): self.runner.run(lambda: None)
+        self.assertFalse(any(m != 'GET' for m, _, _ in real.calls))
+
     def test_wrong_detail_id_is_refused(self):
         real = self.fake
         def wrong(method, path, body=None):
@@ -305,6 +387,59 @@ class DeliveryTests(unittest.TestCase):
 
 
 class AdmissionTests(unittest.TestCase):
+    def test_private_repository_creation_and_independent_readback(self):
+        repo = {'namespace': 'belferink1996', 'name': 'nft-market', 'repository_type': 'image',
+                'is_private': True, 'permissions': {'read': True, 'write': True}}
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {'DOCKER_HUB_TOKEN': CANARY}):
+            root = Path(tmp) / 'repo'
+            with patch.object(d, 'request', side_effect=[{'access_token': CANARY}, None, {}, repo]) as req:
+                d.private_repository(SOURCE, root)
+                self.assertEqual(req.call_count, 4)
+                self.assertEqual(req.call_args_list[2].args, ('POST', 'https://hub.docker.com/v2/namespaces/belferink1996/repositories', CANARY,
+                    {'name': 'nft-market', 'namespace': 'belferink1996', 'registry': 'docker.io', 'is_private': True}))
+                self.assertEqual(req.call_args_list[2].kwargs, {'expected': 201, 'exact_status': True})
+                self.assertEqual(req.call_args_list[3].args[0], 'GET')
+            for file in root.iterdir():
+                self.assertNotIn(CANARY, file.read_text())
+                self.assertEqual(file.stat().st_mode & 0o777, 0o600)
+            receipt = json.loads((root / 'verified-private.json').read_text())
+            self.assertEqual(receipt['source'], SOURCE)
+            self.assertTrue(receipt['created'])
+            self.assertIsNotNone(d.timestamp(receipt['at']).utcoffset())
+
+    def test_existing_private_repository_emits_source_bound_receipt_without_creation(self):
+        repo = {'namespace': 'belferink1996', 'name': 'nft-market', 'repository_type': 'image',
+                'is_private': True, 'permissions': {'read': True, 'write': True}}
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {'DOCKER_HUB_TOKEN': CANARY}), patch.object(d, 'utcnow', Clock()):
+            root = Path(tmp) / 'repo'
+            with patch.object(d, 'request', side_effect=[{'access_token': CANARY}, repo]) as req:
+                d.private_repository(SOURCE, root)
+                self.assertEqual([call.args[0] for call in req.call_args_list], ['POST', 'GET']) # authentication only
+            self.assertEqual(json.loads((root / 'verified-private.json').read_text()), {
+                'source': SOURCE, 'at': '2026-11-07T10:00:00+00:00', 'target': d.IMAGE,
+                'privateVerified': True, 'created': False})
+            self.assertFalse((root / 'create-intent.json').exists())
+            self.assertNotIn(CANARY, (root / 'verified-private.json').read_text())
+            self.assertEqual((root / 'verified-private.json').stat().st_mode & 0o777, 0o600)
+
+    def test_repository_public_foreign_no_permission_or_unknown_creation_refuses(self):
+        good = {'namespace': 'belferink1996', 'name': 'nft-market', 'repository_type': 'image',
+                'is_private': True, 'permissions': {'read': True, 'write': True}}
+        for key, value in [('is_private', False), ('is_private', 'true'), ('namespace', 'foreign'),
+                           ('name', 'aggro-backend'), ('repository_type', 'other'), ('permissions', {'read': True, 'write': False})]:
+            with self.subTest(key=key), patch.dict(os.environ, {'DOCKER_HUB_TOKEN': CANARY}):
+                bad = {**good, key: value}
+                with patch.object(d, 'request', side_effect=[{'access_token': CANARY}, bad]) as req:
+                    with self.assertRaises(d.Refused): d.private_repository(SOURCE)
+                    self.assertEqual(req.call_count, 2)
+        for result in (d.Refused('http_request_failed'), {}):
+            with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {'DOCKER_HUB_TOKEN': CANARY}):
+                with patch.object(d, 'request', side_effect=[{'access_token': CANARY}, None, result, {**good, 'is_private': False}]) as req:
+                    with self.assertRaises(d.Refused): d.private_repository(SOURCE, Path(tmp) / 'r')
+                    self.assertEqual(sum(c.args[0] == 'POST' for c in req.call_args_list), 2) # auth + one create
+                    self.assertTrue((Path(tmp) / 'r/create-intent.json').exists())
+                    self.assertFalse((Path(tmp) / 'r/verified-private.json').exists())
+
     def test_context_refuses_pr_fork_wrong_sha_and_local_invocation(self):
         event = {'workflow_run': {'head_repository': {'full_name': d.REPOSITORY}, 'head_branch': 'main',
                  'head_sha': SOURCE, 'event': 'push', 'name': 'Docker images',
@@ -338,6 +473,26 @@ class AdmissionTests(unittest.TestCase):
             self.assertEqual(str(error.exception), 'http_request_failed')
         with self.assertRaisesRegex(d.Refused, '^http_redirect$'):
             d.NoRedirect().redirect_request(None, None, 302, CANARY, {}, 'https://foreign/' + CANARY)
+
+    def test_missing_repository_is_only_an_explicit_get_404(self):
+        import io
+        import urllib.error
+        opener = unittest.mock.Mock()
+        with patch.object(d.urllib.request, 'build_opener', return_value=opener):
+            for status in (401, 403, 404, 429, 500):
+                opener.open.side_effect = urllib.error.HTTPError('https://hub.docker.com/' + CANARY, status, CANARY, {}, io.BytesIO(b'unknown'))
+                if status == 404:
+                    self.assertIsNone(d.request('GET', 'https://hub.docker.com/fixed', allow_missing=True))
+                else:
+                    with self.assertRaisesRegex(d.Refused, '^http_request_failed$'):
+                        d.request('GET', 'https://hub.docker.com/fixed', allow_missing=True)
+            opener.open.side_effect = None
+            response = unittest.mock.MagicMock()
+            opener.open.return_value = unittest.mock.MagicMock()
+            opener.open.return_value.__enter__.return_value = response
+            response.status = 202
+            with self.assertRaisesRegex(d.Refused, '^http_status$'):
+                d.request('POST', 'https://hub.docker.com/fixed', expected=201, exact_status=True)
 
     def test_manifest_digest_platform_and_duplicates(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -405,6 +560,10 @@ class AdmissionTests(unittest.TestCase):
         self.assertIn('push-by-digest=true', workflow)
         self.assertNotIn('workflow_dispatch:', workflow)
         self.assertNotIn('pull_request_target:', workflow)
+        self.assertLess(workflow.index('render-delivery.py repository'), workflow.index('docker/build-push-action@'))
+        self.assertLess(workflow.index('docker/build-push-action@'), workflow.index('render-delivery.py deploy'))
+        self.assertNotIn('docker.io/belferink1996/aggro-backend', workflow)
+
 
 
 if __name__ == '__main__':
