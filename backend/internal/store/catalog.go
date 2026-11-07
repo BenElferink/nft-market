@@ -362,6 +362,12 @@ func RefreshCollection(ctx context.Context, tx pgx.Tx, policy string) error {
 // is locked by the caller for update in this same transaction. Callers without
 // that guarantee must use RefreshCollection instead.
 func RefreshLockedCollection(ctx context.Context, tx pgx.Tx, policy string) error {
+	// C ordering makes the common prefix of the extrema common to every live
+	// nonempty stem. The collection row lock serializes refreshes, including burns.
+	var first, last string
+	if err := tx.QueryRow(ctx, `SELECT COALESCE(min(NULLIF(collection_stem,'') COLLATE "C"),''),COALESCE(max(NULLIF(collection_stem,'') COLLATE "C"),'') FROM assets WHERE chain='cardano' AND policy_id=$1 AND left(lower(asset_name),8)<>'000643b0'`, policy).Scan(&first, &last); err != nil {
+		return err
+	}
 	_, e := tx.Exec(ctx, `WITH stats AS(
       SELECT count(*) AS total,
        count(DISTINCT CASE WHEN left(lower(asset_name),8) IN ('000643b0','000de140','0014df10','001bc280') THEN substr(lower(asset_name),9) ELSE lower(asset_name) END) AS identities,
@@ -378,7 +384,7 @@ func RefreshLockedCollection(ctx context.Context, tx pgx.Tx, policy string) erro
     derived AS(SELECT
       CASE WHEN stats.first_slot IS NULL THEN NULL ELSE to_char(to_timestamp(CASE WHEN stats.first_slot<4492800 THEN 1506203091+stats.first_slot*20 ELSE 1596059091+stats.first_slot-4492800 END) AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') END AS first_mint_at,
       CASE WHEN stats.last_slot IS NULL THEN NULL ELSE to_char(to_timestamp(CASE WHEN stats.last_slot<4492800 THEN 1506203091+stats.last_slot*20 ELSE 1596059091+stats.last_slot-4492800 END) AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') END AS last_mint_at,
-      CASE WHEN c.title_owner_set THEN c.title WHEN stats.stems=1 THEN stats.stem ELSE 'Policy '||left($1,8) END AS title,
+      CASE WHEN c.title_owner_set THEN c.title WHEN stats.stems=1 THEN stats.stem ELSE COALESCE(NULLIF($2,''),'Policy '||left($1,8)) END AS title,
       CASE WHEN c.media_owner_set OR c.logo LIKE '%/media/%' OR c.banner LIKE '%/media/%' THEN c.logo ELSE COALESCE((SELECT image FROM mint),c.logo) END AS logo,
       CASE WHEN c.media_owner_set OR c.logo LIKE '%/media/%' OR c.banner LIKE '%/media/%' THEN c.banner ELSE COALESCE((SELECT image FROM mint),c.banner) END AS banner
       FROM collections c,stats WHERE c.chain='cardano' AND c.policy_id=$1)
@@ -388,7 +394,7 @@ func RefreshLockedCollection(ctx context.Context, tx pgx.Tx, policy string) erro
       body=collections.body||jsonb_build_object('title',derived.title,'logo',derived.logo,'banner',derived.banner,'assetCount',stats.identities,'nftCount',stats.nfts,'onChainAssetCount',stats.total,
       'metadataStandard',stats.standard,'firstMintAt',derived.first_mint_at,'lastMintAt',derived.last_mint_at,'latestMintImage',COALESCE((SELECT image FROM mint),''),
       'floorLovelace',book.floor,'bestBidLovelace',bids.best,'volumeLovelace',volume.total)
-    FROM stats,book,bids,volume,derived WHERE chain='cardano' AND policy_id=$1`, policy)
+    FROM stats,book,bids,volume,derived WHERE chain='cardano' AND policy_id=$1`, policy, commonCollectionStem(first, last))
 	return e
 }
 

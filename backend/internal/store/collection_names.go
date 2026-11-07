@@ -3,6 +3,7 @@ package store
 import (
 	"regexp"
 	"strings"
+	"unicode"
 )
 
 var editionPattern = regexp.MustCompile(`#\s*[0-9]`)
@@ -55,4 +56,38 @@ func AssetStem(name string) string {
 		}
 	}
 	return stem
+}
+
+// commonCollectionStem is a fallback for disagreeing display stems. Require
+// whole, case-sensitive words shared by every name, not a coincidental substring.
+// Exact stems and owner titles retain precedence in RefreshLockedCollection.
+func commonCollectionStem(first, last string) string {
+	wordRune := func(r rune) bool { return unicode.IsLetter(r) || unicode.IsNumber(r) || unicode.IsMark(r) }
+	a, b := []rune(first), []rune(last)
+	shared := 0
+	for shared < len(a) && shared < len(b) && a[shared] == b[shared] {
+		shared++
+	}
+	// The delimiter itself must belong to the common prefix: differing
+	// delimiters could sort around an intervening name such as BerryXYZ.
+	if first != last {
+		for shared > 0 && wordRune(a[shared-1]) {
+			shared--
+		}
+	}
+	prefix := strings.Join(strings.FieldsFunc(string(a[:shared]), func(r rune) bool { return !wordRune(r) }), " ")
+	letters := 0
+	for _, r := range prefix {
+		if unicode.IsLetter(r) {
+			letters++
+		}
+	}
+	if letters < 3 {
+		return ""
+	}
+	switch strings.ToLower(prefix) {
+	case "the", "nft", "nfts", "token", "tokens", "asset", "assets", "cardano", "collection":
+		return ""
+	}
+	return prefix
 }
