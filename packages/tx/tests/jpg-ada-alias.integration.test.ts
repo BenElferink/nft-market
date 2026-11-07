@@ -7,7 +7,7 @@ import {promisify} from "node:util";
 import {Address,Assets,KeyHash,PrivateKey,Time,Transaction,TransactionBody,TransactionHash,TxOut,mainnet} from "@evolution-sdk/evolution";
 import type {ContractRelease} from "@aggro/api";
 import type {TxIntent} from "@aggro/types";
-import {afterAll,beforeAll,describe,expect,it} from "vitest";
+import {afterAll,beforeAll,describe,expect,it,vi} from "vitest";
 import protocol from "../test-fixtures/mainnet-protocol-2026-10-14.json";
 import deployment from "../test-fixtures/jpg-deployments.json";
 import {jpgAdaAliasFixture,aliasSeed,aliasWallet,aliasUnit,aliasUnused,aliasMaker,type AliasOptions} from "../test-fixtures/jpg-ada-alias.ts";
@@ -34,7 +34,7 @@ async function run(input:object,test:string){
 }
 async function environment(options:AliasOptions={}){
  const f=jpgAdaAliasFixture(options),wallet:BuildWallet={changeAddress:aliasWallet,addresses:f.addresses},evaluated:string[]=[];
- const api={protocol:async()=>protocol,chainContext:async()=>{const slot=Time.unixTimeToSlot(BigInt(Date.now()),mainnet.slotConfig).toString();return {network:"mainnet",slot,blockSlot:slot,unixTimeMs:Date.now().toString()};},
+ const api={protocol:async()=>protocol,chainContext:async()=>{const now=Date.now(),slot=Time.unixTimeToSlot(BigInt(now),mainnet.slotConfig).toString();return {network:"mainnet",slot,blockSlot:slot,unixTimeMs:now.toString()};},
   script:async()=>({language:"PlutusV2" as const,cbor:deployment.profiles.find(p=>p.id==="jpg-v2-swap")!.cbor}),
   datum:async({path}:{path:{hash:string}})=>{const row=f.rows.find(r=>r.datumHash===path.hash);if(!row)throw new Error("Unknown original alias datum.");return {cbor:row.datum};},
   utxos:async({body}:{body:{refs?:Array<{txHash:string;index:number}>;addresses?:string[];address?:string;unit?:string}})=>f.rows.filter(r=>body.refs?body.refs.some(q=>q.txHash===r.txHash&&q.index===r.index):body.addresses?body.addresses.includes(r.address):body.address?body.address===r.address:r.assets.some(a=>a.unit===body.unit)),
@@ -48,6 +48,13 @@ async function build(e:Environment){const out=await run(fixture(e),"TestBrowserF
 function altered(e:Environment,built:{cbor:string},mutate:(outputs:TxOut.TransactionOutput[])=>void){const tx=decodeDatumTransaction(built.cbor),outputs=[...tx.body.outputs];mutate(outputs);const body=new TransactionBody.TransactionBody({...tx.body,outputs}),wire=serializeDatumTransaction(withDatumWitnesses(new Transaction.Transaction({...tx,body}),[e.source,...e.options.paired?[e.ask]:[]].filter(s=>s.datumType==="hash").map(s=>authenticateDatum(s.datum!,s.datumHash!)),protocol));return {cbor:wire,hash:TransactionHash.toHex(TransactionBody.toHash(body))};}
 
 describe("existing JPG offers with original ADA-only taker payouts",()=>{
+ it("keeps the fixture chain clock coherent across a slot boundary",async()=>{
+  const e=await environment(),time=Date.UTC(2026,10,7,12,0,0,999);
+  let reads=0;
+  const clock=vi.spyOn(Date,"now").mockImplementation(()=>time+(reads++===0?0:1));
+  try{expect(await e.client.getCurrentTime!()).toBe(BigInt(time));}
+  finally{clock.mockRestore();}
+ });
  it.each([{},{paired:true,wildcard:true},{secondKey:true,inline:true},{paired:true,secondKey:true,wildcard:true},{paired:true,sameAddress:true,wildcard:true}])("balanced pinned program and normal service-free private Submit $paired $secondKey $inline",async options=>{
   const e=await environment(options),built=await build(e),tx=decodeDatumTransaction(built.cbor),min=BigInt(e.intent.payouts.find(p=>p.label==="Additional output funding")?.lovelace??"0");
   expect(e.evaluated.at(-1)).toBe(built.cbor);

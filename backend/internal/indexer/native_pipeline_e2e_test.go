@@ -213,7 +213,7 @@ func TestNativeAdderProjectionREST(t *testing.T) {
 	if os.Getenv("TEST_DATABASE_URL") == "" {
 		t.Fatal("native integration requires disposable PostgreSQL18; it must not skip")
 	}
-	for _, kind := range []string{"valid", "sql-failure", "wrong-network", "malformed-native", "wrong-proof", "not-found", "not-found-after-reset", "not-found-after-apply", "unavailable"} {
+	for _, kind := range []string{"quota-genesis", "quota-open", "quota-after-reset", "quota-after-apply", "valid", "sql-failure", "wrong-network", "malformed-native", "wrong-proof", "not-found", "not-found-after-reset", "not-found-after-apply", "unavailable"} {
 		t.Run(kind, func(t *testing.T) {
 			db := &store.DB{Pool: testdb.Open(t)}
 			o, b, expected := indexer.NativePipelineFixture(t)
@@ -242,6 +242,9 @@ func TestNativeAdderProjectionREST(t *testing.T) {
 			// They are not a receipt or configuration for any hosted provider.
 			cfg := config.Config{HistorySource: "adder", Public: config.Public{Network: "mainnet", NetworkMagic: 764824073}, OgmiosURL: proof, UTxORPCURL: endpoint, UTxORPCKeyHeader: "dmtr-api-key", AdderBridgePath: bridge, UTxORPCOriginalCBOR: true, UTxORPCMeteringVerified: true}
 			e := indexer.NativePipelineEngine(t, db, cfg, b, true)
+			if strings.HasPrefix(kind, "quota-") {
+				e.Provider.ConfigureAdmission(db)
+			}
 			initial := nativeProjectionSnapshot(t, context.Background(), db)
 			ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
 			defer cancel()
@@ -264,6 +267,34 @@ func TestNativeAdderProjectionREST(t *testing.T) {
 				verifyNativeREST(t, db, e, cfg, unitForNativeFixture(), b.Slot)
 				t.Log("real Adder Unavailable -> fresh exact-point Ogmios fallback -> SQL/REST; original components remain unknown")
 				return
+			}
+			if strings.HasPrefix(kind, "quota-") {
+				delay, retryable := provider.AdmissionRetryDelay(err)
+				if !retryable || delay != 30*time.Second || errors.Is(err, provider.ErrChainSourceUnavailable) || errors.Is(err, provider.ErrChainSourceYield) || strings.Contains(err.Error(), "private-provider-key-canary") {
+					t.Fatal("quota lost bounded non-fallback backpressure", err, delay)
+				}
+				var remaining float64
+				var owners int
+				if qerr := db.Pool.QueryRow(ctx, `SELECT extract(epoch FROM cooldown_until-clock_timestamp())::double precision, (SELECT count(*) FROM provider_admission_ports WHERE provider='utxorpc' AND lease_owner<>'') FROM provider_admission_ports WHERE provider='utxorpc'`).Scan(&remaining, &owners); qerr != nil || remaining < 25 || remaining > 30 || owners != 0 {
+					t.Fatal("quota cooldown or owned process cleanup missing", qerr, remaining, owners)
+				}
+				before := state()
+				replacement := provider.New(cfg)
+				replacement.ConfigureAdmission(db)
+				release, blocked := replacement.AcquireAdmission(provider.WithAdmissionClass(ctx, provider.AdmissionIngestion), "utxorpc")
+				if release != nil {
+					release()
+				}
+				if _, ok := provider.AdmissionRetryDelay(blocked); !ok || !reflect.DeepEqual(state(), before) {
+					t.Fatal("new replica bypassed shared UTxORPC cooldown", blocked)
+				}
+				expectedOpens := 1
+				if kind == "quota-genesis" {
+					expectedOpens = 0
+				}
+				if before.Genesis != 1 || before.Opened != expectedOpens || before.Closed != expectedOpens || !reflect.DeepEqual(proofs(), []nativePoint{previous}) {
+					t.Fatal("quota caused replay, extra proof, fallback or leaked stream", before, proofs())
+				}
 			}
 			if strings.HasPrefix(kind, "not-found") {
 				if !errors.Is(err, provider.ErrChainSourceEvidence) || errors.Is(err, provider.ErrChainSourceUnavailable) || strings.Contains(err.Error(), "private-provider-key-canary") {

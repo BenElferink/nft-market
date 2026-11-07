@@ -171,8 +171,15 @@ func TestHistoryCapacityNonHistoryStreamDoesNotTakeProofGate(t *testing.T) {
 	}
 	defer unlock()
 	s, closeStream, err := e.connectHistoryStream(ctx)
-	if err != nil || s == nil || f.accepted.Load() != 1 {
+	if err != nil || s == nil {
 		t.Fatal("non-history stream inherited proof serialization", s, err)
+	}
+	defer closeStream()
+	// The HTTP upgrade can reach the client before the peer increments accepted.
+	// A response synchronizes that observation while the proof gate stays held.
+	_, err = s.Call(ctx, "findIntersection", store.Document{"points": []store.Document{{"slot": 100, "id": strings.Repeat("a", 64)}}})
+	if err != nil || f.accepted.Load() != 1 {
+		t.Fatal("non-history stream did not complete while proof gate was held", err, f.accepted.Load())
 	}
 	closeStream()
 	closeStream()

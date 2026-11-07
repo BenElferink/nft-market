@@ -3,6 +3,8 @@
   "git": {
     "deploymentEnabled": {
       "main": false,
+      "codex/nft-203-upgrade-delivery": false,
+      "codex/nft-203-utxorpc-throttle": false,
       "codex/nft-203-frozen-holder": false,
       "codex/p-nft-13-m02": false,
       "codex/p-nft-13-m03": false,
