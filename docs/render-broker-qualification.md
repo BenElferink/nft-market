@@ -128,3 +128,22 @@ Offline checks: `python3 -B -m unittest discover -s scripts -p 'test_render*.py'
 and `sh -n scripts/render-broker-qualification-remote.sh`. These mocks and the local shell environment regression make no
 provider, Render, AWS or database calls; real preflight and ingestion remain an
 explicitly admitted GitHub operation.
+
+The SQL boundary also has a real disposable PostgreSQL18 regression:
+
+```sh
+python3 scripts/qualify-broker-sql.py --upgrade-sql /path/to/reviewed/provider-recovery-budget-v1.sql --receipt /tmp/broker-sql-proof.json
+```
+
+It requires the already available official `postgres:18.4-bookworm` image and
+local Docker access. The supplied forward artifact must match the fixed reviewed
+SHA; this preparation branch does not copy the separate upgrade into its source.
+The fixture installs the unchanged baseline/grants and forward SQL in an isolated
+internal network, then executes every extracted preflight/snapshot query with the
+actual restricted broker login using TLS/SCRAM. It verifies nonzero metrics,
+active and expired-but-owned sessions, released/other-network exclusion and
+continued denial of the underlying table. Metrics come only from the already
+granted `operations.provider_admission_metrics()` function. No grant is expanded.
+The fixture constructs the exact forward receipt table/SELECT grants as owner;
+it does not claim to test the separate Go upgrade command or native Render.
+Owned container/network removal is checked before a success receipt is written.

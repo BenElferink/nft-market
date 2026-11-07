@@ -34,6 +34,7 @@ on:
       - scripts/test_render_delivery.py
       - scripts/render-broker-qualification.py
       - scripts/test_render_broker_qualification.py
+      - scripts/qualify-broker-sql.py
       - scripts/render-broker-qualification-remote.sh
       - scripts/render-broker-qualification-admission.json
       - .github/workflows/render-broker-qualification.yml
