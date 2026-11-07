@@ -13,10 +13,13 @@ matches without returning secret values or hashes of keys. Supply the successful
 current-main Render delivery run ID. The controller verifies the GitHub run and
 its bounded delivery artifact, registry/platform digest, binary inventory, all
 five live services, private database identity and inactive configuration. No PR
-workflow, non-main dispatch or rerun attempt can execute it.
+workflow, non-main dispatch or rerun attempt can execute the GitHub entry point.
+The separately authorized attended local adapter may instead use clean merged
+source, actual local release/review evidence and the same native controller
+invariants. It does not manufacture a GitHub run or claim hosted CI passed.
 
-The source-controlled `scripts/render-broker-qualification-admission.json` ships
-**unarmed**. Before a separately reviewed execution, bind original-byte and
+The source-controlled `scripts/render-broker-qualification-admission.json` must
+be armed by a reviewed change for a fixed execution deadline. Bind original-byte and
 metering receipt hashes, evidence bucket, expiry and
 fresh cost reserve within the existing qualification allowance. Set the installed
 script's `admission_deadline` to the same Unix expiry; it ships as zero. The
@@ -54,7 +57,8 @@ the normal runtime; they do not alter the persistent configuration.
 ## One attempt, bounded work, reliable cleanup
 
 `execute` uses the existing Render API credential only. It refuses other active
-jobs and any visible prior job for this one-use experiment. It issues exactly one
+jobs and any visible prior job for this one-use experiment, except the exact
+source-controlled read-only preflight failure described below. It issues exactly one
 job creation POST with the fixed plan `plan-srv-008`. An uncertain response is
 reconciled by GET and never retried. Preserve the intent and stop if no exact job
 can be identified; do not dispatch another experiment to work around ambiguity.
@@ -68,9 +72,13 @@ The script verifies readable matching mTLS material, the exact AWS identity with
 `runtimecheck`, and restricted PostgreSQL18/private TLS/forward-upgrade identity. Secret-file and
 OIDC inheritance are tested inside the job, not assumed from environment names.
 All provider keys remain in the inherited process environment. PostgreSQL reads
-use the inherited URL through libpq environment, never command arguments. These
-libpq settings, including read-only `PGOPTIONS`, are scoped to the SQL subprocess;
-they never enter the normal broker process.
+select the inherited URL explicitly with `psql --dbname`;
+libpq does not expand a URI stored only in `PGDATABASE`. This argument stays
+inside the existing private SQL subprocess. Its stderr is suppressed and the
+wrapper does not echo arguments; neither the URL nor provider keys enter receipts
+or command logs. Connection settings,
+including read-only `PGOPTIONS`, remain scoped to the SQL subprocess and never
+enter the normal broker process.
 
 Only then does the normal broker run for120 seconds under GNU `timeout`, TERM
 then KILL after45 seconds. `--preserve-status` distinguishes graceful backend
@@ -97,6 +105,40 @@ That reserve must cover900 seconds of charged-controller time plus the provider
 allowance, with the prior ledger plus reserve no greater than$50. Decimal
 arithmetic enforces the bound. Current tariff, billing lag and the prior ledger
 remain externally reviewed evidence, not a measured invoice from this job.
+
+## Exact failed-preflight exception
+
+The descriptor preserves failed job `job-dbnmtf0u01pc73d6s90g`, created at
+`2026-11-07T18:32:28.099694Z` and finished at `2026-11-07T18:32:43Z`. Its
+source-controlled `preflightFailureExemption` binds all six historical runtime
+hashes. The installed historical script comes from source
+`1c9c8d94a5390e4f3613400617bd13e64e21d583`, SHA256
+`53a95099f2b119c0299d502fe30b53d8b4b231ce7b6a4029c661d16f4d512213`.
+Review of those exact bytes places the database check before `BEFORE` and the
+broker subprocess. Its libpq `PGDATABASE` URI lacked explicit `--dbname` handling;
+the independently diagnosed connection preflight failed before ingestion.
+
+This is one explicit exemption, not an automatic job retry. Before admitting a
+new ingestion opportunity, the old job must remain the sole visible prior job
+for `/app/qualify-broker`. The controller freshly GETs its exact failed native
+identity and complete bounded logs. It requires precisely six matching binary
+receipts, `IDENTITY:verified`, then `FAIL:database`, in that order, attributed to
+the exact job and time range. Extra, duplicate, incomplete, nonreceipt or
+broker-execution messages refuse admission. No `BEFORE`, `EXIT`, successful job,
+unknown prior run or second attempt is exempt. The failed job is never deleted.
+
+Only after this proof may lost-POST reconciliation ignore that old ID; any new
+candidate must satisfy the normal exact command/service/plan/time checks.
+Creation is still attempted once, never replayed after an uncertain response.
+Independent cleanup can revalidate the old proof before reconciling its own new
+job. All receipts, including the failed attempt and exemption proof, remain.
+
+The previous $1 reservation remains charged to the conservative ledger.
+`ledgerBeforeUSD=47.2555575886` plus a fresh `$1.00` reserve yields
+`48.2555575886`, below the existing `$50` cap. The exemption cannot be admitted
+with a smaller prior ledger. Expiry remains `2026-11-07T21:59:00Z`; the new job
+retains the normal 120-second runtime, up to 45-second shutdown, trading=false,
+original-byte/metering limits and persistent standby configuration.
 
 ## Evidence and limits
 
@@ -127,7 +169,7 @@ rewind or rollback of committed projections is performed after the job ends.
 Offline checks: `python3 -B -m unittest discover -s scripts -p 'test_render*.py'`
 and `sh -n scripts/render-broker-qualification-remote.sh`. These mocks and the local shell environment regression make no
 provider, Render, AWS or database calls; real preflight and ingestion remain an
-explicitly admitted GitHub operation.
+explicitly admitted GitHub or separately authorized attended local operation.
 
 The SQL boundary also has a real disposable PostgreSQL18 regression:
 
@@ -139,7 +181,7 @@ It requires the already available official `postgres:18.4-bookworm` image and
 local Docker access. The supplied forward artifact must match the fixed reviewed
 SHA; this preparation branch does not copy the separate upgrade into its source.
 The fixture installs the unchanged baseline/grants and forward SQL in an isolated
-internal network, then executes every extracted preflight/snapshot query with the
+internal network, then executes the installed SQL shell function and every preflight/snapshot query with the
 actual restricted broker login using TLS/SCRAM. It verifies nonzero metrics,
 active and expired-but-owned sessions, released/other-network exclusion and
 continued denial of the underlying table. Metrics come only from the already

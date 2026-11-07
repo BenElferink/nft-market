@@ -40,6 +40,7 @@ def main():
     pre=re.findall(r'^test "\$\(sql "(SELECT .*?)"\)" = t$',remote,re.M)
     snap=re.findall(r'^snapshot\(\) \{ sql "(SELECT .*?)"; \}$',remote,re.M)
     require(len(pre)==len(snap)==1 and remote.count('sql "')==2,'exact_remote_sql_extraction')
+    sql_function = next(line for line in remote.splitlines() if line.startswith('sql()'))
     require('operations.provider_admission_ports' not in snap[0],'private_table_read')
     spec=importlib.util.spec_from_file_location('timed_qualification',ROOT/'scripts/render-broker-qualification.py')
     module=importlib.util.module_from_spec(spec)
@@ -65,7 +66,12 @@ def main():
 
     def sql(text,role='aggro_owner',readonly=False,check=True,secret=password):
         opts=['-e','PGPASSWORD='+secret,'-e','PGSSLMODE=require']
-        if readonly:opts+=['-e','PGOPTIONS=-c default_transaction_read_only=on -c statement_timeout=10000 -c search_path=pg_catalog,operations']
+        if readonly:
+            # Exercise the installed shell function, including libpq URL handling.
+            # Extracting only the SELECT previously missed a connection failure.
+            url='postgresql://'+role+':'+secret+'@'+address+'/aggro'
+            return command(['docker','exec','-i','-e','DATABASE_URL='+url,name,
+                            '/bin/sh','-ec',sql_function+'\nsql "$1"','qualification-sql',text],check=check)
         return command(['docker','exec','-i',*opts,name,'psql','-h',address,'-U',role,'-d','aggro','-XAtq','--set','ON_ERROR_STOP=1'],text.encode(),check=check)
 
     try:
@@ -105,7 +111,7 @@ GRANT SELECT ON operations.forward_upgrades TO aggro_render_api,aggro_render_bro
         require(empty['ownedSessions']==0 and empty['provider']==[] and empty['cursor'] is None,'empty_snapshot')
         checks.append('exact_empty_snapshot')
         denied=sql('SELECT * FROM operations.provider_admission_ports',role,True,check=False)
-        require(denied.returncode!=0 and b'permission denied for table provider_admission_ports' in denied.stderr,'underlying_read_not_denied')
+        require(denied.returncode!=0 and sql("SELECT has_table_privilege(current_user,'operations.provider_admission_ports','SELECT')",role,True).stdout.strip()==b'f','underlying_read_not_denied')
         checks.append('underlying_table_remains_denied')
         sql("""INSERT INTO operations.provider_admission_ports(network,provider,port_id,lease_owner,expires_at,requests_admitted,sessions_admitted,protocol_calls,protocol_messages,stream_events) VALUES
 ('mainnet','ogmios',repeat('a',64),'active',clock_timestamp()+interval '1 hour',2,3,4,5,6),

@@ -15,6 +15,7 @@ on:
       - .github/workflows/render-backup-qualification.yml
       - scripts/render-broker-qualification.py
       - scripts/test_render_broker_qualification.py
+      - scripts/test_render_broker_preflight_retry.py
       - scripts/qualify-broker-sql.py
       - scripts/render-broker-qualification-remote.sh
       - scripts/render-broker-qualification-admission.json
@@ -48,6 +49,7 @@ on:
       - .github/workflows/render-backup-qualification.yml
       - scripts/render-broker-qualification.py
       - scripts/test_render_broker_qualification.py
+      - scripts/test_render_broker_preflight_retry.py
       - scripts/qualify-broker-sql.py
       - scripts/render-broker-qualification-remote.sh
       - scripts/render-broker-qualification-admission.json

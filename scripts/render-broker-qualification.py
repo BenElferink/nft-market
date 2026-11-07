@@ -32,6 +32,21 @@ TERMINAL = {'succeeded', 'failed', 'canceled'}
 PATHS = ('/app/backend', '/app/runtimecheck', '/app/dbbackup', '/app/aggro-adder', '/app/entrypoint', '/app/qualify-broker')
 COMMAND = '/app/qualify-broker'
 MAX_CHARGED_SECONDS = 900
+PREFLIGHT_JOB = 'job-dbnmtf0u01pc73d6s90g'
+PREFLIGHT_SOURCE = '1c9c8d94a5390e4f3613400617bd13e64e21d583'
+PREFLIGHT_SCRIPT = '53a95099f2b119c0299d502fe30b53d8b4b231ce7b6a4029c661d16f4d512213'
+
+
+def preflight_failure_binding(value):
+    require(isinstance(value, dict) and set(value) == {'jobId', 'createdAt', 'finishedAt', 'imageSource', 'inventory'}, 'preflight_exemption_shape')
+    require(value['jobId'] == PREFLIGHT_JOB and value['imageSource'] == PREFLIGHT_SOURCE
+            and value['createdAt'] == '2026-11-07T18:32:28.099694Z'
+            and value['finishedAt'] == '2026-11-07T18:32:43Z', 'preflight_exemption_identity')
+    pins = value['inventory']
+    require(isinstance(pins, dict) and set(pins) == set(PATHS)
+            and all(isinstance(v, str) and re.fullmatch('[a-f0-9]{64}', v) for v in pins.values())
+            and pins['/app/qualify-broker'] == PREFLIGHT_SCRIPT, 'preflight_exemption_inventory')
+    return value
 
 
 def read_json(path, limit=65536):
@@ -52,6 +67,8 @@ def admission(path, execute=False, now=None):
             and all(value[k] is False for k in ('deployedProviderVersionKnown', 'accountBillingPipelineVerified', 'physicalSocketRetirementProved')), 'metering_basis')
     require(value['utxorpcURL'] == 'https://cardano-mainnet.utxorpc-m1.demeter.run'
             and value['ogmiosURL'] == 'wss://cardano-mainnet-v7.ogmios-m1.dmtr.host', 'approved_native_targets')
+    if 'preflightFailureExemption' in value:
+        preflight_failure_binding(value['preflightFailureExemption'])
     if execute:
         require(value['armed'] is True, 'admission_not_armed')
         require(0 < (d.timestamp(value['expiresAt']) - (now or d.utcnow())).total_seconds() <= 86400, 'admission_expired')
@@ -67,6 +84,8 @@ def admission(path, execute=False, now=None):
                 and money['ledgerBeforeUSD'] + money['reservedUSD'] <= money['capUSD']
                 and money['hourlyRateUSD'] == Decimal('0.035') and money['providerAllowanceUSD'] >= 0
                 and money['reservedUSD'] >= money['hourlyRateUSD'] * Decimal(MAX_CHARGED_SECONDS) / 3600 + money['providerAllowanceUSD'], 'qualification_budget')
+        if 'preflightFailureExemption' in value:
+            require(money['ledgerBeforeUSD'] >= Decimal('47.2555575886'), 'preflight_previous_reserve_retained')
         require(0 <= ((now or d.utcnow()) - d.timestamp(b['quotedAt'])).total_seconds() <= 86400, 'quote_freshness')
         require(value['kupoURL'] == 'https://cardano-mainnet-v2.kupo-m1.dmtr.host', 'kupo_target')
         require(re.fullmatch('[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]', value['evidenceBucket']), 'archive_bucket')
@@ -185,6 +204,7 @@ class Qualification:
         self.d, self.a, self.inventory, self.root = delivery, a, inventory, root
         self.clock, self.sleep = clock, sleep
         self.job = None
+        self.exempted_preflight_job = None
         self.command = None
         self.issued = None
         self.cancel_intent = self.d.root / 'cancel-intent.json'
@@ -222,10 +242,63 @@ class Qualification:
             require(job['id'] == self.job, 'job_id_drift')
         return job
 
+    def prior_attempts(self, rows):
+        require(isinstance(rows, list) and len(rows) < 100, 'job_list_limit')
+        jobs = [row.get('job', row) for row in rows]
+        require(all(isinstance(job, dict) and isinstance(job.get('id'), str) for job in jobs)
+                and len({job['id'] for job in jobs}) == len(jobs), 'job_list_identity')
+        return [job for job in jobs if job.get('startCommand') == COMMAND]
+
+    def verify_preflight_failure(self, listed):
+        approved = preflight_failure_binding(self.a['preflightFailureExemption'])
+        identifier = approved['jobId']
+        # Fresh native identity and complete log read, never the old local projection alone.
+        job = self.d.api('GET', PREFIX + '/' + identifier)
+        for observed in (listed, job):
+            require(observed['id'] == identifier and observed['serviceId'] == SID
+                    and observed['planId'] == PLAN and observed['startCommand'] == COMMAND
+                    and observed['status'] == 'failed' and observed['createdAt'] == approved['createdAt']
+                    and observed['finishedAt'] == approved['finishedAt'], 'preflight_job_identity')
+        start, end = d.timestamp(approved['createdAt']), d.timestamp(approved['finishedAt'])
+        require(start <= end <= self.clock() and (end-start).total_seconds() < 30, 'preflight_job_time')
+        query = urlencode({'ownerId': d.WORKSPACE, 'resource': identifier, 'type': 'app', 'limit': 100,
+                           'direction': 'forward', 'startTime': start.isoformat(), 'endTime': (end+dt.timedelta(seconds=2)).isoformat()})
+        logs = self.d.api('GET', '/logs?' + query)
+        expected = ['AGGRO_BROKER_BINARY_' + path.removeprefix('/app/') + ':' + approved['inventory'][path] for path in PATHS]
+        expected += ['AGGRO_BROKER_IDENTITY:verified', 'AGGRO_BROKER_FAIL:database']
+        require(isinstance(logs, dict) and logs.get('hasMore') is False
+                and isinstance(logs.get('logs'), list) and len(logs['logs']) == len(expected), 'preflight_complete_logs')
+        previous = start
+        for row, message in zip(logs['logs'], expected):
+            stamp = d.timestamp(row['timestamp'])
+            labels = {item['name']: item['value'] for item in row['labels']}
+            require(len(labels) == len(row['labels']) and labels.get('resource') == identifier
+                    and labels.get('type') == 'app' and previous <= stamp <= end+dt.timedelta(seconds=2)
+                    and row.get('message') == message, 'preflight_log_identity')
+            previous = stamp
+        proof = {'jobId': identifier, 'createdAt': approved['createdAt'], 'finishedAt': approved['finishedAt'],
+                 'historicalScriptSHA256': PREFLIGHT_SCRIPT, 'terminalAndCompleteLogsVerified': True, 'ingestionOpportunityConsumed': False}
+        path = self.d.root / 'prior-preflight-exempted.json'
+        if path.exists():
+            saved = read_json(path)
+            require(saved['source'] == self.d.source and saved['image'] == self.d.image
+                    and saved['platform'] == self.d.platform and all(saved.get(k) == v for k, v in proof.items()), 'preflight_saved_identity')
+        else:
+            self.save('prior-preflight-exempted', proof)
+        self.exempted_preflight_job = identifier
+
+    def check_prior_attempts(self, rows):
+        matches = self.prior_attempts(rows)
+        if 'preflightFailureExemption' in self.a:
+            approved = preflight_failure_binding(self.a['preflightFailureExemption'])
+            require(len(matches) == 1 and matches[0]['id'] == approved['jobId'], 'one_use_job_already_attempted')
+            self.verify_preflight_failure(matches[0])
+        else:
+            require(not matches, 'one_use_job_already_attempted')
+
     def reconcile(self):
         rows = self.d.api('GET', PREFIX + '?limit=100')
-        require(isinstance(rows, list) and len(rows) < 100, 'job_list_limit')
-        matches = [r.get('job', r) for r in rows if r.get('job', r).get('startCommand') == self.command]
+        matches = [job for job in self.prior_attempts(rows) if job['id'] != self.exempted_preflight_job]
         require(len(matches) <= 1, 'duplicate_job')
         if matches:
             self.job = self.shape(matches[0])['id']
@@ -315,7 +388,7 @@ class Qualification:
         require(sha((self.root / 'backend/baseline/upgrades/provider-recovery-budget-v1.sql').read_bytes()) == UPGRADE, 'upgrade_source_missing')
         require(self.prepare(), 'configuration_not_ready')
         rows = self.d.api('GET', PREFIX + '?limit=100')
-        require(len(rows) < 100 and not any(r.get('job', r).get('startCommand') == COMMAND for r in rows), 'one_use_job_already_attempted')
+        self.check_prior_attempts(rows)
         revision_guard()
         self.unchanged()
         self.issued = self.clock()
@@ -387,6 +460,12 @@ def cleanup(root):
         q.job = read_json(created)['jobId']
         require(re.fullmatch(r'job-[a-z0-9]{20}', q.job), 'cleanup_job')
     else:
+        q.a = read_json(root / 'scripts/render-broker-qualification-admission.json')
+        if 'preflightFailureExemption' in q.a:
+            rows = q.prior_attempts(q.d.api('GET', PREFIX + '?limit=100'))
+            old = [job for job in rows if job['id'] == PREFLIGHT_JOB]
+            require(len(old) == 1, 'preflight_cleanup_identity')
+            q.verify_preflight_failure(old[0])
         q.reconcile()
         require(q.job is not None, 'create_outcome_unknown_do_not_retry')
     q.cancel()
