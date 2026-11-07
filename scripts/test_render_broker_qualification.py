@@ -96,6 +96,7 @@ class Tests(unittest.TestCase):
         upgrade.start(); self.addCleanup(upgrade.stop)
         self.clock = Clock()
         self.a = q.admission(ROOT/'scripts/render-broker-qualification-admission.json')
+        self.a.pop('preflightFailureExemption', None)
         self.a.update(armed=True, expiresAt=(self.clock()+dt.timedelta(hours=1)).isoformat(),
                       originalBytesReceiptSHA256='c'*64, meteringReceiptSHA256='d'*64,
                       kupoURL='https://cardano-mainnet-v2.kupo-m1.dmtr.host', evidenceBucket='aggro-evidence-fixture')
@@ -268,8 +269,8 @@ class Tests(unittest.TestCase):
         remote = (self.root/'scripts/render-broker-qualification-remote.sh').read_text()
         function = next(line for line in remote.splitlines() if line.startswith('sql()'))
         probe = self.root/'child.py'
-        probe.write_text("import os,sys\nvalue=os.environ.get('PGOPTIONS','')\nif sys.argv[1]=='sql': assert 'default_transaction_read_only=on' in value\nelse: assert not value, 'production store.Open rejects PGOPTIONS'\n")
-        function = function.replace('/usr/bin/timeout --kill-after=2s 12s /usr/bin/psql -XAtq --set ON_ERROR_STOP=1 --command', shlex.quote(sys.executable)+' '+shlex.quote(str(probe))+' sql')
+        probe.write_text("import os,sys\nvalue=os.environ.get('PGOPTIONS','')\nif sys.argv[1]=='sql':\n assert 'default_transaction_read_only=on' in value\n assert sys.argv[2:4] == ['--dbname',os.environ['DATABASE_URL']]\nelse: assert not value, 'production store.Open rejects PGOPTIONS'\n")
+        function = function.replace('/usr/bin/timeout --kill-after=2s 12s /usr/bin/psql', shlex.quote(sys.executable)+' '+shlex.quote(str(probe))+' sql')
         child = shlex.quote(sys.executable)+' '+shlex.quote(str(probe))+' broker'
         env = {**os.environ, 'DATABASE_URL': 'synthetic-no-network'}; env.pop('PGOPTIONS',None)
         subprocess.run(['/bin/sh','-ec',function+'\nsql ignored\n'+child],env=env,check=True,timeout=5,capture_output=True)

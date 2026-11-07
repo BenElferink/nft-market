@@ -16,12 +16,26 @@
   "evidenceBucket": "aggro-evidence-374315430813-us-east-2",
   "budget": {
     "reservedUSD": "1.00",
-    "ledgerBeforeUSD": "46.2555575886",
+    "ledgerBeforeUSD": "47.2555575886",
     "capUSD": 50,
     "quoteReceiptSHA256": "0018bfb9844f91c8a36822f33925249bba4a70ff6a8247d37fac94d27d965a97",
     "planId": "plan-srv-008",
     "hourlyRateUSD": "0.035",
     "providerAllowanceUSD": "0.99",
     "quotedAt": "2026-11-07T16:43:46.035402+00:00"
+  },
+  "preflightFailureExemption": {
+    "jobId": "job-dbnmtf0u01pc73d6s90g",
+    "createdAt": "2026-11-07T18:32:28.099694Z",
+    "finishedAt": "2026-11-07T18:32:43Z",
+    "imageSource": "1c9c8d94a5390e4f3613400617bd13e64e21d583",
+    "inventory": {
+      "/app/backend": "b4848f18091b384d7f74d1d2b38d9550ce658bb1d4f8dc91c4bda564f73f0d9a",
+      "/app/runtimecheck": "141568e093917265e826bcb978fb629a6bfee4fc3a394635f81b3616a86a4d60",
+      "/app/dbbackup": "ab480639af92b10c5650df7c6aaad1b2566b890b9ab5ef6d4f797b6029aee834",
+      "/app/aggro-adder": "80f02a9eafb218bd35d9ef6d7dd5aab3be1eecb3d510bea07ffd376c2f95de01",
+      "/app/entrypoint": "ddb20c508e6111930c5bb6e07523f365a8ce89c26171b86debb7e1be6847652f",
+      "/app/qualify-broker": "53a95099f2b119c0299d502fe30b53d8b4b231ce7b6a4029c661d16f4d512213"
+    }
   }
 }
