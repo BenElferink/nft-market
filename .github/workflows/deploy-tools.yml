@@ -9,6 +9,9 @@ on:
       - scripts/test_render_blueprint.py
       - scripts/render-delivery.py
       - scripts/test_render_delivery.py
+      - scripts/render-provider-config.py
+      - scripts/test_render_provider_config.py
+      - .github/workflows/render-provider-config.yml
       - .github/workflows/render-delivery.yml
       - scripts/qualify-render-baseline.py
       - Makefile
@@ -29,6 +32,9 @@ on:
       - .github/workflows/render-delivery.yml
       - scripts/render-delivery.py
       - scripts/test_render_delivery.py
+      - scripts/render-provider-config.py
+      - scripts/test_render_provider_config.py
+      - .github/workflows/render-provider-config.yml
       - deploy/**
       - backend/baseline/**
       - scripts/render-blueprint.py
