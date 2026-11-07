@@ -68,6 +68,12 @@ type AdmissionStore interface {
 	ProviderCooldown(context.Context, store.AdmissionPort, time.Duration) error
 }
 
+// Stream accounting is an optional capability so unrelated admission clients
+// retain their interface. Native ingestion requires it and fails closed when absent.
+type streamFrameStore interface {
+	RecordProviderStreamFrame(context.Context, store.ProviderSessionRequest) (bool, error)
+}
+
 // Outcomes carry fixed categories and the current owner/token, never provider
 // endpoints, credentials or upstream error bodies.
 type sessionOutcomeStore interface {
@@ -380,6 +386,35 @@ func (l *AdmissionLease) record(ctx context.Context, kind string) error {
 	}
 	return nil
 }
+
+// RecordStreamFrame retains the pre-read lease check in Next, then atomically
+// checks ownership and records both counters after the received frame.
+func (l *AdmissionLease) RecordStreamFrame(ctx context.Context) error {
+	if l == nil {
+		return nil
+	}
+	if l.ctx.Err() != nil || !time.Now().Before(l.deadline) {
+		l.Close()
+		return ErrAdmissionLeaseLost
+	}
+	recorder, ok := l.client.Admission.(streamFrameStore)
+	if !ok {
+		l.Close()
+		return ErrAdmissionUnavailable
+	}
+	opctx, cancel := context.WithTimeout(ctx, min(2*time.Second, time.Until(l.deadline)))
+	defer cancel()
+	allowed, err := recorder.RecordProviderStreamFrame(opctx, l.request)
+	if err != nil || !allowed {
+		l.Close()
+		if err != nil && time.Now().Before(l.deadline) {
+			return ErrAdmissionUnavailable
+		}
+		return ErrAdmissionLeaseLost
+	}
+	return nil
+}
+
 func (l *AdmissionLease) RecordStreamEvent(ctx context.Context) error {
 	return l.record(ctx, "stream_event")
 }

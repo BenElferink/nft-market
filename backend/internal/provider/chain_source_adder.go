@@ -255,11 +255,13 @@ func (s *adderStream) Next(ctx context.Context) (ChainEvent, error) {
 	if err != nil {
 		return ChainEvent{}, err
 	}
-	if err = s.lease.RecordStreamEvent(ctx); err != nil {
-		return ChainEvent{}, errors.Join(ErrChainSourceYield, err)
-	}
-	if err = s.lease.RecordMessage(ctx); err != nil {
-		return ChainEvent{}, errors.Join(ErrChainSourceYield, err)
+	if err = s.lease.RecordStreamFrame(ctx); err != nil {
+		if errors.Is(err, ErrAdmissionLeaseLost) {
+			return ChainEvent{}, errors.Join(ErrChainSourceYield, err)
+		}
+		// A failed atomic metric statement is not ordinary turn expiry or an
+		// upstream outage. Preserve the failure; do not admit a fallback/prefix.
+		return ChainEvent{}, err
 	}
 	if nativeUndoCrossesCheckpoint(f, s.initial) {
 		return ChainEvent{}, ErrChainCheckpointContradiction

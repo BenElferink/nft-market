@@ -77,6 +77,26 @@ func (db *DB) ProviderSessionOutcome(ctx context.Context, r ProviderSessionReque
 func (db *DB) ProviderSessionRecoveryMetrics(ctx context.Context) ([]Document, error) {
 	return db.Documents(ctx, `SELECT row_to_json(m) FROM (SELECT network,provider,open_episodes AS "openEpisodes",connecting,retrying,escalated,resolved,attempts,"physical_closure_proved" AS "physicalClosureProved",billing_known AS "billingKnown" FROM provider_session_recovery_metrics()) m`)
 }
+
+// RecordProviderStreamFrame checks the exact UTxORPC owner/token and records
+// both frame counters in one SQL statement. The check holds the port row lock
+// through both writes; a statement error rolls both metrics back together.
+func (db *DB) RecordProviderStreamFrame(ctx context.Context, r ProviderSessionRequest) (bool, error) {
+	if r.Port.Provider != "utxorpc" {
+		return false, errors.New("stream frame requires UTxORPC admission")
+	}
+	var allowed bool
+	err := db.Pool.QueryRow(ctx, `WITH checked AS MATERIALIZED (
+ SELECT allowed FROM operations.provider_session_admit('check',$1,$2,$3,$4,$5,$6,$7,$8,$9)
+), recorded AS MATERIALIZED (
+ SELECT operations.provider_admission_record($1,$2,$3,'stream_event',1),
+        operations.provider_admission_record($1,$2,$3,'message',1)
+ FROM checked WHERE allowed
+) SELECT EXISTS(SELECT FROM recorded)`, r.Port.Network, r.Port.Provider, r.Port.ID, r.Owner,
+		r.Class, r.Token, r.Wait.Milliseconds(), r.Hold.Milliseconds(), r.Grace.Milliseconds()).Scan(&allowed)
+	return allowed, err
+}
+
 func (db *DB) RecordProviderMetric(ctx context.Context, p AdmissionPort, kind string, count int) error {
 	_, err := db.Pool.Exec(ctx, `SELECT provider_admission_record($1,$2,$3,$4,$5)`, p.Network, p.Provider, p.ID, kind, count)
 	return err
