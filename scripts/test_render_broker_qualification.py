@@ -4,6 +4,7 @@ import datetime as dt
 import importlib.util
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import signal
@@ -100,7 +101,7 @@ class Tests(unittest.TestCase):
                       kupoURL='https://cardano-mainnet-v2.kupo-m1.dmtr.host', evidenceBucket='aggro-evidence-fixture')
         self.a['budget'] = {'reservedUSD': 1, 'ledgerBeforeUSD': 40, 'capUSD': 50, 'quoteReceiptSHA256': 'e'*64, 'planId': q.PLAN, 'quotedAt': self.clock().isoformat(), 'hourlyRateUSD': '0.035', 'providerAllowanceUSD': '0.10'}
         remote = self.root/'scripts/render-broker-qualification-remote.sh'
-        remote.write_text(remote.read_text().replace('admission_deadline=0', 'admission_deadline='+str(int(d.timestamp(self.a['expiresAt']).timestamp()))))
+        remote.write_text(re.sub(r'^admission_deadline=[0-9]+$', 'admission_deadline='+str(int(d.timestamp(self.a['expiresAt']).timestamp())), remote.read_text(), flags=re.M))
         self.admission = self.root/'scripts/render-broker-qualification-admission.json'
         self.admission.write_text(json.dumps(self.a))
         self.peer = Peer(self.clock)
