@@ -40,24 +40,29 @@ type physicalPoint struct {
 var physicalCheckpoint = physicalPoint{Slot: 9876, Hash: strings.Repeat("ab", 32)}
 
 type physicalQualificationPeer struct {
-	active, peak, upgrades, rejected atomic.Int32
-	proofs                           atomic.Int32
-	occupied                         atomic.Bool // Explicit simulated upstream single-session enforcement.
-	accountingOccupied               atomic.Bool // Deliberately independent from physical EOF.
-	mu                               sync.Mutex
-	points                           []physicalPoint
-	bodies                           []string
+	allowOverlap                                      bool // This test-only mode deliberately supplies no upstream capacity fence.
+	holdEvaluation                                    atomic.Bool
+	evaluationHeld, releaseEvaluation, evaluationSent chan struct{}
+	active, peak, upgrades, rejected                  atomic.Int32
+	proofs                                            atomic.Int32
+	occupied                                          atomic.Bool // Explicit simulated upstream single-session enforcement.
+	accountingOccupied                                atomic.Bool // Deliberately independent from physical EOF.
+	mu                                                sync.Mutex
+	points                                            []physicalPoint
+	bodies                                            []string
 }
 
 func (p *physicalQualificationPeer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	p.upgrades.Add(1)
-	if p.accountingOccupied.Load() || !p.occupied.CompareAndSwap(false, true) {
+	if p.accountingOccupied.Load() || (!p.allowOverlap && !p.occupied.CompareAndSwap(false, true)) {
 		p.rejected.Add(1)
 		w.WriteHeader(http.StatusTooManyRequests)
 		fmt.Fprint(w, `{"message":"Connection limit exceeded"}`)
 		return
 	}
-	defer p.occupied.Store(false)
+	if !p.allowOverlap {
+		defer p.occupied.Store(false)
+	}
 	socket, err := websocket.Accept(w, r, nil)
 	if err != nil {
 		return
@@ -117,8 +122,20 @@ func (p *physicalQualificationPeer) ServeHTTP(w http.ResponseWriter, r *http.Req
 		default:
 			return
 		}
+		held := request.Method == "evaluateTransaction" && p.holdEvaluation.CompareAndSwap(true, false)
+		if held {
+			close(p.evaluationHeld)
+			select {
+			case <-p.releaseEvaluation:
+			case <-r.Context().Done():
+				return
+			}
+		}
 		if socket.Write(r.Context(), websocket.MessageText, store.JSON(store.Document{"id": request.ID, "result": result})) != nil {
 			return
+		}
+		if held {
+			close(p.evaluationSent)
 		}
 	}
 }
@@ -190,8 +207,8 @@ func TestPhysicalQualificationProcessHelper(t *testing.T) {
 	commands := bufio.NewScanner(os.Stdin)
 	for commands.Scan() {
 		switch commands.Text() {
-		case "paused-call":
-			paused.armed.Store(true)
+		case "paused-call", "response-call":
+			paused.armed.Store(commands.Text() == "paused-call")
 			go func() {
 				_, err := session.Call(context.Background(), "evaluateTransaction", store.Document{"transaction": store.Document{"cbor": physicalFixtureCBOR}})
 				if !errors.Is(err, ErrAdmissionLeaseLost) {
@@ -609,4 +626,140 @@ func TestPhysicalQualificationAccountingDelayDoesNotAmplify429(t *testing.T) {
 	}
 	assertPhysicalContinuity(t, db, peer, before, 1)
 	t.Log("local EOF and simulated occupied provider accounting are separate; one429 installed unchanged shared30s cooldown;3replicas made zero further upgrades; real provider accounting delay remains unknown")
+}
+
+// Unlike the hard-cap fixture above, this peer accepts both physical sockets.
+// The assertion is logical fencing, not remote closure or provider capacity.
+func TestPhysicalQualificationPermissivePeerFencesFrozenHolder(t *testing.T) {
+	db := providerSQLFixture(t)
+	before := seedPhysicalCheckpoint(t, db)
+	tx, err := cardano.ParseTransaction(physicalFixtureCBOR)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.Pool.Exec(context.Background(), `INSERT INTO indexer_jobs(queue,payload,idempotency_key) VALUES('qualification-only',jsonb_build_object('bodyHash',$1::text,'unsignedCBOR',$2::text),'frozen-holder-retained-intent')`, tx.Hash, physicalFixtureCBOR); err != nil {
+		t.Fatal(err)
+	}
+	readIntent := func() string {
+		var raw []byte
+		if err := db.Pool.QueryRow(context.Background(), `SELECT row_to_json(j) FROM indexer_jobs j WHERE idempotency_key='frozen-holder-retained-intent'`).Scan(&raw); err != nil {
+			t.Fatal(err)
+		}
+		return string(raw)
+	}
+	intent := readIntent()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	peer := &physicalQualificationPeer{allowOverlap: true, evaluationHeld: make(chan struct{}), releaseEvaluation: make(chan struct{}), evaluationSent: make(chan struct{})}
+	server := httptest.NewServer(peer)
+	t.Cleanup(server.Close)
+	// Unblock the owned handler even if an assertion fails before its release.
+	var release sync.Once
+	t.Cleanup(func() { release.Do(func() { close(peer.releaseEvaluation) }) })
+	holder := startPhysicalHolder(t, ctx, server.URL)
+	original := readPhysicalLease(t, db)
+	peer.holdEvaluation.Store(true)
+	if _, err = fmt.Fprintln(holder.input, "response-call"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-peer.evaluationHeld:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	if err = holder.cmd.Process.Signal(syscall.SIGSTOP); err != nil {
+		t.Fatal(err)
+	}
+	// First establish that the socket survives natural expiry: Signal returning
+	// alone does not confirm the child has stopped. Only then buffer the genuine
+	// response for the frozen receiver. No fixture SQL clock is rewritten.
+	waitNaturalPhysicalExpiry(t, ctx, db)
+	if peer.active.Load() != 1 {
+		t.Fatal("frozen physical holder vanished")
+	}
+	release.Do(func() { close(peer.releaseEvaluation) })
+	select {
+	case <-peer.evaluationSent:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	candidate := admittedClient(db, server.URL, 8*time.Second)
+	session, err := candidate.Connect(WithAdmissionClass(ctx, AdmissionIngestion))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+	current := readPhysicalLease(t, db)
+	if current.Owner == original.Owner || current.Token <= original.Token || peer.active.Load() != 2 || peer.peak.Load() != 2 || peer.rejected.Load() != 0 {
+		t.Fatal("expected overlapping sockets with a new logical owner", peer.active.Load(), peer.peak.Load(), peer.rejected.Load())
+	}
+	stale := store.ProviderSessionRequest{Port: original.Port, Owner: original.Owner, Token: original.Token, Class: 0, Wait: time.Second, Hold: 2 * time.Second, Grace: 2 * time.Second}
+	decision, err := db.ProviderSession(ctx, "check", stale)
+	if err != nil || decision.Allowed {
+		t.Fatal("old token retained SQL authority", err)
+	}
+	if err = db.ProviderSessionOutcome(ctx, stale, "ready"); !errors.Is(err, store.ErrProviderSessionOutcomeStale) {
+		t.Fatal("stale ready outcome committed")
+	}
+	if _, err = db.ProviderSession(ctx, "release", stale); err != nil {
+		t.Fatal(err)
+	}
+	if got := readPhysicalLease(t, db); got != current {
+		t.Fatal("stale release changed successor")
+	}
+	if err = holder.cmd.Process.Signal(syscall.SIGCONT); err != nil {
+		t.Fatal(err)
+	}
+	holder.await(t, ctx, "NFT203_FENCED") // Buffered stale response is not returned as success.
+	if _, err = fmt.Fprintln(holder.input, "check"); err != nil {
+		t.Fatal(err)
+	}
+	holder.await(t, ctx, "NFT203_FENCED") // A new stale call cannot reach the peer.
+	if _, err = fmt.Fprintln(holder.input, "exit"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-holder.done:
+		if holder.err != nil {
+			t.Fatal(holder.err)
+		}
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	waitPhysicalCondition(t, ctx, "old peer closed after resume", func() bool { return peer.active.Load() == 1 })
+	if got := readPhysicalLease(t, db); got != current {
+		t.Fatal("old holder cleanup changed successor")
+	}
+	if err = physicalRoundTrip(ctx, session); err != nil {
+		t.Fatal(err)
+	}
+	if string(readPhysicalCheckpoint(t, db)) != string(before) || readIntent() != intent {
+		t.Fatal("retained checkpoint or unsigned intent changed")
+	}
+	peer.mu.Lock()
+	points, bodies := append([]physicalPoint(nil), peer.points...), append([]string(nil), peer.bodies...)
+	peer.mu.Unlock()
+	if len(points) != 2 || len(bodies) != 3 {
+		t.Fatal("unexpected stale dispatch or lost successful call", len(points), len(bodies))
+	}
+	for _, point := range points {
+		if point != physicalCheckpoint {
+			t.Fatal("checkpoint changed")
+		}
+	}
+	for _, body := range bodies {
+		if body != physicalFixtureCBOR {
+			t.Fatal("original CBOR changed")
+		}
+	}
+	var resolved, ready, manual int
+	if err = db.Pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM provider_session_recovery_episodes WHERE predecessor_token=$1 AND predecessor_owner=$2 AND state='resolved' AND attempts=1),(SELECT count(*) FROM provider_session_recovery_attempts WHERE outcomes=ARRAY['ready']::text[]),(SELECT count(*) FROM provider_session_recoveries)`, original.Token, original.Owner).Scan(&resolved, &ready, &manual); err != nil || resolved != 1 || ready != 1 || manual != 0 {
+		t.Fatal("unexpected recovery state", resolved, ready, manual, err)
+	}
+	if peer.upgrades.Load() != 2 || peer.proofs.Load() != 1 || peer.rejected.Load() != 0 {
+		t.Fatal("unexpected native simulation calls", peer.upgrades.Load(), peer.proofs.Load(), peer.rejected.Load())
+	}
+	session.Close()
+	waitPhysicalCondition(t, ctx, "all owned peers closed", func() bool { return peer.active.Load() == 0 })
+	t.Log("permissive loopback peer: two overlapping sockets; stale buffered response/call/ready/release fenced, one automatic successor, retained checkpoint/unsigned intent unchanged, child reaped and both peers closed; no native provider or ingestion commit proof")
 }
