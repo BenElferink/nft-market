@@ -15,6 +15,9 @@ on:
       - scripts/render-broker-qualification-remote.sh
       - scripts/render-broker-qualification-admission.json
       - .github/workflows/render-broker-qualification.yml
+      - scripts/render-provider-config.py
+      - scripts/test_render_provider_config.py
+      - .github/workflows/render-provider-config.yml
       - .github/workflows/render-delivery.yml
       - scripts/qualify-render-baseline.py
       - Makefile
@@ -41,6 +44,9 @@ on:
       - scripts/render-broker-qualification-remote.sh
       - scripts/render-broker-qualification-admission.json
       - .github/workflows/render-broker-qualification.yml
+      - scripts/render-provider-config.py
+      - scripts/test_render_provider_config.py
+      - .github/workflows/render-provider-config.yml
       - deploy/**
       - backend/baseline/**
       - scripts/render-blueprint.py
