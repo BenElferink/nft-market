@@ -100,7 +100,7 @@ jobs:
             pg_restore --version | grep -E "^pg_restore \(PostgreSQL\) 18\.4 "
             sha256sum /app/backend /app/runtimecheck /app/dbbackup /app/aggro-adder /app/entrypoint /app/qualify-broker
           ' > runtime-inventory.txt
-      - name: Apply the admitted one-use owner upgrade, then verify five inactive roles
+      - name: Deliver and verify five inactive roles
         timeout-minutes: 95
         env:
           RENDER_API_KEY: ${{ secrets.RENDER_DEPLOY_API_KEY }}
