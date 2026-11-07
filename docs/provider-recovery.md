@@ -11,9 +11,10 @@ identity or an uncommitted outcome never becomes a successful session.
 This recovers logical ownership. An expired lease, a local socket close, a
 successful new connection and a provider's accounting retirement are different
 observations. No client-side SQL routine can prove a remote frozen/partitioned
-peer disappeared. The selected project baseline remains one physical Ogmios
-session across all consumers; production rollout must establish the provider's
-enforced admission/revocation boundary before relying on automatic recovery.
+peer disappeared. The accepted recovery criterion is one SQL-fenced owner across
+all consumers with durable 6/hour and 24/day replacement limits and automatic
+deferral. This does not establish a one-physical-socket provider guarantee; remote
+retirement and accounting remain unknown.
 No live provider contract, Free eligibility, RPO/RTO or capacity is established by
 these source/local fixtures.
 
@@ -34,7 +35,11 @@ clients/manual confirmation from clearing an open automatic episode.
 The ordinary failure delay is one/two/four seconds, increasing to a five-minute
 cap. HTTP429 keeps at least the shared thirty-second cooldown. Eight attempts,
 authentication or protocol failure makes escalation visible; automatic attempts
-continue at most once per five minutes. Success requires the same candidate's
+remain subject to the five-minute backoff and a durable ceiling of six
+replacement reservations per rolling hour and 24 per rolling 24 hours. These limits
+span resolved episodes and process restarts; only the initial predecessor token
+is excluded. Admission defers before reservation/dial when either window is full.
+Success requires the same candidate's
 Shelley network-magic proof and a current usable SQL fence, not HTTP101 or a
 cached verifier that would open another connection. All endpoint/key/error-body
 text stays outside these tables. Unresolved history is retained; resolved history
@@ -107,13 +112,21 @@ go -C backend test -race -count=1 \
 
 ## Live rollout and exceptional recovery
 
-Before deploying automatic recovery, establish the exact network/provider/account
-and aggregate session limits, all source/qualification/target consumers, provider
-capacity enforcement or revocation semantics and rejection/accounting behavior.
-Require actual checkpoint continuity and freshness on the target. The one-session
-baseline alone supplies none of that evidence. Billing/control-plane denial does
-not prove a process or remote socket stopped. Do not start a target lineage while
-an old writer/restart barrier remains unconfirmed.
+The accepted Ogmios recovery boundary is one SQL-fenced owner, rejection of stale
+work, and a durable replacement ceiling of six/hour and 24/day with automatic
+deferral. All source/qualification/target consumers of the same physical port
+must share its admission store. Native qualification must demonstrate these
+logical fences and the installed forward upgrade; checkpoint continuity and
+actual freshness remain separate target evidence.
+
+Remote socket retirement, provider accounting delay and cost remain unknown
+unless independently observed. A successful replacement, local close, SQL expiry
+or billing/control-plane denial does not prove remote retirement. Those unknowns
+must remain explicit; they are not prerequisites for claiming this narrower
+logical recovery criterion, nor may its success turn physical/accounting flags
+true. Do not start a target lineage while an old writer/restart barrier remains
+unconfirmed. Install the [explicit forward upgrade](render-database-baseline.md#explicit-provider-recovery-forward-upgrade)
+before new-runtime rollout.
 
 Generic/UTxORPC and the Adder relay retain conservative release/confirmed-recovery
 semantics. The schema-owner physical-confirmation procedure remains privileged
@@ -128,6 +141,12 @@ changes, deployment, restart, source shutdown, signing or cutover. Native provid
 qualification and the separate platform/bootstrap gates remain open.
 
 ## Offline qualification preparation
+
+The retained planner below describes the stronger physical-retirement/accounting
+experiment. Its unknown fields and strict gates remain unchanged. It does not
+replace the narrower approved SQL-fence/replacement-budget acceptance above;
+passing that acceptance must not fabricate this planner's missing evidence.
+
 
 [`plan-provider-qualification.py`](../scripts/plan-provider-qualification.py)
 prepares a review packet and assesses supplied receipts for the selected mainnet

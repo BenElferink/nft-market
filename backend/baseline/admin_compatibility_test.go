@@ -48,6 +48,8 @@ func TestPostgreSQL18RestrictedConsoleAndBrokerObservations(t *testing.T) {
 	exec(t, owner, "CREATE ROLE "+diagnosticOwner+" LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD '"+ownerPassword+"'")
 	t.Cleanup(func() {
 		owner.Exec(context.Background(), "ALTER DATABASE aggro_baseline_ci OWNER TO "+pgx.Identifier{originalOwner}.Sanitize())
+		owner.Exec(context.Background(), "ALTER TABLE operations.forward_upgrades OWNER TO "+pgx.Identifier{originalOwner}.Sanitize())
+		owner.Exec(context.Background(), "ALTER FUNCTION operations.provider_ogmios_session_admit(text,text,text,text,text,smallint,bigint,integer,integer,integer) OWNER TO "+pgx.Identifier{originalOwner}.Sanitize())
 		for _, function := range []string{"database_activity", "database_diagnostics"} {
 			owner.Exec(context.Background(), "ALTER FUNCTION console_observe."+function+"() OWNER TO "+pgx.Identifier{originalOwner}.Sanitize())
 		}
@@ -58,6 +60,10 @@ func TestPostgreSQL18RestrictedConsoleAndBrokerObservations(t *testing.T) {
 	exec(t, owner, "GRANT USAGE ON SCHEMA catalogue,application,operations,authorizer,console_auth,console_observe TO "+diagnosticOwner)
 	exec(t, owner, "GRANT CREATE ON SCHEMA console_observe TO "+diagnosticOwner)
 	exec(t, owner, "GRANT SELECT ON ALL TABLES IN SCHEMA catalogue,application,operations,authorizer,console_auth,console_observe TO "+diagnosticOwner)
+	// Keep required forward objects owned by the actual database owner while
+	// exercising the existing restricted diagnostics-owner fixture.
+	exec(t, owner, "ALTER TABLE operations.forward_upgrades OWNER TO "+diagnosticOwner)
+	exec(t, owner, "ALTER FUNCTION operations.provider_ogmios_session_admit(text,text,text,text,text,smallint,bigint,integer,integer,integer) OWNER TO "+diagnosticOwner)
 	for _, function := range []string{"database_activity", "database_diagnostics"} {
 		exec(t, owner, "ALTER FUNCTION console_observe."+function+"() OWNER TO "+diagnosticOwner)
 	}

@@ -3,6 +3,7 @@
   "git": {
     "deploymentEnabled": {
       "main": false,
+      "codex/nft-203-owner-stage-cleanup": false,
       "codex/nft-203-upgrade-delivery": false,
       "codex/nft-203-utxorpc-throttle": false,
       "codex/nft-203-frozen-holder": false,
@@ -48,6 +49,7 @@
       "codex/nft-357-resource-names": false,
       "codex/nft-353-focus-test": false,
       "codex/nft-357-final-names": false,
+      "codex/nft-203-replacement-budget": false,
       "codex/nft-203-provider-config": false
     }
   },

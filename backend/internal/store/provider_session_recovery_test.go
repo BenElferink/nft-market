@@ -238,6 +238,10 @@ func TestProviderSessionRecoveryAbandonedCandidateAndBoundedEscalation(t *testin
 		t.Fatal("crash outcome not durable", outcomes, err)
 	}
 	for attempt := int64(2); attempt <= 9; attempt++ {
+		// This test isolates exponential backoff; budget windows are covered separately.
+		if _, err := db.Pool.Exec(ctx, `UPDATE provider_session_recovery_attempts SET started_at=clock_timestamp()-interval '2 hours'`); err != nil {
+			t.Fatal(err)
+		}
 		recoveryRetryNow(t, db, first.Port)
 		next.Owner = fmt.Sprintf("%032x", attempt+10)
 		// Remove only the superseded synthetic waiter's reservation; production
