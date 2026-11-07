@@ -146,7 +146,7 @@ The wrapper suppresses arbitrary backend output. It retains strictly validated,
 job-attributed fixed messages and before/after read-only SQL projections:
 checkpoint/hash/watch/covered-slot, job and failure counts, local source/session
 ownership, provider counters, archive outbox counts and up to16 exact manifest
-locators. Other log text is counted and discarded. A failed run retains its
+locators. PostgreSQL JSON snapshots may span log rows. Each continuation must retain the exact job/type attribution, ordered timestamps and cumulative32KiB bound; the reassembled document must pass the same strict snapshot schema. A new receipt cannot complete a truncated snapshot. Other log text is counted and discarded. A failed run retains its
 terminal metadata and any valid bounded evidence; it never becomes success just
 because compute terminated.
 

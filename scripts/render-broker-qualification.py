@@ -338,14 +338,18 @@ class Qualification:
         evidence = {}
         order = []
         ignored = 0
-        for row in value['logs']:
+        continuations = 0
+        position = 0
+        while position < len(value['logs']):
+            row = value['logs'][position]
+            position += 1
             message = row.get('message', '')
             if not isinstance(message, str) or not message.startswith('AGGRO_BROKER_'):
                 ignored += 1
                 continue
             labels = {x['name']: x['value'] for x in row['labels']}
             require(len(labels) == len(row['labels']) and labels.get('resource') == self.job and labels.get('type') == 'app'
-                    and start <= d.timestamp(row['timestamp']) <= end+dt.timedelta(seconds=2) and len(message) <= 32768, 'log_identity')
+                    and start <= d.timestamp(row['timestamp']) <= end+dt.timedelta(seconds=2) and len(message.encode('utf-8')) <= 32768, 'log_identity')
             kind, sep, body = message.partition(':')
             require(sep and kind not in evidence, 'log_duplicate')
             order.append(kind)
@@ -354,7 +358,29 @@ class Qualification:
                 require(path in PATHS and body == self.inventory[path], 'runtime_binary_identity')
                 evidence[kind] = body
             elif kind in ('AGGRO_BROKER_BEFORE', 'AGGRO_BROKER_AFTER'):
-                evidence[kind] = snapshot(body)
+                # PostgreSQL json_agg inserts line breaks between entries. Render
+                # exposes those as separate log rows; retain the original JSON
+                # only after every continuation passes the same identity bounds.
+                stamp = d.timestamp(row['timestamp'])
+                while True:
+                    try:
+                        evidence[kind] = snapshot(body)
+                        break
+                    except json.JSONDecodeError:
+                        require(position < len(value['logs']), 'snapshot_incomplete')
+                        extra = value['logs'][position]
+                        text = extra.get('message', '')
+                        extra_labels = {x['name']: x['value'] for x in extra['labels']}
+                        next_stamp = d.timestamp(extra['timestamp'])
+                        require(isinstance(text, str) and not text.startswith('AGGRO_BROKER_')
+                                and len(extra_labels) == len(extra['labels'])
+                                and extra_labels.get('resource') == self.job and extra_labels.get('type') == 'app'
+                                and stamp <= next_stamp <= end+dt.timedelta(seconds=2)
+                                and len(body.encode('utf-8')) + len(text.encode('utf-8')) + 1 <= 32768, 'snapshot_continuation')
+                        body += '\n' + text
+                        stamp = next_stamp
+                        position += 1
+                        continuations += 1
             elif kind == 'AGGRO_BROKER_IDENTITY':
                 require(body == 'verified', 'identity_receipt'); evidence[kind] = body
             elif kind == 'AGGRO_BROKER_EXIT':
@@ -367,7 +393,7 @@ class Qualification:
                 require(body in ('preflight', 'identity', 'database', 'before', 'broker', 'after'), 'failure_receipt'); evidence[kind] = body
             else:
                 raise Refused('unknown_receipt')
-        self.save('job-evidence' + ('' if observation == 0 else '-' + str(observation)), {'jobId': self.job, 'evidence': evidence, 'unretainedNonReceiptRows': ignored})
+        self.save('job-evidence' + ('' if observation == 0 else '-' + str(observation)), {'jobId': self.job, 'evidence': evidence, 'unretainedNonReceiptRows': ignored, 'snapshotContinuationRows': continuations})
         binaries = ['AGGRO_BROKER_BINARY_' + p.removeprefix('/app/') for p in PATHS]
         require(job['status'] == 'succeeded' and set(evidence) == set(binaries) | {'AGGRO_BROKER_BEFORE', 'AGGRO_BROKER_AFTER', 'AGGRO_BROKER_IDENTITY', 'AGGRO_BROKER_EXIT', 'AGGRO_BROKER_FINISHED'}
                 and evidence['AGGRO_BROKER_EXIT']['status'] == 0
