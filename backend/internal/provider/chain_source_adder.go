@@ -297,6 +297,9 @@ func decodeNativeFrameWithAncestor(f bridgeFrame, network string, lookup func(st
 		if f.Reset == nil || f.Reset.Slot < 0 || (!cardano.Hash.MatchString(f.Reset.Hash) && !(f.Reset.Slot == 0 && f.Reset.Hash == "")) {
 			return e, bad
 		}
+		if (f.Tip.Slot == f.Reset.Slot) != (f.Tip.Hash == f.Reset.Hash) {
+			return e, bad
+		}
 		e.Direction = ChainBackward
 		if f.Reset.Hash != "" {
 			p := *f.Reset
@@ -337,6 +340,9 @@ func decodeNativeFrameWithAncestor(f bridgeFrame, network string, lookup func(st
 		e.Direction = ChainBackward
 		e.RollbackTo = retained
 		return e, nil
+	}
+	if f.Tip.Slot < int64(b.SlotNumber()) || (f.Tip.Slot == int64(b.SlotNumber())) != (f.Tip.Hash == b.Hash().String()) {
+		return e, bad
 	}
 	payload, err := evidence.Capture(evidence.Key{Network: network, Kind: evidence.Block, Hash: b.Hash().String()}, wrapped.RawBlock, evidence.Provenance{Source: "adder-utxorpc", BlockHash: b.Hash().String()})
 	if err != nil {
