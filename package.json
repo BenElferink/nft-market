@@ -39,7 +39,7 @@
     "lint-staged": "^17.6.0",
     "openapi-typescript": "7.13.0",
     "typescript": "^5.9.3",
-    "vitest": "^4.1.11"
+    "vitest": "^4.1.12"
   },
   "packageManager": "pnpm@10.17.1",
   "engines": {
@@ -52,7 +52,8 @@
     "overrides": {
       "jayson": "5.0.0",
       "source-map-js": "1.2.2",
-      "sharp": "0.35.5"
+      "sharp": "0.35.5",
+      "@typescript-eslint/typescript-estree>minimatch": "11.0.1"
     }
   }
 }
