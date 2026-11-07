@@ -70,7 +70,7 @@ CI is split by concern under `.github/workflows`, each triggered only by the pat
 | `storefront.yml` | API codegen drift, no-Mesh check, lint, typecheck, `test:unit`, production build and CSP/outage smoke tests with the two variables, `test:e2e` |
 | `integration.yml` | `test:integration` (browser builder → Go validator, release CLI → Aiken) and `test:e2e:go` |
 | `deploy-tools.yml` | Python tests for the GKE tooling and Makefile |
-| `dependency-audit.yml` | Production and tooling audits on dependency changes and daily; [one unfixed lint-only advisory](docs/dependency-advisories.md) is tracked explicitly |
+| `dependency-audit.yml` | Production and tooling audits on dependency changes and daily, with [no advisory exceptions](docs/dependency-advisories.md) |
 
 Dependency caches are optional accelerators: frozen installs, compilation and all verification still run after a cache miss. Docker jobs restore the shared GitHub Actions cache, but export it only on default-branch pushes to avoid accumulating PR-scoped build layers. Cache-service quota warnings belong to GitHub, separately from GKE billing; inspect the run logs and repository **Actions → Caches** before treating them as test failures or changing capacity. A successful cold-cache fallback establishes that check's result, not account quota recovery.
 
