@@ -275,6 +275,60 @@ class Tests(unittest.TestCase):
         env = {**os.environ, 'DATABASE_URL': 'synthetic-no-network'}; env.pop('PGOPTIONS',None)
         subprocess.run(['/bin/sh','-ec',function+'\nsql ignored\n'+child],env=env,check=True,timeout=5,capture_output=True)
 
+    def fragmented_logs(self, mutate=lambda rows: None):
+        original = Peer.__call__
+        def fragments(peer, method, path, body=None):
+            result = original(peer, method, path, body)
+            if path.startswith('/logs?'):
+                rows = result['logs']
+                index = next(i for i, row in enumerate(rows) if row['message'].startswith('AGGRO_BROKER_AFTER:'))
+                row = rows[index]
+                first, rest = row['message'].split(', "sourceLive"', 1)
+                rows[index:index+1] = [{**row, 'message': first+','}, {**row, 'message': ' "sourceLive"'+rest}]
+                mutate(rows[index:index+2])
+            return result
+        return patch.object(Peer, '__call__', fragments)
+
+    def test_multiline_snapshot_preserves_exact_validated_fields(self):
+        with self.fragmented_logs(): self.execute()
+        record = json.loads((self.root/'receipts/job-evidence.json').read_text())
+        self.assertEqual(record['evidence']['AGGRO_BROKER_AFTER'], self.peer.after)
+        self.assertEqual(record['snapshotContinuationRows'], 1)
+        self.assertTrue((self.root/'receipts/verified.json').exists())
+
+    def test_foreign_snapshot_continuation_refused(self):
+        def foreign(rows):
+            rows[1]['labels'] = [{'name':'resource','value':'job-'+'b'*20}, {'name':'type','value':'app'}]
+        with self.fragmented_logs(foreign), self.assertRaisesRegex(q.Refused, 'snapshot_continuation'):
+            self.execute()
+        self.assertFalse((self.root/'receipts/verified.json').exists())
+
+    def test_out_of_window_snapshot_continuation_refused(self):
+        def stale(rows): rows[1]['timestamp'] = '2020-01-01T00:00:00Z'
+        with self.fragmented_logs(stale), self.assertRaisesRegex(q.Refused, 'snapshot_continuation'):
+            self.execute()
+
+    def test_incomplete_snapshot_cannot_swallow_next_receipt(self):
+        def truncated(rows): rows[1]['message'] = 'AGGRO_BROKER_FINISHED:bounded'
+        with self.fragmented_logs(truncated), self.assertRaisesRegex(q.Refused, 'snapshot_continuation'):
+            self.execute()
+
+    def test_accumulated_snapshot_size_is_bounded(self):
+        def oversized(rows): rows[1]['message'] = ' ' * 32768
+        with self.fragmented_logs(oversized), self.assertRaisesRegex(q.Refused, 'snapshot_continuation'):
+            self.execute()
+
+    def test_multibyte_snapshot_continuation_obeys_byte_limit(self):
+        def oversized(rows): rows[1]['message'] = '😀' * 8192
+        with self.fragmented_logs(oversized), self.assertRaisesRegex(q.Refused, 'snapshot_continuation'):
+            self.execute()
+
+    def test_fragmented_duplicate_json_key_is_not_accepted(self):
+        def duplicate(rows): rows[1]['message'] = '"jobs":99,' + rows[1]['message']
+        with self.fragmented_logs(duplicate), self.assertRaises(q.Refused):
+            self.execute()
+        self.assertFalse((self.root/'receipts/verified.json').exists())
+
     def test_budget_exact_rate_reserve_and_24_hour_freshness(self):
         for field,value in [('hourlyRateUSD','0.034'),('reservedUSD','0.99'),('reservedUSD','1.01'),('ledgerBeforeUSD','49.01'),('providerAllowanceUSD','1'),('hourlyRateUSD','NaN'),('quotedAt',(self.clock()-dt.timedelta(hours=24,seconds=1)).isoformat())]:
             a=copy.deepcopy(self.a); a['budget'][field]=value; self.admission.write_text(json.dumps(a))
