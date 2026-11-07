@@ -109,9 +109,10 @@ unchanged. No PostgreSQL mutation or SQL is issued.
 Keep GoDaddy CNAMEs and the existing onrender/private hostnames unchanged. AWS
 roles/OIDC IDs, SPIFFE role identities, S3/KMS resources and the persisted
 `aggro-render-v1` baseline identity are not display names and are not renamed.
-Retain historical images in the old repository for recovery. Returning to that
-repository requires separately reviewed GitHub recovery code and admission; normal
-delivery does not silently accept the old namespace or display names.
+Before any rollback, verify that the exact selected digest is still available and
+pullable with the deployment credential; a historical receipt alone is insufficient.
+Returning to a legacy repository requires separately reviewed GitHub recovery code
+and admission; normal delivery does not silently accept an old namespace or display name.
 The cron exclusion is 02:30–03:30 UTC; delivery reserves its entire 90-minute
 rollout plus a five-minute margin before that window, refusing to start from
 00:55 through 03:30. Mutation guards also reserve a 30-second margin for each
@@ -140,9 +141,10 @@ When the exact digest and new names are already live on all five roles and the
 database already has its new display name, the helper performs read-only
 verification. An old database display name is refused even if every image is current. A partially deployed requested digest is refused.
 An explicit reviewed recovery must happen through GitHub, never a local deploy;
-a new corrected merge can then run the same guarded pipeline. Retain all deployed
-image digests in both repositories for rollback; deleting registry images can break Render restarts and
-future cron runs.
+a new corrected merge can then run the same guarded pipeline. Retain deployed
+image digests in `belferink1996/nft-market` for future rollback. Deleting registry
+images can break Render restarts and future cron runs; never assume historical
+repositories or their images remain available.
 
 Implementation and offline mocks do not prove GitHub secret setup, hosted workflow
 execution, native deployment, private readiness, restore coverage or activation.
