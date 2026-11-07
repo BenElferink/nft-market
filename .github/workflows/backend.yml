@@ -24,6 +24,9 @@ on:
       - .github/workflows/docker.yml
       - .github/workflows/render-delivery.yml
       - scripts/render-delivery.py
+      - scripts/render_owner_upgrade.py
+      - scripts/render-owner-upgrade-admission.json
+      - scripts/test_render_owner_upgrade.py
       - scripts/test_render_delivery.py
       - scripts/render-broker-qualification.py
       - scripts/test_render_broker_qualification.py

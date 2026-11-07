@@ -122,6 +122,10 @@ class Tests(unittest.TestCase):
     def execute(self):
         self.runner.execute(lambda: None)
 
+    def cleanup_get(self, method, url, body, expected, allow_missing):
+        self.assertEqual((method,expected,allow_missing),('GET',200,True))
+        return self.peer(method,url.removeprefix('https://api.render.com/v1'),body)
+
     def mutations(self):
         return [(m,p,b) for m,p,b in self.peer.calls if m != 'GET']
 
@@ -314,7 +318,7 @@ class Tests(unittest.TestCase):
         old=Path.cwd()
         try:
             os.chdir(self.root)
-            with patch.dict(os.environ,{'GITHUB_SHA':SOURCE,'RENDER_API_KEY':CANARY}),patch.object(d,'request',side_effect=lambda m,u,t=None,b=None:self.peer(m,u.removeprefix('https://api.render.com/v1'),b)),patch.object(d,'current_main',side_effect=AssertionError('cleanup must not require current main')):
+            with patch.dict(os.environ,{'GITHUB_SHA':SOURCE,'RENDER_API_KEY':CANARY}),patch.object(d,'request',side_effect=lambda m,u,t=None,b=None,expected=200,allow_missing=False:self.cleanup_get(m,u,b,expected,allow_missing)),patch.object(d,'current_main',side_effect=AssertionError('cleanup must not require current main')):
                 q.cleanup(self.root)
         finally:os.chdir(old)
         self.assertTrue((self.root/'qualification-cleanup-receipts/job-cleanup.json').exists())
@@ -332,8 +336,9 @@ class Tests(unittest.TestCase):
         inputs=self.root/'qualification-release-inputs';inputs.mkdir()
         (inputs/'runtime-inventory.txt').write_text('\n'.join(self.runner.inventory[p]+'  '+p for p in q.PATHS))
         reads=0
-        def recover(m,u,t=None,b=None):
+        def recover(m,u,t=None,b=None,expected=200,allow_missing=False):
             nonlocal reads
+            self.assertEqual((m,expected,allow_missing),('GET',200,True))
             path=u.removeprefix('https://api.render.com/v1')
             if m=='GET' and path==q.PREFIX+'/'+JOB:
                 reads+=1
