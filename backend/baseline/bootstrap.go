@@ -54,6 +54,9 @@ func BootstrapFromFiles(ctx context.Context, conn *pgx.Conn) error {
 	if _, err := Apply(ctx, conn); err != nil {
 		return errors.New("fresh baseline installation refused; inspect native database identity and permissions")
 	}
+	if _, err := ApplyProviderRecoveryUpgrade(ctx, conn); err != nil {
+		return err
+	}
 	for i, spec := range passwordFiles {
 		if err := ProvisionLogin(ctx, conn, spec.Group, passwords[i]); err != nil {
 			return errors.New(spec.Variable + " login provisioning refused")

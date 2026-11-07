@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/benelferink/nft-market/backend/baseline"
 	"github.com/benelferink/nft-market/backend/internal/broker"
 	"github.com/benelferink/nft-market/backend/internal/config"
 	"github.com/benelferink/nft-market/backend/internal/indexer"
@@ -25,7 +26,26 @@ func runOperator(ctx context.Context, c config.Config, args []string) (result er
 	if len(args) == 0 || c.Activation.MarketIsLive {
 		return errors.New("operator requires a named operation with trading disabled")
 	}
+	if args[0] == "upgrade-provider-recovery-v1" {
+		defer func() {
+			if result != nil {
+				result = errors.New("provider recovery owner upgrade refused")
+			}
+		}()
+	} else if os.Getenv("DATABASE_OWNER_URL_FILE") != "" {
+		return errors.New("owner URL file is reserved for the fixed upgrade command")
+	}
 	switch args[0] {
+	case "upgrade-provider-recovery-v1":
+		if len(args) != 1 {
+			return errors.New("fixed provider recovery upgrade accepts no arguments")
+		}
+		var err error
+		c.DatabaseURL, err = upgradeOwnerURL(c)
+		if err != nil {
+			return err
+		}
+
 	case "maintenance-status":
 		if len(args) != 1 {
 			return errors.New("maintenance-status accepts no arguments")
@@ -57,7 +77,16 @@ func runOperator(ctx context.Context, c config.Config, args []string) (result er
 	default:
 		return errors.New("unsupported operator operation")
 	}
-	operation, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	limit := 5 * time.Minute
+	if args[0] == "upgrade-provider-recovery-v1" {
+		deadline, err := upgradeDeadline(time.Now())
+		if err != nil {
+			return err
+		}
+		// Reserve four seconds for the transaction rollback and pool drain.
+		limit = min(56*time.Second, time.Until(deadline))
+	}
+	operation, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	db, err := store.OpenOwnerOperator(operation, c)
 	if err != nil {
@@ -69,6 +98,21 @@ func runOperator(ctx context.Context, c config.Config, args []string) (result er
 		result = errors.Join(result, db.CloseContext(closeCtx))
 	}()
 	write := func(value any) error { return json.NewEncoder(os.Stdout).Encode(value) }
+	if args[0] == "upgrade-provider-recovery-v1" {
+		conn, err := db.Pool.Acquire(operation)
+		if err != nil {
+			return err
+		}
+		defer conn.Release()
+		if _, err := upgradeDeadline(time.Now()); err != nil {
+			return err
+		}
+		applied, err := baseline.ApplyProviderRecoveryUpgrade(operation, conn.Conn())
+		if err != nil {
+			return err
+		}
+		return write(store.Document{"upgrade": baseline.ProviderRecoveryUpgrade, "artifactSHA256": baseline.ProviderRecoveryUpgradeSHA256(), "applied": applied, "baseIdentity": baseline.Identity, "tradingEnabled": false})
+	}
 	if args[0] == "maintenance-status" {
 		fence, err := maintenance.ReadFence(operation, db.Pool)
 		if err != nil {

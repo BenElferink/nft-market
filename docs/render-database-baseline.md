@@ -34,7 +34,8 @@ key and opaque object version identity.
    The zero-argument operator command uses
    `baseline.BootstrapFromFiles(ctx, conn)`: actual database ownership is required;
    it validates all five `BASELINE_{API,BROKER,AUTHORIZER,CONSOLE,BACKUP}_PASSWORD_FILE`
-   variables, then provisions groups, applies the schema and provisions logins.
+   variables, then provisions groups, applies the immutable schema and required forward upgrade,
+   and provisions logins.
    Files must be absolute, regular, and not group/other writable. Generic paths
    reject final symlinks. Only with `RUNTIME_PLATFORM=render`, the five exact
    `/etc/secrets/baseline-{api,broker,authorizer,console,backup}.password` paths
@@ -49,7 +50,7 @@ key and opaque object version identity.
 4. Every connection must call `baseline.Verify(ctx, querier, expectedGroup)` and
    set `baseline.SearchPath` to
    `pg_catalog,catalogue,application,operations,authorizer,console_auth,console_observe,pg_temp`.
-   Verification binds PostgreSQL18, baseline identity/checksum and the workload's
+   Verification binds PostgreSQL18, baseline identity/checksum, the required forward receipt/function, and the workload's
    exact capability. It rejects schema owners, privileged roles, cross-workload
    membership and database/schema creation authority. The trusted path contains
    no runtime-writable schema and puts temporary objects last. `public` is not
@@ -60,6 +61,59 @@ key and opaque object version identity.
 
 Native Render connection encryption and exact-host routing are separate from
 these SQL permissions. An encrypted transport is not proof of workload grants.
+
+## Explicit provider recovery forward upgrade
+
+The immutable `schema.sql`, `grants.sql` and `database_identity` checksum remain
+unchanged. `upgrades/provider-recovery-budget-v1.sql` replaces only the known
+`operations.provider_ogmios_session_admit` function, retaining its signature and
+capabilities. It caps replacement reservations at six per rolling hour and
+24 per rolling 24 hours under the same port lock. Resolved episodes still count;
+the predecessor token's initial failure does not. Reservation consumes budget
+even if the process dies before dialing. Expired windows release capacity at
+their exact database timestamp; polling receives at most five minutes of deferral
+and rechecks the durable window before any new reservation.
+
+Fresh bootstrap applies this upgrade after the base. For an existing database,
+use the exact immutable image command
+`/app/entrypoint operator upgrade-provider-recovery-v1` in a separately admitted,
+temporary owner workload. This command accepts no SQL, filename or other argument.
+Required inputs are `DATABASE_OWNER_URL_FILE=/etc/secrets/database-owner.url`,
+`DATABASE_UPGRADE_DEADLINE_UNIX` (canonical UTC seconds, future and at most 30 minutes
+away), `RUNTIME_PLATFORM=render`, `DATABASE_CONNECTION_MODE=render-private-tls`,
+`DATABASE_SSL_SERVERNAME=dpg-dbiv2bcs728c738d67f0-a`, mainnet network and trading off.
+`DATABASE_URL` must be absent. The fixed file contains only the existing private
+owner URL for database `aggro`, user `aggro_owner`, and that exact internal host,
+without URL query overrides. It is read only by this command, bounded to 8192 bytes,
+regular and not group/other writable; Render's confined relative projected links
+and read-only 0644 files are supported. Never copy the owner URL into permanent
+runtime environments, arguments, logs or artifacts.
+
+SQL work is bounded by the remaining deadline and 56 seconds, reserving up to
+four seconds for rollback and pool drain within the 60 second command budget.
+Cleanup may finish after the admission deadline. The owner transaction has a
+30 second context, 20 second statement timeout and 5 second lock timeout. Expiry
+is checked before owner connection and transaction. The owner transaction takes
+the baseline advisory lock and refuses a busy maintenance fence. Quiesce all
+provider consumers/qualification jobs before admission. It refuses a changed
+original function, base identity, grants, unknown receipt or changed installed
+function. Replacement and the separate `operations.forward_upgrades` receipt
+commit together; an identical repeat verifies and does nothing. Runtime roles
+can read the receipt but cannot change it. The sanitized result contains
+`upgrade`, `artifactSHA256`, `applied`, `baseIdentity` and `tradingEnabled:false`.
+
+Delivery order is immutable image publication, explicitly admitted owner upgrade,
+exact receipt/function readback, then runtime rollout. Old images continue checking
+the unchanged base identity and are compatible with the function signature; new
+images refuse connections until the forward upgrade is present. Do not roll out
+new images first or silently adopt a retired migration ledger. This runbook does
+not itself authorize execution or grant owner authority.
+
+Backup dumps include the forward receipt and function; the manifest's base schema
+checksum still identifies the immutable base, not the forward revision. After
+restoring an older base-only dump, apply this reviewed upgrade before starting a
+new runtime. A base checksum or an older recovery proof alone cannot establish
+that the forward upgrade was installed or exercised in a native restore.
 
 ## Role capabilities
 

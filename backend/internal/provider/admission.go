@@ -229,8 +229,8 @@ type AdmissionLease struct {
 
 // AcquireProviderSession admits one locally fenced candidate per port. Ogmios
 // reconciles expired ownership through durable automatic recovery. This logical
-// fence is not proof of remote physical closure; live recovery still needs the
-// selected provider's enforced admission boundary to be qualified.
+// fence is not proof of remote physical closure. Durable replacement quotas
+// bound logical recovery; provider retirement and accounting remain unknown.
 func (c *Client) AcquireProviderSession(ctx context.Context, name string) (*AdmissionLease, error) {
 	if c.Admission == nil {
 		if c.admissionRequired() {
