@@ -3,7 +3,7 @@
 # No remote files, owner credentials, arbitrary SQL or new runtime mode are created.
 set -eu
 # Zero ships disarmed. A reviewed arming change must match admission expiresAt.
-admission_deadline=0
+admission_deadline=1794088740
 case "$#:${1:-}" in
   0:) exec /usr/bin/timeout --signal=TERM --kill-after=5s 240s /bin/sh /app/qualify-broker bounded ;;
   1:bounded) ;;
