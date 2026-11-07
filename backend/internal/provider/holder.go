@@ -14,7 +14,10 @@ func (c *Client) HolderSnapshot(ctx context.Context, refs []cardano.Ref, history
 	if c.Remote != nil {
 		return c.Remote.HolderSnapshot(ctx, refs, history...)
 	}
-	var point Point
+	return c.holderSnapshot(ctx, refs, false, history...)
+}
+
+func (c *Client) holderSnapshot(ctx context.Context, refs []cardano.Ref, authenticateNetwork bool, history ...Point) (outputs []cardano.UTxO, point Point, resultErr error) {
 	if len(refs) < 1 || len(refs) > 4 {
 		return nil, point, errors.New("invalid holder reference count")
 	}
@@ -31,7 +34,25 @@ func (c *Client) HolderSnapshot(ctx context.Context, refs []cardano.Ref, history
 	if err != nil {
 		return nil, point, err
 	}
-	defer s.Close()
+	defer func() {
+		s.Close()
+		if authenticateNetwork {
+			if closeErr := s.lease.Close(); closeErr != nil {
+				outputs, point, resultErr = nil, Point{}, errors.Join(resultErr, closeErr)
+			}
+		}
+	}()
+	if authenticateNetwork {
+		var genesis struct {
+			NetworkMagic *uint32 `json:"networkMagic"`
+		}
+		if err := s.CallInto(ctx, "queryNetwork/genesisConfiguration", store.Document{"era": "shelley"}, &genesis); err != nil {
+			return nil, point, err
+		}
+		if genesis.NetworkMagic == nil || c.Config.Public.NetworkMagic == 0 || *genesis.NetworkMagic != c.Config.Public.NetworkMagic {
+			return nil, point, errors.New("owner ledger network mismatch")
+		}
+	}
 	if len(history) > 1 {
 		return nil, point, errors.New("invalid history checkpoint")
 	}
@@ -54,6 +75,11 @@ func (c *Client) HolderSnapshot(ctx context.Context, refs []cardano.Ref, history
 	if err != nil {
 		return nil, point, err
 	}
+	if authenticateNetwork {
+		if _, valid := chainProofPoint(tip); !valid {
+			return nil, point, errors.New("invalid owner ledger point")
+		}
+	}
 	point.Slot = store.Number(tip, "slot")
 	point.Hash = store.String(tip, "id")
 	now, err := CurrentSlot(c.Config.Public.Network, time.Now())
@@ -67,6 +93,11 @@ func (c *Client) HolderSnapshot(ctx context.Context, refs []cardano.Ref, history
 	if err != nil {
 		return nil, point, err
 	}
+	if authenticateNetwork {
+		if _, valid := chainProofPoint(acquired["point"]); !valid {
+			return nil, point, errors.New("invalid owner acquired point")
+		}
+	}
 	held, _ := acquired["point"].(map[string]any)
 	if store.String(acquired, "acquired") != "ledgerState" || store.Number(held, "slot") != point.Slot || store.String(held, "id") != point.Hash {
 		return nil, point, errors.New("holder ledger point mismatch")
@@ -78,6 +109,10 @@ func (c *Client) HolderSnapshot(ctx context.Context, refs []cardano.Ref, history
 	if len(rows) > len(refs) {
 		return nil, point, errors.New("unexpected holder outputs")
 	}
-	outputs, err := c.decodeLedgerOutputs(rows, wanted, nil)
+	if authenticateNetwork {
+		outputs, err = c.decodeOwnerLedgerOutputs(rows, wanted)
+	} else {
+		outputs, err = c.decodeLedgerOutputs(rows, wanted, nil)
+	}
 	return outputs, point, err
 }

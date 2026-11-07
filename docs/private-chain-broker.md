@@ -32,6 +32,19 @@ broker's independently loaded activation control; the provider facade and local
 provider keep their own control. Evaluation and passive queries work while
 activation is off. This transport never signs a hash or transaction.
 
+Only the API may call `owner-snapshot` with one asset unit. Kupo supplies at most
+four distinct candidate outrefs from its exact-unit unspent lookup; its address,
+quantity and datum are not ownership evidence. One admitted Ogmios session proves
+the configured network magic, acquires a tip no more than 900 seconds old or
+30 seconds in the future, and resolves exactly those references at that point.
+The returned ledger outputs must all still exist and hold the requested unit.
+Missing/spent candidates, overflow, invalid network or ledger evidence fail closed.
+An empty hint set remains an unknown owner, not proof of absence. There is no
+venue-history scan, generic Kupo verification-cache warmup, signing operation or
+ingestion activation in this path. Ownership ignores unrelated wallet datum and reference scripts; bounded opaque
+script datum bytes go only to the recognized-venue decoder. Fee-holder snapshot
+validation remains strict and unchanged.
+
 Every operation is a POST under `/v1/` with its fixed JSON schema. Unknown fields,
 trailing JSON and arbitrary RPC/URL operations are rejected. Requests are bounded
 at 128,000 bytes; CBOR strings at 32,768 characters; references/addresses at 200;

@@ -36,18 +36,19 @@ func TestOwnerReadSkipsUnneededDatumAndReferenceScriptRequests(t *testing.T) {
 		t.Fatal(err)
 	}
 	var richRequests atomic.Int32
-	var venueOutput atomic.Bool
+	var venueOutput, opaqueVenueDatum atomic.Bool
 	var returnedAddress atomic.Value
 	returnedAddress.Store(wallet)
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.URL.Path == "/checkpoints":
-			fmt.Fprintf(w, `[{"slot_no":100,"header_hash":%q}]`, hash)
+			t.Error("owner lookup queried unrelated venue identity")
+			w.WriteHeader(500)
 		case strings.HasPrefix(r.URL.Path, "/matches/"):
 			if venueOutput.Load() {
 				w.Write(store.JSON([]store.Document{{
 					"transaction_id": hash, "output_index": 0,
-					"address": "addr1x8rjw3pawl0kelu4mj3c8x20fsczf5pl744s9mxz9v8n7efvjel5h55fgjcxgchp830r7h2l5msrlpt8262r3nvr8ekstg4qrx",
+					"address": wallet,
 					"value":   store.Document{"coins": 2000000, "assets": store.Document{unit[:56] + "." + unit[56:]: 1}},
 					"datum":   hex.EncodeToString(encoded), "datum_type": "inline",
 				}}))
@@ -55,7 +56,7 @@ func TestOwnerReadSkipsUnneededDatumAndReferenceScriptRequests(t *testing.T) {
 			}
 			// An unrelated inline datum and reference script must not be fetched
 			// to display the wallet owner. Those upstreams are deliberately down.
-			fmt.Fprintf(w, `[{"transaction_id":%q,"output_index":0,"address":%q,"value":{"coins":2000000,"assets":{%q:1}},"datum_hash":%q,"datum_type":"inline","script_hash":%q}]`, hash, returnedAddress.Load().(string), unit[:56]+"."+unit[56:], hash, strings.Repeat("e", 56))
+			fmt.Fprintf(w, `[{"transaction_id":%q,"output_index":0,"address":%q,"value":{"coins":2000000,"assets":{%q:1}},"datum_hash":%q,"datum_type":"inline","script_hash":%q}]`, hash, wallet, unit[:56]+"."+unit[56:], hash, strings.Repeat("e", 56))
 		case strings.HasPrefix(r.URL.Path, "/datums/") || strings.HasPrefix(r.URL.Path, "/scripts/"):
 			richRequests.Add(1)
 			w.WriteHeader(503)
@@ -65,16 +66,46 @@ func TestOwnerReadSkipsUnneededDatumAndReferenceScriptRequests(t *testing.T) {
 				return
 			}
 			defer socket.CloseNow()
-			_, raw, err := socket.Read(r.Context())
-			if err != nil {
-				return
+			for {
+				_, raw, err := socket.Read(r.Context())
+				if err != nil {
+					return
+				}
+				var request store.Document
+				if err := json.Unmarshal(raw, &request); err != nil {
+					t.Error(err)
+					return
+				}
+				slot, _ := provider.CurrentSlot("mainnet", time.Now())
+				var result any
+				switch request["method"] {
+				case "queryNetwork/genesisConfiguration":
+					result = store.Document{"networkMagic": 764824073}
+				case "queryLedgerState/tip":
+					result = store.Document{"slot": slot - 1, "id": hash}
+				case "acquireLedgerState":
+					result = store.Document{"acquired": "ledgerState", "point": store.Document{"slot": slot - 1, "id": hash}}
+				case "queryLedgerState/utxo":
+					address := returnedAddress.Load().(string)
+					row := store.Document{"transaction": store.Document{"id": hash}, "index": 0, "address": address, "value": store.Document{"ada": store.Document{"lovelace": 2000000}, unit[:56]: store.Document{unit[56:]: 1}}}
+					row["datum"] = strings.Repeat("81", 33) + "00"
+					row["script"] = store.Document{"language": "future-ledger-language", "cbor": "00"}
+					if venueOutput.Load() {
+						row["address"] = "addr1x8rjw3pawl0kelu4mj3c8x20fsczf5pl744s9mxz9v8n7efvjel5h55fgjcxgchp830r7h2l5msrlpt8262r3nvr8ekstg4qrx"
+						if !opaqueVenueDatum.Load() {
+							row["datum"] = hex.EncodeToString(encoded)
+						}
+					}
+					result = []store.Document{row}
+				default:
+					t.Errorf("owner used unexpected method %v", request["method"])
+					return
+				}
+				if socket.Write(r.Context(), websocket.MessageText, store.JSON(store.Document{"jsonrpc": "2.0", "id": request["id"], "result": result})) != nil {
+					return
+				}
 			}
-			var request store.Document
-			if err := json.Unmarshal(raw, &request); err != nil {
-				t.Error(err)
-				return
-			}
-			socket.Write(r.Context(), websocket.MessageText, store.JSON(store.Document{"jsonrpc": "2.0", "id": request["id"], "result": store.Document{"intersection": store.Document{"slot": 100, "id": hash}}}))
+
 		default:
 			fmt.Fprint(w, `{"jsonrpc":"2.0","id":"backend","result":{"networkMagic":764824073}}`)
 		}
@@ -124,7 +155,7 @@ func TestOwnerReadSkipsUnneededDatumAndReferenceScriptRequests(t *testing.T) {
 			}
 		})
 	}
-	// Raw reads must retain a known venue's embedded seller datum and never
+	// Acquired ledger reads retain a known venue's seller datum and never
 	// present the locking script as the owner.
 	venueOutput.Store(true)
 	value, err = s.owner(r)
@@ -134,5 +165,14 @@ func TestOwnerReadSkipsUnneededDatumAndReferenceScriptRequests(t *testing.T) {
 	owner = value.(store.Document)
 	if owner["address"] != wallet || richRequests.Load() != 0 {
 		t.Fatalf("venue owner was lost or replaced by its script: %v", owner)
+	}
+	opaqueVenueDatum.Store(true)
+	value, err = s.owner(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner = value.(store.Document)
+	if owner["address"] != nil || owner["stakeAddress"] != nil || richRequests.Load() != 0 {
+		t.Fatalf("opaque venue datum fabricated owner: %v", owner)
 	}
 }

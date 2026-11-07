@@ -109,6 +109,10 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	if op == "owner-snapshot" && role != serviceauth.API {
+		writeError(w, errDenied)
+		return
+	}
 	if op == "submit" {
 		if role != serviceauth.Authorizer {
 			writeError(w, errDenied)
@@ -241,10 +245,13 @@ func (s *Server) dispatch(ctx context.Context, op string, r *http.Request) (any,
 			return s.Provider.UTxOs(ctx, q.Address, q.Unit)
 		}
 		return s.Provider.RawUTxOs(ctx, q.Address, q.Unit)
-	case "by-unit", "raw-by-unit":
+	case "by-unit", "raw-by-unit", "owner-snapshot":
 		var q unitRequest
 		if decode(r, &q) != nil || !cardano.Unit.MatchString(q.Unit) {
 			return nil, errInvalid
+		}
+		if op == "owner-snapshot" {
+			return s.Provider.OwnerSnapshot(ctx, q.Unit)
 		}
 		if op == "by-unit" {
 			return s.Provider.ByUnit(ctx, q.Unit)
