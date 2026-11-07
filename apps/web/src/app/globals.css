@@ -713,9 +713,13 @@ body {
 
   .media-type-preview { container: media-type-preview / inline-size; }
   .media-type-preview-overlay { padding: 6px; }
+  .media-kind-badge.badge-s { white-space: nowrap; overflow-wrap: normal; }
+  /* Leave room for the icon and widest label immediately above its breakpoint. */
+  @container media-type-preview (max-width: 96px) {
+    .media-kind-badge.badge-s { padding-inline: 6px 2px; gap: 4px; }
+  }
   @container media-type-preview (max-width: 80px) {
     .media-type-preview-overlay { padding: 2px; }
-    .media-kind-badge.badge-s { padding-inline: 6px 2px; white-space: nowrap; overflow-wrap: normal; }
     .media-kind-badge .badge-icon { display: none; }
   }
 

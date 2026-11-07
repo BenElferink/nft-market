@@ -50,10 +50,18 @@ async function mediaThumbsFit(page: Page) {
   const thumbs = page.getByTestId("asset-media-thumb");
   const originals = await thumbs.evaluateAll(elements => elements.map(element => (element as HTMLElement).style.width));
   try {
-    for (const width of [40, 64, 80, 81]) {
+    for (const { width, wideGlyphs } of [
+      ...[40, 64, 80, 81, 96, 97].map(width => ({ width, wideGlyphs: false })),
+      { width: 81, wideGlyphs: true },
+    ]) {
       await thumbs.evaluateAll((elements, size) => elements.forEach(element => { (element as HTMLElement).style.width = `${size}px`; }), width);
       const badges = thumbs.locator(".badge");
       await expect(badges.first()).toBeVisible();
+      // Exercise wider glyph metrics at the icon breakpoint on every OS.
+      // Linux originally wrapped HTML/Audio here while macOS happened to fit.
+      await badges.evaluateAll((elements, wider) => elements.forEach(element => {
+        (element as HTMLElement).style.letterSpacing = wider ? "0.15em" : "";
+      }), wideGlyphs);
       const layout = await badges.evaluateAll(elements => elements.map(element => {
         const bounds = element.getBoundingClientRect();
         const thumb = element.closest('[data-testid="asset-media-thumb"]')!.getBoundingClientRect();
@@ -80,6 +88,9 @@ async function mediaThumbsFit(page: Page) {
       }
     }
   } finally {
+    await thumbs.locator(".badge").evaluateAll(elements => elements.forEach(element => {
+      (element as HTMLElement).style.removeProperty("letter-spacing");
+    }));
     await thumbs.evaluateAll((elements, widths) => elements.forEach((element, index) => { (element as HTMLElement).style.width = widths[index]; }), originals);
   }
 }
