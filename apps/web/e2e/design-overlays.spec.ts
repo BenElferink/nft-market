@@ -3,7 +3,9 @@ import {
   UNIT_ALPHA,
   assetPath,
   collectionPath,
+  POLICY_HERO,
   openDesign,
+  waitForLiveListings,
 } from "./design-lock";
 
 test.describe("overlays", () => {
@@ -94,10 +96,10 @@ test.describe("overlays", () => {
   test("toasts pin to the top right and do not open the cart", async ({
     page,
   }) => {
-    await openDesign(page, "/");
-    await page.getByLabel("Search live listings", { exact: true }).fill("Alpha");
+    await openDesign(page, collectionPath(POLICY_HERO));
+    await waitForLiveListings(page);
     await page
-      .getByTestId("market-listing-row")
+      .getByTestId("listing-card")
       .filter({ hasText: "Alpha" })
       .getByRole("button", { name: /add to cart/i })
       .click();

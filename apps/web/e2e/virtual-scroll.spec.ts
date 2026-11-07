@@ -128,11 +128,21 @@ test("collections viewport height settles across breakpoints, search recovery, a
     }),
   ).toBe(true);
 
-  // The top desk can change height after hydration or switching view modes.
-  await page.getByRole("radio", { name: "List", exact: true }).click();
-  await stableGeometry(grid);
-  await page.getByRole("radio", { name: "Carousel", exact: true }).click();
-  await stableGeometry(grid);
+  // The fixed leaderboard keeps the catalog stable as its range changes.
+  const desk = page.getByTestId("top-collections");
+  await expect(desk.getByRole("radiogroup", { name: "View", exact: true })).toHaveCount(0);
+  await expect(page.getByTestId("top-collections-carousel")).toHaveCount(0);
+  for (const [range, description] of [["7d", "last 7 days"], ["24h", "last 24 hours"]]) {
+    await desk.getByTestId("top-collections-filters-open").click();
+    const filters = page.getByTestId("top-collections-filters-drawer");
+    await filters.getByRole("radio", { name: range, exact: true }).click();
+    await filters.getByRole("button", { name: "Done", exact: true }).click();
+    await expect(desk).toContainText(description);
+    await expect(desk.getByTestId("top-collections-list")).toBeVisible();
+    await expect(grid).toHaveAttribute("data-total", "100");
+    await stableGeometry(grid);
+    await noOverflow(page, grid);
+  }
   expect(errors).toEqual([]);
 });
 

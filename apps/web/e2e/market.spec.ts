@@ -728,15 +728,14 @@ test("desks keep venue badges and chain badges", async ({ page }) => {
   await expect(
     page.getByRole("link", { name: /aggro heroes/i }).first(),
   ).toBeVisible();
-  await expect(page.getByTestId("collection-quotes").first()).not.toContainText(
-    /bid/i,
-  );
-  await expect(page.getByTestId("collection-quotes").first()).not.toContainText(
-    /assets/i,
-  );
-  await expect(page.getByTestId("collection-quotes").first()).toContainText(
-    /volume/i,
-  );
+  const quotes = page.getByTestId("all-collections")
+    .getByRole("link", { name: /aggro heroes/i })
+    .getByTestId("collection-quotes");
+  await expect(quotes).not.toContainText(/bid|royalty/i);
+  await expect(quotes.locator("[data-quote]")).toHaveCount(3);
+  await expect(quotes.locator('[data-quote="assets"]')).toHaveText("Assets6");
+  await expect(quotes.locator('[data-quote="floor"]')).toHaveText("Floor₳42");
+  await expect(quotes.locator('[data-quote="volume"]')).toHaveText("Volume₳854");
   await expect(page).toHaveURL(/\/collections\/?$/);
 });
 
