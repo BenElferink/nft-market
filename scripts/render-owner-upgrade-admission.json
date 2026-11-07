@@ -1,0 +1,8 @@
+{
+  "upgrade": "provider-recovery-budget-v1",
+  "artifactPath": "backend/baseline/upgrades/provider-recovery-budget-v1.sql",
+  "artifactSHA256": null,
+  "previousImage": null,
+  "previousPlatform": null,
+  "budget": null
+}
