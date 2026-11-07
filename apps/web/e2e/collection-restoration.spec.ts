@@ -21,6 +21,9 @@ for (const width of [320, 768, 1440]) for (const theme of ["light", "dark"] as c
   test.describe(`${width}px ${theme}`, () => {
     test.use({ viewport: { width, height: 900 }, colorScheme: theme });
     test("collection filters survive asset Back/Forward, refresh and collection changes", async ({ page }, testInfo) => {
+      // Exercise input updates before the router catches up, without slowing navigation.
+      const cdp = width === 320 && theme === "light" ? await page.context().newCDPSession(page) : null;
+      await cdp?.send("Emulation.setCPUThrottlingRate", { rate: 6 });
       const errors: string[] = [];
       const requests: URL[] = [];
       page.on("pageerror", error => errors.push(error.message));
@@ -39,6 +42,7 @@ for (const width of [320, 768, 1440]) for (const theme of ["light", "dark"] as c
       await page.getByRole("option", { name: "Captain", exact: true }).click();
       await page.getByRole("button", { name: "Done", exact: true }).click();
       await restored(page);
+      await cdp?.send("Emulation.setCPUThrottlingRate", { rate: 1 });
       expect(await page.evaluate(() => history.length)).toBe(historyLength);
       const savedURL = page.url();
       await page.getByRole("link", { name: "View Alpha", exact: true }).click();
