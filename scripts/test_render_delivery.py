@@ -109,6 +109,30 @@ class DeliveryTests(unittest.TestCase):
         self.health = patch.object(d, 'public_health')
         self.health_mock = self.health.start()
         self.addCleanup(self.health.stop)
+        # Controller lifecycle tests exercise the real stage with explicit temporary
+        # artifact roots. General delivery tests must not depend on future SQL files.
+        self.upgrade = patch.object(d, 'owner_upgrade_stage')
+        self.upgrade_mock = self.upgrade.start()
+        self.addCleanup(self.upgrade.stop)
+
+    def test_owner_upgrade_completes_before_any_role_mutation(self):
+        def admitted(runner, *_):
+            self.assertIs(runner, self.runner)
+            self.assertEqual(set(runner.before), set(d.ROLES))
+            self.assertTrue((runner.root / 'prepared.json').exists())
+            self.assertFalse(any(method != 'GET' for method, _, _ in self.fake.calls))
+        self.upgrade_mock.side_effect = admitted
+        self.runner.run(lambda: None)
+        self.upgrade_mock.assert_called_once()
+        self.assertEqual(sum(method == 'PATCH' for method, _, _ in self.fake.calls), 5)
+
+    def test_refused_owner_upgrade_blocks_all_role_mutations(self):
+        self.upgrade_mock.side_effect = d.Refused('upgrade_not_accepted')
+        with self.assertRaisesRegex(d.Refused, '^upgrade_not_accepted$'):
+            self.runner.run(lambda: None)
+        self.upgrade_mock.assert_called_once()
+        self.assertFalse(any(method != 'GET' for method, _, _ in self.fake.calls))
+        self.assertFalse((self.runner.root / 'complete.json').exists())
 
     def test_success_has_only_exact_image_mutations_in_order_and_no_activation_claim(self):
         self.runner.run(lambda: None)
@@ -319,6 +343,7 @@ class DeliveryTests(unittest.TestCase):
             self.fake.deploys[role]['image'] = {'ref': NEW, 'sha': PLATFORM}
         self.runner.run(lambda: None)
         self.assertTrue((self.runner.root / 'already-live.json').exists())
+        self.upgrade_mock.assert_not_called()
         self.assertFalse(any(m != 'GET' for m, _, _ in self.fake.calls))
 
     def test_partial_previous_digest_is_not_retried(self):
@@ -326,6 +351,7 @@ class DeliveryTests(unittest.TestCase):
         self.fake.deploys['broker']['image'] = {'ref': NEW, 'sha': PLATFORM}
         with self.assertRaisesRegex(d.Refused, 'partial_previous_rollout'):
             self.runner.run(lambda: None)
+        self.upgrade_mock.assert_not_called()
         self.assertFalse(any(m != 'GET' for m, _, _ in self.fake.calls))
 
     def test_superseded_revision_before_mutation(self):
