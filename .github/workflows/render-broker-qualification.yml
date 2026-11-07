@@ -1,0 +1,63 @@
+name: Render bounded broker qualification
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Read-only configuration preparation or admitted one-use execution
+        type: choice
+        options: [prepare, execute]
+        default: prepare
+        required: true
+      delivery_run:
+        description: Successful exact-main Render delivery workflow run ID
+        type: string
+        required: true
+
+permissions:
+  contents: read
+  actions: read
+
+# Excludes both ordinary delivery and another qualification; never abandon a job.
+concurrency:
+  group: render-production-delivery
+  cancel-in-progress: false
+
+jobs:
+  qualify:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    environment: render-production
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RENDER_API_KEY: ${{ secrets.RENDER_DEPLOY_API_KEY }}
+      DELIVERY_RUN: ${{ inputs.delivery_run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.12'
+      - name: Prepare configuration without mutation
+        if: inputs.mode == 'prepare'
+        run: python3 scripts/render-broker-qualification.py prepare --delivery-run "$DELIVERY_RUN"
+      - name: Run admitted experiment
+        if: inputs.mode == 'execute'
+        run: python3 scripts/render-broker-qualification.py execute --delivery-run "$DELIVERY_RUN"
+      - name: Reconcile exact owned job even after failure
+        if: always() && inputs.mode == 'execute'
+        timeout-minutes: 3
+        run: python3 scripts/render-broker-qualification.py cleanup
+      - name: Preserve sanitized qualification evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: broker-qualification-${{ github.sha }}-${{ github.run_id }}
+          path: |
+            qualification-receipts/*.json
+            qualification-cleanup-receipts/*.json
+          if-no-files-found: ignore
+          retention-days: 30

@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 1,
+  "experiment": "nft203-timed-broker-v1",
+  "armed": false,
+  "expiresAt": null,
+  "originalBytesReceiptSHA256": null,
+  "meteringBasis": "pinned-official-source-and-bounded-target-observations",
+  "meteringSourceCommit": "6ec8e2cceb8fcc17104d5e2ad2b7e1633aab6bf8",
+  "meteringReceiptSHA256": null,
+  "deployedProviderVersionKnown": false,
+  "accountBillingPipelineVerified": false,
+  "physicalSocketRetirementProved": false,
+  "utxorpcURL": "https://cardano-mainnet.utxorpc-m1.demeter.run",
+  "ogmiosURL": "wss://cardano-mainnet-v7.ogmios-m1.dmtr.host",
+  "kupoURL": "https://cardano-mainnet-v2.kupo-m1.dmtr.host",
+  "evidenceBucket": null,
+  "budget": {
+    "reservedUSD": null,
+    "ledgerBeforeUSD": null,
+    "capUSD": 50,
+    "quoteReceiptSHA256": null,
+    "planId": "plan-srv-008",
+    "hourlyRateUSD": "0.035",
+    "providerAllowanceUSD": null,
+    "quotedAt": null
+  }
+}
