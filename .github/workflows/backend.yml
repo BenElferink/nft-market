@@ -12,7 +12,19 @@ on:
   push:
     branches: [main]
     paths:
+      - apps/console/**
+      - patches/**
+      - package.json
+      - pnpm-lock.yaml
+      - pnpm-workspace.yaml
+      - tsconfig.base.json
       - backend/**
+      - deploy/render/entrypoint.sh
+      - .dockerignore
+      - .github/workflows/docker.yml
+      - .github/workflows/render-delivery.yml
+      - scripts/render-delivery.py
+      - scripts/test_render_delivery.py
       - deploy/local/dingo/**
       - scripts/check-go-compat.sh
       - packages/tx/test-fixtures/**

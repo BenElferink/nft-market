@@ -1,7 +1,7 @@
 name: Dependency audit
 
-# Runs on dependency changes and daily, so a newly published advisory surfaces
-# as its own failing check instead of silently blocking unrelated PRs.
+# PRs check dependency changes; scheduled checks surface new advisories.
+# Every main image input also runs this gate before Render delivery.
 on:
   pull_request:
     paths:
@@ -15,9 +15,19 @@ on:
   push:
     branches: [main]
     paths:
+      - apps/console/**
+      - patches/**
       - package.json
       - pnpm-lock.yaml
       - pnpm-workspace.yaml
+      - tsconfig.base.json
+      - backend/**
+      - deploy/render/entrypoint.sh
+      - .dockerignore
+      - .github/workflows/docker.yml
+      - .github/workflows/render-delivery.yml
+      - scripts/render-delivery.py
+      - scripts/test_render_delivery.py
       - apps/*/package.json
       - packages/*/package.json
       - scripts/audit-tooling*.mjs
