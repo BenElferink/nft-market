@@ -84,7 +84,8 @@ func TestOwnerReadSkipsUnneededDatumAndReferenceScriptRequests(t *testing.T) {
 				case "queryLedgerState/tip":
 					result = store.Document{"slot": slot - 1, "id": hash}
 				case "acquireLedgerState":
-					result = store.Document{"acquired": "ledgerState", "point": store.Document{"slot": slot - 1, "id": hash}}
+					params, _ := request["params"].(map[string]any)
+					result = store.Document{"acquired": "ledgerState", "point": params["point"]}
 				case "queryLedgerState/utxo":
 					address := returnedAddress.Load().(string)
 					row := store.Document{"transaction": store.Document{"id": hash}, "index": 0, "address": address, "value": store.Document{"ada": store.Document{"lovelace": 2000000}, unit[:56]: store.Document{unit[56:]: 1}}}
