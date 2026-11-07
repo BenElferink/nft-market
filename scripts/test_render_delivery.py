@@ -14,7 +14,7 @@ SPEC = importlib.util.spec_from_file_location('delivery', Path(__file__).with_na
 d = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(d)
 SOURCE = 'a' * 40
-OLD = d.PREVIOUS_IMAGE + '@sha256:' + '1' * 64
+OLD = d.IMAGE + '@sha256:' + '1' * 64
 NEW_DIGEST = 'sha256:' + '2' * 64
 NEW = d.IMAGE + '@' + NEW_DIGEST
 PLATFORM = 'sha256:' + '3' * 64
@@ -43,7 +43,7 @@ class FakeRender:
         self.database = {'id': d.DATABASE, 'owner': {'id': d.WORKSPACE}, 'environmentId': d.ENVIRONMENT,
                          'region': 'ohio', 'version': '18', 'databaseName': 'aggro', 'databaseUser': 'aggro_owner',
                          'plan': '1c-4g', 'ipAllowList': [], 'status': 'available', 'role': 'primary',
-                         'suspended': 'not_suspended', 'name': 'aggro-render-pg18', 'diskSizeGB': 20}
+                         'suspended': 'not_suspended', 'name': 'nft-market-pg18', 'diskSizeGB': 20}
 
         self.on_post = None
         for index, (role, (sid, kind, plan, command)) in enumerate(d.ROLES.items()):
@@ -52,7 +52,7 @@ class FakeRender:
                        'schedule': '0 3 * * *', 'numInstances': 1, 'url': 'aggro-render-' + role + ':10000'}
             if role in ('api', 'broker'):
                 details['envSpecificDetails']['preDeployCommand'] = '/app/runtimecheck --mode identity --account 374315430813 --role-arn arn:aws:iam::374315430813:role/aggro-render-' + role + ' --service-id ' + sid + ' --workspace-id ' + d.WORKSPACE + ' --environment-id ' + d.ENVIRONMENT
-            self.services[role] = {'id': sid, 'type': kind, 'name': 'aggro-render-' + role, 'slug': 'aggro-render-' + role,
+            self.services[role] = {'id': sid, 'type': kind, 'name': 'nft-market-' + role, 'slug': 'aggro-render-' + role,
                                    'ownerId': d.WORKSPACE, 'environmentId': d.ENVIRONMENT,
                                    'registryCredential': {'id': d.REGISTRY}, 'autoDeployTrigger': 'off',
                                    'imagePath': OLD, 'serviceDetails': details, 'createdAt': '2026-10-31T00:00:00Z'}
@@ -66,19 +66,14 @@ class FakeRender:
     def __call__(self, method, path, body=None):
         self.calls.append((method, path, copy.deepcopy(body)))
         if path == '/postgres/' + d.DATABASE:
-            if method == 'PATCH':
-                assert body == {'name': 'nft-market-pg18'}
-                self.database['name'] = body['name']
-            else:
-                assert method == 'GET'
+            assert method == 'GET'
             return copy.deepcopy(self.database)
         if path.startswith('/env-groups?'):
             return copy.deepcopy(self.groups)
         role = next(r for r in d.ROLES if path.startswith('/services/' + d.ROLES[r][0]))
         suffix = path[len('/services/' + d.ROLES[role][0]):]
         if method == 'PATCH':
-            assert set(body) == {'name', 'image'}
-            self.services[role]['name'] = body['name']
+            assert set(body) == {'image'}
             self.services[role]['imagePath'] = body['image']['imagePath']
             return copy.deepcopy(self.services[role])
         if method == 'POST':
@@ -118,14 +113,10 @@ class DeliveryTests(unittest.TestCase):
     def test_success_has_only_exact_image_mutations_in_order_and_no_activation_claim(self):
         self.runner.run(lambda: None)
         mutations = [(m, p, b) for m, p, b in self.fake.calls if m != 'GET']
-        self.assertEqual([m for m, _, _ in mutations], ['PATCH', 'POST'] * 5 + ['PATCH'])
-        self.assertEqual([p for m, p, b in mutations if m == 'PATCH'], [self.runner.path(r) for r in d.ROLES] + ['/postgres/' + d.DATABASE])
+        self.assertEqual([m for m, _, _ in mutations], ['PATCH', 'POST'] * 5)
+        self.assertEqual([p for m, p, b in mutations if m == 'PATCH'], [self.runner.path(r) for r in d.ROLES])
         for method, path, body in mutations:
-            if path.startswith('/postgres/'):
-                self.assertEqual(body, {'name': 'nft-market-pg18'})
-                continue
-            role = next(r for r in d.ROLES if path.startswith(self.runner.path(r)))
-            self.assertEqual(body, {'name': 'nft-market-' + role, 'image': {'imagePath': NEW, 'ownerId': d.WORKSPACE, 'registryCredentialId': d.REGISTRY}} if method == 'PATCH' else {})
+            self.assertEqual(body, {'image': {'imagePath': NEW, 'ownerId': d.WORKSPACE, 'registryCredentialId': d.REGISTRY}} if method == 'PATCH' else {})
         complete = json.loads((self.runner.root / 'complete.json').read_text())
         self.assertFalse(complete['privateAuthenticatedReadinessVerified'])
         self.assertFalse(complete['backupRunTriggered'])
@@ -146,7 +137,7 @@ class DeliveryTests(unittest.TestCase):
                         if field == 'name': fake.services['broker']['name'] = 'aggro-render-broker'
                         if field == 'slug': fake.services['broker']['slug'] = 'nft-market-broker'
                         if field == 'url': fake.services['broker']['serviceDetails']['url'] = 'nft-market-broker:10000'
-                    if method == 'PATCH' and path.startswith('/postgres/') and field == 'database':
+                    if method == 'POST' and path.endswith('/deploys') and field == 'database':
                         fake.database['databaseName'] = 'nft-market'
                     return result
                 runner.api = changed
@@ -154,38 +145,29 @@ class DeliveryTests(unittest.TestCase):
                 self.assertFalse((runner.root / 'complete.json').exists())
                 if field != 'database': self.assertFalse(any(m == 'POST' for m, _, _ in fake.calls))
 
-    def test_only_allowlisted_previous_repositories_and_names(self):
+    def test_previous_and_foreign_repositories_and_names_are_refused(self):
         for role in d.ROLES:
-            for field, value in [('name', 'foreign'), ('imagePath', 'docker.io/foreign/nft-market@' + NEW_DIGEST),
+            for field, value in [('name', 'foreign'), ('name', 'aggro-render-' + role),
+                                 ('imagePath', 'docker.io/belferink1996/aggro-backend@' + NEW_DIGEST),
+                                 ('imagePath', 'docker.io/foreign/nft-market@' + NEW_DIGEST),
                                  ('imagePath', d.IMAGE + ':latest')]:
                 with self.subTest(role=role, field=field):
                     original = self.fake.services[role][field]
                     self.fake.services[role][field] = value
                     with self.assertRaises(d.Refused): self.runner.state(role)
                     self.fake.services[role][field] = original
-        self.fake.database['name'] = 'foreign'
-        with self.assertRaisesRegex(d.Refused, 'database_identity'): self.runner.run(lambda: None)
+        for name in ('foreign', 'aggro-render-pg18'):
+            self.fake.database['name'] = name
+            with self.assertRaisesRegex(d.Refused, 'database_identity'): self.runner.run(lambda: None)
         self.assertFalse(any(m != 'GET' for m, _, _ in self.fake.calls))
 
     def test_already_published_image_with_old_name_is_not_silently_accepted(self):
         for role in d.ROLES:
             self.fake.services[role]['imagePath'] = NEW
             self.fake.deploys[role]['image'] = {'ref': NEW, 'sha': PLATFORM}
-        with self.assertRaisesRegex(d.Refused, 'incomplete_name_migration'): self.runner.run(lambda: None)
+        self.fake.services['broker']['name'] = 'aggro-render-broker'
+        with self.assertRaisesRegex(d.Refused, 'service_identity'): self.runner.run(lambda: None)
         self.assertFalse(any(m != 'GET' for m, _, _ in self.fake.calls))
-
-    def test_unknown_database_patch_result_is_not_retried(self):
-        original = self.fake
-        def lose(method, path, body=None):
-            result = original(method, path, body)
-            if method == 'PATCH' and path.startswith('/postgres/'):
-                raise d.Refused('http_request_failed')
-            return result
-        self.runner.api = lose
-        with self.assertRaises(d.Refused): self.runner.run(lambda: None)
-        self.assertEqual(sum(m == 'PATCH' and p.startswith('/postgres/') for m, p, _ in original.calls), 1)
-        self.assertTrue((self.runner.root / 'database-name-intent.json').exists())
-        self.assertFalse((self.runner.root / 'complete.json').exists())
 
     def test_preflight_rejects_drift_without_mutation(self):
         changes = [
