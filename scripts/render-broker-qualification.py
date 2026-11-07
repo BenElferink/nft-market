@@ -51,7 +51,7 @@ def admission(path, execute=False, now=None):
             and value['meteringSourceCommit'] == '6ec8e2cceb8fcc17104d5e2ad2b7e1633aab6bf8'
             and all(value[k] is False for k in ('deployedProviderVersionKnown', 'accountBillingPipelineVerified', 'physicalSocketRetirementProved')), 'metering_basis')
     require(value['utxorpcURL'] == 'https://cardano-mainnet.utxorpc-m1.demeter.run'
-            and value['ogmiosURL'] == 'https://cardano-mainnet-v7.ogmios-m1.dmtr.host', 'approved_native_targets')
+            and value['ogmiosURL'] == 'wss://cardano-mainnet-v7.ogmios-m1.dmtr.host', 'approved_native_targets')
     if execute:
         require(value['armed'] is True, 'admission_not_armed')
         require(0 < (d.timestamp(value['expiresAt']) - (now or d.utcnow())).total_seconds() <= 86400, 'admission_expired')
@@ -68,8 +68,7 @@ def admission(path, execute=False, now=None):
                 and money['hourlyRateUSD'] == Decimal('0.035') and money['providerAllowanceUSD'] >= 0
                 and money['reservedUSD'] >= money['hourlyRateUSD'] * Decimal(MAX_CHARGED_SECONDS) / 3600 + money['providerAllowanceUSD'], 'qualification_budget')
         require(0 <= ((now or d.utcnow()) - d.timestamp(b['quotedAt'])).total_seconds() <= 86400, 'quote_freshness')
-        u = urlsplit(value['kupoURL'])
-        require(u.scheme == 'https' and bool(u.hostname) and not u.username and not u.password and not u.query and not u.fragment, 'kupo_target')
+        require(value['kupoURL'] == 'https://cardano-mainnet-v2.kupo-m1.dmtr.host', 'kupo_target')
         require(re.fullmatch('[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]', value['evidenceBucket']), 'archive_bucket')
     return value
 

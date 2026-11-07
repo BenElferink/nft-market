@@ -97,7 +97,7 @@ class Tests(unittest.TestCase):
         self.a = q.admission(ROOT/'scripts/render-broker-qualification-admission.json')
         self.a.update(armed=True, expiresAt=(self.clock()+dt.timedelta(hours=1)).isoformat(),
                       originalBytesReceiptSHA256='c'*64, meteringReceiptSHA256='d'*64,
-                      kupoURL='https://kupo.example.test', evidenceBucket='aggro-evidence-fixture')
+                      kupoURL='https://cardano-mainnet-v2.kupo-m1.dmtr.host', evidenceBucket='aggro-evidence-fixture')
         self.a['budget'] = {'reservedUSD': 1, 'ledgerBeforeUSD': 40, 'capUSD': 50, 'quoteReceiptSHA256': 'e'*64, 'planId': q.PLAN, 'quotedAt': self.clock().isoformat(), 'hourlyRateUSD': '0.035', 'providerAllowanceUSD': '0.10'}
         remote = self.root/'scripts/render-broker-qualification-remote.sh'
         remote.write_text(remote.read_text().replace('admission_deadline=0', 'admission_deadline='+str(int(d.timestamp(self.a['expiresAt']).timestamp()))))
@@ -191,6 +191,16 @@ class Tests(unittest.TestCase):
         for field,value in [('expiresAt','2020-01-01T00:00:00Z'),('deployedProviderVersionKnown',True),('originalBytesReceiptSHA256','bad')]:
             a=copy.deepcopy(self.a);a[field]=value;self.admission.write_text(json.dumps(a))
             with self.assertRaises(q.Refused): self.execute()
+        self.assertEqual(self.peer.calls,[])
+
+    def test_exact_provider_target_schemes_and_hosts_are_pinned(self):
+        for field,values in {
+            'ogmiosURL': ['https://cardano-mainnet-v7.ogmios-m1.dmtr.host', 'wss://other.example.test'],
+            'kupoURL': ['https://other.example.test', 'https://cardano-mainnet-v2.kupo-m1.dmtr.host?key=canary', 'https://cardano-mainnet-v2.kupo-m1.dmtr.host/'],
+        }.items():
+            for value in values:
+                a=copy.deepcopy(self.a);a[field]=value;self.admission.write_text(json.dumps(a))
+                with self.assertRaises(q.Refused): self.execute()
         self.assertEqual(self.peer.calls,[])
 
     def test_source_artifact_mismatch_before_calls(self):

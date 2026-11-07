@@ -11,8 +11,8 @@
   "accountBillingPipelineVerified": false,
   "physicalSocketRetirementProved": false,
   "utxorpcURL": "https://cardano-mainnet.utxorpc-m1.demeter.run",
-  "ogmiosURL": "https://cardano-mainnet-v7.ogmios-m1.dmtr.host",
-  "kupoURL": null,
+  "ogmiosURL": "wss://cardano-mainnet-v7.ogmios-m1.dmtr.host",
+  "kupoURL": "https://cardano-mainnet-v2.kupo-m1.dmtr.host",
   "evidenceBucket": null,
   "budget": {
     "reservedUSD": null,

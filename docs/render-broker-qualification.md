@@ -17,7 +17,7 @@ workflow, non-main dispatch or rerun attempt can execute it.
 
 The source-controlled `scripts/render-broker-qualification-admission.json` ships
 **unarmed**. Before a separately reviewed execution, bind original-byte and
-metering receipt hashes, the exact Kupo endpoint, evidence bucket, expiry and
+metering receipt hashes, evidence bucket, expiry and
 fresh cost reserve within the existing qualification allowance. Set the installed
 script's `admission_deadline` to the same Unix expiry; it ships as zero. The
 controller requires the source script hash to equal the delivered image inventory
@@ -32,6 +32,9 @@ vars, files, GitHub secrets or provider credentials. The existing broker needs:
 
 - Matching `UTXORPC_URL` / `UTXORPC_API_KEY`, `OGMIOS_URL` / `OGMIOS_API_KEY` and
   `KUPO_URL` / `KUPO_API_KEY`; `UTXORPC_KEY_HEADER` defaults to `dmtr-api-key`.
+  Ogmios is pinned to `wss://cardano-mainnet-v7.ogmios-m1.dmtr.host`, and
+  Kupo to `https://cardano-mainnet-v2.kupo-m1.dmtr.host`, exactly matching
+  the separately reviewed provider configuration writer.
 - `HISTORY_SOURCE=adder`, `NETWORK=mainnet`, the image's `/app/aggro-adder`, and
   the Free provider settings. Kupo is required by the actual engines' startup
   identity proof, even though ingestion uses native Adder originals.
