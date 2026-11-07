@@ -199,3 +199,61 @@ func TestCreationSlotIsPreservedWhenMetadataRefreshMovesUTxO(t *testing.T) {
 		t.Fatalf("metadata refresh changed mint origin: %+v %v", doc, err)
 	}
 }
+
+func TestCollectionCommonWordsAreConservative(t *testing.T) {
+	for _, row := range []struct{ first, last, want string }{
+		{"Berry Alba", "Berry Zebra", "Berry"},
+		{"Berry Alba", "Berry Albatross", "Berry"},
+		{"Blue Berry Alba", "Blue Berry Zebra", "Blue Berry"},
+		{"Berry_Alba", "Berry_Zebra", "Berry"},
+		{"Berry", "Berry Blue", ""},
+		{"Berry", "BerryBlue", ""},
+		{"Berry Alba", "Berry_Zebra", ""},
+		{"Apple", "Applet", ""},
+		{"Red Berry", "Blue Berry", ""},
+		{"NFT Alba", "NFT Zebra", ""},
+		{"12 Alba", "12 Zebra", ""},
+		{"A Alba", "A Zebra", ""},
+		{"Étoile Rouge", "Étoile Verte", "Étoile"},
+		{"星空 赤", "星空 青", ""},
+		{"星空の猫 赤", "星空の猫 青", "星空の猫"},
+		{"", "Berry Alba", ""},
+	} {
+		if got := commonCollectionStem(row.first, row.last); got != row.want {
+			t.Errorf("commonCollectionStem(%q,%q)=%q want %q", row.first, row.last, got, row.want)
+		}
+	}
+}
+
+func TestCollectionSharedWordsRefreshNewAssetsBurnsAndOwnerTitle(t *testing.T) {
+	db := catalogDB(t)
+	ctx := context.Background()
+	p := "b863bc7369f46136ac1048adb2fa7dae3af944c3bbb2be2f216a8d4f"
+	check := func(want string) {
+		t.Helper()
+		refresh(t, db, p)
+		doc, err := db.Collection(ctx, p)
+		if err != nil || String(doc, "title") != want {
+			t.Fatalf("collection title=%v want %q (%v)", doc, want, err)
+		}
+	}
+	catalogAsset(t, db, p, "01", "1", "Berry Alba", "", 4492800)
+	check("Berry Alba") // Preserve the existing singleton metadata name.
+	catalogAsset(t, db, p, "02", "1", "Berry Amethyst", "", 4492801)
+	catalogAsset(t, db, p, "03", "1", "Berry Aquamarine", "", 4492802)
+	catalogAsset(t, db, p, "04", "1", "", "", 4492803)
+	catalogAsset(t, db, p, "000643b001", "1", "Reference unrelated", "", 4492804)
+	check("Berry")
+	catalogAsset(t, db, p, "05", "1", "Other Name", "", 4492805)
+	check("Policy b863bc73")
+	catalogAsset(t, db, p, "05", "0", "Other Name", "", 4492805)
+	check("Berry")
+	// A substring-only middle row must defeat an otherwise plausible title.
+	catalogAsset(t, db, p, "06", "1", "BerryXYZ", "", 4492806)
+	check("Policy b863bc73")
+	if _, err := db.Pool.Exec(ctx, "UPDATE collections SET title_owner_set=true,title='Chosen title' WHERE policy_id=$1", p); err != nil {
+		t.Fatal(err)
+	}
+	catalogAsset(t, db, p, "07", "1", "Unrelated", "", 4492807)
+	check("Chosen title")
+}
