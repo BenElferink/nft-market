@@ -55,6 +55,7 @@ type bridgeFrame struct {
 }
 
 type adderStream struct {
+	client       *Client
 	initial      Checkpoint
 	lease        *AdmissionLease
 	cancel       context.CancelFunc
@@ -158,7 +159,7 @@ func (a *AdderSource) Open(ctx context.Context, cp Checkpoint) (ChainStream, err
 		cancel()
 		return nil, ErrChainSourceUnavailable
 	}
-	s := &adderStream{initial: cp, cancel: cancel, done: make(chan struct{}), encoder: json.NewEncoder(stdin), scanner: bufio.NewScanner(stdout), delivered: map[Point]int64{}}
+	s := &adderStream{client: c, initial: cp, cancel: cancel, done: make(chan struct{}), encoder: json.NewEncoder(stdin), scanner: bufio.NewScanner(stdout), delivered: map[Point]int64{}}
 	s.deadline, _ = processCtx.Deadline()
 	s.scanner.Buffer(make([]byte, 4096), 12_000_000)
 	go func() { _ = cmd.Wait(); close(s.done) }()
@@ -212,6 +213,20 @@ func (s *adderStream) exchange(ctx context.Context, q bridgeCommand) (bridgeFram
 		return f, ErrChainSourceEvidence
 	}
 	if !f.OK {
+		if f.Error == "resource-exhausted" {
+			// Persist shared backpressure even if the caller was canceled while
+			// receiving the response. Never relabel quota as outage/yield: either
+			// would allow fallback or committing an incomplete captured prefix.
+			cooldownCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			if s.client == nil {
+				return f, ErrAdmissionUnavailable
+			}
+			if err := s.client.admissionCooldown(cooldownCtx, "utxorpc", 30*time.Second); err != nil {
+				return f, err
+			}
+			return f, AdmissionError{RetryAfter: 30 * time.Second}
+		}
 		if f.Error == "unavailable" {
 			return f, ErrChainSourceUnavailable
 		}

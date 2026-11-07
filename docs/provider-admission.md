@@ -48,6 +48,24 @@ pre-dispatch capacity rejection preserves the same reviewed body and witnesses;
 any error after a possible submit write remains pending under the original body
 hash.
 
+UTxO RPC `RESOURCE_EXHAUSTED` from ReadGenesis or FollowTip is propagated through
+the isolated Adder bridge as a fixed category. It records a shared thirty-second
+UTxO RPC cooldown and returns typed backpressure; a failed cooldown write fails
+closed. The entire uncommitted native prefix is discarded, with no Ogmios outage
+fallback. The worker defers this work without spending its poison-job retry budget.
+The SDK HTTP/2 transport cannot replay a rejected request internally: the first
+body is preserved, including empty unary bodies, and every rewind is refused.
+Thus one admitted RPC cannot silently become multiple wire requests after
+REFUSED_STREAM or GOAWAY. Transport failures remain distinct from provider quota.
+
+The accepted metering basis is pinned public implementation plus bounded endpoint
+checks, with deployed-version and downstream account-pipeline uncertainty retained.
+The public [Demeter proxy](https://github.com/demeter-run/ext-cardano-utxorpc/blob/6ec8e2cceb8fcc17104d5e2ad2b7e1633aab6bf8/proxy/src/proxy.rs)
+counts terminal requests, not each streamed block; its quota filter runs on opening.
+This source evidence does not verify actual quota exhaustion, account billing,
+reporting latency or forced closure of an already-open stream. Qualification flags
+remain separate explicit gates; these error-handling changes do not enable them.
+
 Provider 429 cooldown is shared. Blockfrost remains default-off, with its existing
 absolute emergency expiry and durable per-minute/day budget from NFT-131. Admission
 does not enable paid fallback, change a tier or infer that an unknown datum is
