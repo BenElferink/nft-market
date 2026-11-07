@@ -36,7 +36,8 @@
       "codex/nft-286-source-delivery": true,
       "codex/nft-282-283-console-evidence": true,
       "codex/nft-284-285-periodic-work": true,
-      "codex/render-backend-rebuild": false
+      "codex/render-backend-rebuild": false,
+      "codex/nft-356-dependency-audit-fixes": false
     }
   },
   "ignoreCommand": "node --test ../../scripts/vercel-source-only.test.mjs && node ../../scripts/vercel-source-only.mjs",
