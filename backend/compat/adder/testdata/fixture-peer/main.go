@@ -59,6 +59,9 @@ func (p *peer) ReadGenesis(context.Context, *connect.Request[querypb.ReadGenesis
 	p.stats.Genesis++
 	n := p.stats.Genesis
 	p.mu.Unlock()
+	if p.mode == "quota-genesis" {
+		return nil, connect.NewError(connect.CodeResourceExhausted, errors.New("private-provider-key-canary"))
+	}
 	if n > 4 {
 		return nil, connect.NewError(connect.CodeResourceExhausted, errors.New("fixture bound"))
 	}
@@ -84,6 +87,9 @@ func (p *peer) FollowTip(ctx context.Context, r *connect.Request[syncpb.FollowTi
 	if n > 3 {
 		return connect.NewError(connect.CodeResourceExhausted, errors.New("fixture bound"))
 	}
+	if p.mode == "quota-open" {
+		return connect.NewError(connect.CodeResourceExhausted, errors.New("private-provider-key-canary"))
+	}
 	if p.mode == "not-found" {
 		return connect.NewError(connect.CodeNotFound, errors.New("fixture rejected intersection; private-provider-key-canary"))
 	}
@@ -92,6 +98,9 @@ func (p *peer) FollowTip(ctx context.Context, r *connect.Request[syncpb.FollowTi
 	}
 	if err := s.Send(&syncpb.FollowTipResponse{Action: &syncpb.FollowTipResponse_Reset_{Reset_: r.Msg.Intersect[0]}, Tip: r.Msg.Intersect[0]}); err != nil {
 		return err
+	}
+	if p.mode == "quota-after-reset" {
+		return connect.NewError(connect.CodeResourceExhausted, errors.New("private-provider-key-canary"))
 	}
 	if p.mode == "not-found-after-reset" {
 		return connect.NewError(connect.CodeNotFound, errors.New("fixture deferred history rejection; private-provider-key-canary"))
@@ -102,6 +111,9 @@ func (p *peer) FollowTip(ctx context.Context, r *connect.Request[syncpb.FollowTi
 	}
 	if err := s.Send(&syncpb.FollowTipResponse{Action: &syncpb.FollowTipResponse_Apply{Apply: &syncpb.AnyChainBlock{NativeBytes: wire}}, Tip: p.current}); err != nil {
 		return err
+	}
+	if p.mode == "quota-after-apply" {
+		return connect.NewError(connect.CodeResourceExhausted, errors.New("private-provider-key-canary"))
 	}
 	if p.mode == "not-found-after-apply" {
 		return connect.NewError(connect.CodeNotFound, errors.New("fixture rejected retained history after a valid block; private-provider-key-canary"))
@@ -129,7 +141,7 @@ func run() error {
 		return errors.New("fixture input")
 	}
 	switch in.Mode {
-	case "valid", "wrong-network", "malformed-native", "not-found", "not-found-after-reset", "not-found-after-apply", "unavailable":
+	case "quota-genesis", "quota-open", "quota-after-reset", "quota-after-apply", "valid", "wrong-network", "malformed-native", "not-found", "not-found-after-reset", "not-found-after-apply", "unavailable":
 	default:
 		return errors.New("fixture mode")
 	}
