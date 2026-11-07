@@ -3,6 +3,7 @@
   "git": {
     "deploymentEnabled": {
       "main": false,
+      "codex/nft-203-upgrade-delivery": false,
       "codex/p-nft-13-m02": false,
       "codex/p-nft-13-m03": false,
       "codex/p-nft-13-m04": false,
