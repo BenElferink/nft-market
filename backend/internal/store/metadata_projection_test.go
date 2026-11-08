@@ -9,7 +9,7 @@ import (
 
 func TestMetadataDocumentScannerPreservesOnlyNestedNumbers(t *testing.T) {
 	var got Document
-	raw := `{"slot":7,"metadata":{"large":9007199254740993,"missing":null,"nested":[false,{"x":1.25}]}}`
+	raw := `{"slot":7,"metadata":{"large":9007199254740993,"missing":null,"nested":[false,{"x":1.25}],"huge":1e400,"tiny":1e-400}}`
 	if err := ScanDocument(&got).Scan([]byte(raw)); err != nil {
 		t.Fatal(err)
 	}
@@ -17,8 +17,15 @@ func TestMetadataDocumentScannerPreservesOnlyNestedNumbers(t *testing.T) {
 		t.Fatal("root decoding changed")
 	}
 	m := got["metadata"].(map[string]any)
-	if m["large"] != json.Number("9007199254740993") || m["missing"] != nil {
+	if m["large"] != json.Number("9007199254740993") || m["missing"] != nil || m["huge"] != json.Number("1e400") || m["tiny"] != json.Number("1e-400") {
 		t.Fatal(m)
+	}
+	// Ordinary root decoding keeps its existing float64 behavior and failures.
+	if ScanDocument(&got).Scan(`{"slot":1e400,"metadata":{"valid":7}}`) == nil {
+		t.Fatal("ordinary root number behavior changed")
+	}
+	if err := ScanDocument(&got).Scan(`{"slot":7,"other":{"number":1.25},"metadata":null}`); err != nil || got["slot"] != float64(7) || got["other"].(map[string]any)["number"] != float64(1.25) || got["metadata"] != nil {
+		t.Fatal("ordinary fields or metadata null changed", got, err)
 	}
 	if err := ScanDocument(&got).Scan(nil); err != nil || got != nil {
 		t.Fatal("SQL null changed")
@@ -33,6 +40,10 @@ func TestMetadataProjectionPreservesSemanticTreeAndIdentityPG18(t *testing.T) {
 	ctx := context.Background()
 	policy := strings.Repeat("a", 56)
 	metadata := Document{"name": "Publisher name", "traits": Document{"color": "green"}, "custom": []any{nil, true, json.Number("9007199254740993"), Document{"nullable": nil}}, "asset": Document{"quantity": "999", "unit": "forged"}, "seller": "forged", "priceLovelace": "999"}
+	// JSONB accepts numbers outside float64's range. Use JSONB's decimal
+	// representation so whole-tree equality also checks exact SQL roundtrips.
+	metadata["huge"] = json.Number("1" + strings.Repeat("0", 400))
+	metadata["tiny"] = json.Number("0." + strings.Repeat("0", 399) + "1")
 	traits := []Document{{"trait": "color", "value": "green"}}
 	for _, name := range []string{"01", "02"} {
 		if err := UpsertAsset(ctx, db.Pool, Document{"unit": policy + name, "quantity": "1", "name": "Actual " + name, "image": "ipfs://safe", "metadata": metadata, "traits": traits}); err != nil {

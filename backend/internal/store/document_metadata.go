@@ -31,24 +31,28 @@ func (s *documentScanner) Scan(value any) error {
 	default:
 		return errors.New("invalid document encoding")
 	}
-	var d Document
-	if err := json.Unmarshal(raw, &d); err != nil {
+	// Decode root fields as raw JSON first: a semantic number such as 1e400
+	// is valid JSONB but cannot pass through an intermediate float64 decode.
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
 		return err
 	}
-	if _, exists := d["metadata"]; exists {
-		var selected struct {
-			Metadata json.RawMessage `json:"metadata"`
-		}
-		if err := json.Unmarshal(raw, &selected); err != nil {
+	var d Document
+	if fields != nil {
+		d = make(Document, len(fields))
+	}
+	for key, value := range fields {
+		var decoded any
+		if key == "metadata" {
+			decoder := json.NewDecoder(bytes.NewReader(value))
+			decoder.UseNumber()
+			if err := decoder.Decode(&decoded); err != nil {
+				return err
+			}
+		} else if err := json.Unmarshal(value, &decoded); err != nil {
 			return err
 		}
-		decoder := json.NewDecoder(bytes.NewReader(selected.Metadata))
-		decoder.UseNumber()
-		var metadata any
-		if err := decoder.Decode(&metadata); err != nil {
-			return err
-		}
-		d["metadata"] = metadata
+		d[key] = decoded
 	}
 	*s.target = d
 	return nil
