@@ -174,7 +174,7 @@ func (db *DB) MarketFeedPage(ctx context.Context, kind string, o FeedPageOptions
 	body := `f.body || jsonb_build_object('id',f.id,'chain',f.chain)`
 	if kind == "listings" {
 		where = append(where, `f.seller<>'' AND ((f.price_num>0 AND f.price_num=trunc(f.price_num) AND f.price_num NOT IN ('NaN'::numeric,'Infinity'::numeric,'-Infinity'::numeric)) OR (f.price_num=0 AND (f.body ? 'marketOrder' OR (jsonb_typeof(f.body->'nativePrice')='object' AND f.body->'nativePrice'->>'policyId' ~ '^[a-f0-9]{56}$' AND f.body->'nativePrice'->>'quantity' ~ '^[1-9][0-9]*$') OR jsonb_array_length(CASE WHEN jsonb_typeof(f.body->'priceAssets')='array' THEN f.body->'priceAssets' ELSE '[]'::jsonb END)>0))) AND COALESCE(f.body->>'recoveryOnly','false')<>'true'`, catalogueCardNFTSQL)
-		body += ` || jsonb_strip_nulls(jsonb_build_object('name',a.body->>'name','image',a.body->>'image','files',a.body->'files','description',a.body->>'description','traits',a.body->'traits')) || CASE WHEN f.body ? 'marketOrder' THEN '{}'::jsonb ELSE jsonb_build_object('asset',(f.body->'asset')||jsonb_build_object('quantity',COALESCE(a.quantity,f.body->'asset'->>'quantity'))) END || jsonb_build_object('seller',f.seller,'priceLovelace',trunc(f.price_num)::text)`
+		body += ` || jsonb_strip_nulls(jsonb_build_object('name',a.body->>'name','image',a.body->>'image','files',a.body->'files','description',a.body->>'description','traits',a.body->'traits')) || CASE WHEN a.body ? 'metadata' THEN jsonb_build_object('metadata',a.body->'metadata') ELSE '{}'::jsonb END || CASE WHEN f.body ? 'marketOrder' THEN '{}'::jsonb ELSE jsonb_build_object('asset',(f.body->'asset')||jsonb_build_object('quantity',COALESCE(a.quantity,f.body->'asset'->>'quantity'))) END || jsonb_build_object('seller',f.seller,'priceLovelace',trunc(f.price_num)::text)`
 	} else {
 		where = append(where, ordinaryNFTDiscoverySQL("f.body", "a.quantity", "COALESCE(a.asset_name,NULLIF(substring(f.unit from 57),''),f.body->'asset'->>'assetName')"))
 		body += ` || jsonb_build_object('name',COALESCE(NULLIF(a.name,''),f.body->>'name',''),'image',COALESCE(NULLIF(a.image,''),f.body->>'image',''),'priceLovelace',f.price_lovelace)`
@@ -188,7 +188,7 @@ func (db *DB) MarketFeedPage(ctx context.Context, kind string, o FeedPageOptions
 	for rows.Next() {
 		var d Document
 		var stamp int64
-		if err = rows.Scan(&d, &stamp); err != nil {
+		if err = rows.Scan(ScanDocument(&d), &stamp); err != nil {
 			return out, err
 		}
 		if kind == "listings" {

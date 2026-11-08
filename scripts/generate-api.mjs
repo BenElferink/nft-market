@@ -3,11 +3,19 @@ import { createHash } from "node:crypto";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import openapiTS, { astToString } from "openapi-typescript";
+import ts from "typescript";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const source = path.join(root, "backend/openapi.json");
 const document = JSON.parse(await fs.readFile(source, "utf8"));
-await fs.writeFile(path.join(root, "packages/api/src/schema.ts"), astToString(await openapiTS(document)));
+await fs.writeFile(path.join(root, "packages/api/src/schema.ts"), astToString(await openapiTS(document, {
+  // Recursive indexed-access unions are rejected by TypeScript (TS2502).
+  // A named JSON-value alias preserves this one recursive wire schema exactly.
+  inject: "export type AssetMetadataValue = null | boolean | number | string | AssetMetadataValue[] | { [key: string]: AssetMetadataValue };",
+  transform(_schema, { path }) {
+    if (path === "#/components/schemas/AssetMetadataValue") return ts.factory.createTypeReferenceNode("AssetMetadataValue");
+  },
+})));
 let generated = '// Generated from backend/openapi.json. Run pnpm api:generate; do not edit.\nimport type { operations } from "./schema.ts";\nimport { createTransport, type RequestOptions } from "./transport.ts";\n\nexport function createAPIClient(base: string, options: RequestOptions & { fetcher?: typeof fetch } = {}) {\n const transport = createTransport(base, options);\n return {\n';
 for (const [route, methods] of Object.entries(document.paths)) for (const [method, operation] of Object.entries(methods)) {
   if (!operation.operationId || operation.operationId === "media") continue;

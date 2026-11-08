@@ -22,7 +22,7 @@ func (db *DB) CollectionBatch(ctx context.Context, ids []string) ([]Document, er
 	return db.Documents(ctx, `SELECT body - ARRAY['catalogWindow','catalogEtag'] FROM collections WHERE chain='cardano' AND policy_id=ANY($1::text[]) AND COALESCE(nft_count,0)>0 ORDER BY policy_id`, ids)
 }
 func (db *DB) RecentListings(ctx context.Context, limit int) ([]Document, error) {
-	return db.Documents(ctx, `SELECT f.body || jsonb_strip_nulls(jsonb_build_object('name',a.body->>'name','image',a.body->>'image','files',a.body->'files','description',a.body->>'description','traits',a.body->'traits')) || CASE WHEN f.body ? 'marketOrder' THEN '{}'::jsonb ELSE jsonb_build_object('asset',(f.body->'asset')||jsonb_build_object('quantity',COALESCE(a.quantity,f.body->'asset'->>'quantity'))) END FROM market_listing_cards f LEFT JOIN assets a ON a.chain=f.chain AND a.unit=f.unit WHERE f.chain='cardano' AND `+catalogueCardNFTSQL+` ORDER BY f.listed_at_ms DESC,f.id LIMIT $1`, limit)
+	return db.Documents(ctx, `SELECT f.body || jsonb_strip_nulls(jsonb_build_object('name',a.body->>'name','image',a.body->>'image','files',a.body->'files','description',a.body->>'description','traits',a.body->'traits')) || CASE WHEN a.body ? 'metadata' THEN jsonb_build_object('metadata',a.body->'metadata') ELSE '{}'::jsonb END || CASE WHEN f.body ? 'marketOrder' THEN '{}'::jsonb ELSE jsonb_build_object('asset',(f.body->'asset')||jsonb_build_object('quantity',COALESCE(a.quantity,f.body->'asset'->>'quantity'))) END FROM market_listing_cards f LEFT JOIN assets a ON a.chain=f.chain AND a.unit=f.unit WHERE f.chain='cardano' AND `+catalogueCardNFTSQL+` ORDER BY f.listed_at_ms DESC,f.id LIMIT $1`, limit)
 }
 func (db *DB) RecentOffers(ctx context.Context, limit int) ([]Document, error) {
 	return db.Documents(ctx, `SELECT f.body FROM offers f LEFT JOIN assets a ON a.chain=f.chain AND a.unit=f.unit WHERE f.chain='cardano' AND (f.kind='collection' OR `+ordinaryNFTDiscoverySQL("f.body", "a.quantity", "substring(f.unit from 57)")+`) ORDER BY (f.body->>'createdAtSlot')::bigint DESC NULLS LAST,f.id DESC LIMIT $1`, limit)
@@ -41,7 +41,7 @@ func Stub(asset Document) Document {
 	if String(asset, "quantity") == "" {
 		delete(out["asset"].(Document), "quantity")
 	}
-	for _, k := range []string{"files", "description", "traits"} {
+	for _, k := range []string{"files", "description", "traits", "metadata"} {
 		if v := asset[k]; v != nil {
 			out[k] = v
 		}
@@ -92,7 +92,7 @@ func (db *DB) AssetPage(ctx context.Context, unit string) (Document, error) {
 	if len(listings) > 0 {
 		l := listings[0]
 		if asset != nil {
-			for _, k := range []string{"name", "image", "files", "description", "traits"} {
+			for _, k := range []string{"name", "image", "files", "description", "traits", "metadata"} {
 				if v := asset[k]; v != nil {
 					l[k] = v
 				}
@@ -185,7 +185,7 @@ func (db *DB) Desk(ctx context.Context, policy string, limit, offset int) (Docum
 			continue
 		}
 		for _, ask := range matches {
-			for _, k := range []string{"name", "image", "files", "description", "traits"} {
+			for _, k := range []string{"name", "image", "files", "description", "traits", "metadata"} {
 				if v := a[k]; v != nil {
 					ask[k] = v
 				}

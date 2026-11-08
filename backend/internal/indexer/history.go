@@ -449,7 +449,7 @@ func (e *Engine) historyAssetDocument(ctx context.Context, q store.Querier, unit
 	var quantity string
 	var first int64
 	var metadata store.Document
-	err := q.QueryRow(ctx, `SELECT quantity::text,first_slot,metadata FROM chain_history_assets WHERE unit=$1`, unit).Scan(&quantity, &first, &metadata)
+	err := q.QueryRow(ctx, `SELECT quantity::text,first_slot,metadata FROM chain_history_assets WHERE unit=$1`, unit).Scan(&quantity, &first, store.ScanDocument(&metadata))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}

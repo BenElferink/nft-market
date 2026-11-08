@@ -1,3 +1,6 @@
+export type AssetMetadataValue = null | boolean | number | string | AssetMetadataValue[] | {
+    [key: string]: AssetMetadataValue;
+};
 export interface paths {
     "/config": {
         parameters: {
@@ -1044,6 +1047,7 @@ export interface components {
             priceScope?: "asset" | "order";
             auction?: components["schemas"]["MarketAuctionState"];
             cnftClose?: components["schemas"]["CNFTCloseState"];
+            metadata?: components["schemas"]["AssetMetadata"];
         };
         Offer: {
             id: string;
@@ -1802,6 +1806,13 @@ export interface components {
             continuationValue: components["schemas"]["MarketOrderValue"];
             rewards: components["schemas"]["MarketOrderPayment"][];
         };
+        /** @description A JSON-safe selected asset metadata value. Numbers retain their exact JSON representation on the wire; JavaScript consumers must consider numeric precision. Original chain CBOR remains authoritative. */
+        AssetMetadataValue: AssetMetadataValue;
+        /** @description Normalized selected asset-level CIP-25 semantic tree, bounded at ingestion to 100000 serialized bytes and 32 container levels. Custom maps, arrays, scalars and nulls remain typed. Publisher keys never override asset identity, ownership, supply or market fields. Absent when normalized metadata is unavailable. */
+        AssetMetadata: {
+            [key: string]: components["schemas"]["AssetMetadataValue"];
+        };
+        AssetMetadataArray: components["schemas"]["AssetMetadataValue"][];
     };
     responses: never;
     parameters: never;

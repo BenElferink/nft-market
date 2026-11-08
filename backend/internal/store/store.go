@@ -43,7 +43,7 @@ func Documents(ctx context.Context, q Querier, sql string, args ...any) ([]Docum
 	out := []Document{}
 	for rows.Next() {
 		var d Document
-		if e = rows.Scan(&d); e != nil {
+		if e = rows.Scan(ScanDocument(&d)); e != nil {
 			return nil, e
 		}
 		out = append(out, d)

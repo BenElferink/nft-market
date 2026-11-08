@@ -45,9 +45,9 @@ const browseAssetRows = `WITH rows AS (
     'asset',jsonb_build_object('unit',a.unit,'policyId',a.policy_id,'assetName',a.asset_name,'quantity',a.quantity),
     'name',COALESCE(NULLIF(a.body->>'name',''),a.asset_name),'image',COALESCE(a.body->>'image',''),
     'priceLovelace','0','seller','','collectionPolicyId',a.policy_id)
-    || jsonb_strip_nulls(jsonb_build_object('files',a.body->'files','description',a.body->'description','traits',a.body->'traits'))
+    || jsonb_strip_nulls(jsonb_build_object('files',a.body->'files','description',a.body->'description','traits',a.body->'traits')) || CASE WHEN a.body ? 'metadata' THEN jsonb_build_object('metadata',a.body->'metadata') ELSE '{}'::jsonb END
  ELSE l.body || jsonb_strip_nulls(jsonb_build_object('name',a.body->>'name','image',a.body->>'image',
-    'files',a.body->'files','description',a.body->'description','traits',a.body->'traits'))
+    'files',a.body->'files','description',a.body->'description','traits',a.body->'traits')) || CASE WHEN a.body ? 'metadata' THEN jsonb_build_object('metadata',a.body->'metadata') ELSE '{}'::jsonb END
     || CASE WHEN l.body ? 'marketOrder' THEN '{}'::jsonb ELSE jsonb_build_object('asset',(l.body->'asset')||jsonb_build_object('quantity',a.quantity)) END END AS body,
  COALESCE(l.price_num,0) AS price,
  (l.id IS NOT NULL AND (l.price_num>0 OR l.body ? 'nativePrice' OR l.body ? 'priceAssets' OR l.body ? 'marketOrder' OR l.body->>'recoveryOnly'='true') AND l.seller<>'') AS listed
