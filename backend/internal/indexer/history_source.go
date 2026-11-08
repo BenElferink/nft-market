@@ -27,6 +27,12 @@ func (e *Engine) sourceCheckpoint(ctx context.Context, j *queue.Job, height, slo
 // Pulls close every upstream connection and admission lease before returning
 // to SQL. The retained handle can only acknowledge the eventual durable commit.
 func (e *Engine) pullChainSource(ctx context.Context, cp provider.Checkpoint, blocks []Block) (historyPull, provider.ChainStream, error) {
+	return e.pullChainSourceBounded(ctx, cp, blocks, discoveryUnits, nil)
+}
+
+// Metadata replay uses its own durable checkpoint and frozen endpoint. Ordinary
+// discovery retains the same limits and behavior through the wrapper above.
+func (e *Engine) pullChainSourceBounded(ctx context.Context, cp provider.Checkpoint, blocks []Block, unitLimit int, target *Block) (historyPull, provider.ChainStream, error) {
 	unlock, err := e.lockHistoryProof(ctx)
 	if err != nil {
 		return historyPull{}, nil, err
@@ -38,7 +44,7 @@ func (e *Engine) pullChainSource(ctx context.Context, cp provider.Checkpoint, bl
 	if err != nil {
 		return historyPull{}, nil, err
 	}
-	pull, pullErr := pullNativeHistory(ctx, s, cp, blocks, discoveryUnits)
+	pull, pullErr := pullNativeHistoryBounded(ctx, s, cp, blocks, unitLimit, target)
 	closeErr := s.Close()
 	if err = errors.Join(pullErr, closeErr); err != nil {
 		return historyPull{}, nil, err
@@ -80,6 +86,10 @@ func selectStableNative(pull historyPull, cp provider.Checkpoint, tip provider.P
 }
 
 func pullNativeHistory(ctx context.Context, s provider.ChainStream, cp provider.Checkpoint, blocks []Block, unitLimit int) (historyPull, error) {
+	return pullNativeHistoryBounded(ctx, s, cp, blocks, unitLimit, nil)
+}
+
+func pullNativeHistoryBounded(ctx context.Context, s provider.ChainStream, cp provider.Checkpoint, blocks []Block, unitLimit int, target *Block) (historyPull, error) {
 	progress := chainProgress{Height: cp.Height, Slot: 0}
 	if cp.Point != nil {
 		progress.Slot, progress.Hash = cp.Point.Slot, cp.Point.Hash
@@ -160,6 +170,9 @@ func pullNativeHistory(ctx context.Context, s provider.ChainStream, cp provider.
 		if b.EpochBoundary {
 			continue
 		}
+		if target != nil && (b.Height > target.Height || b.Slot > target.Slot || b.Height == target.Height && (b.Slot != target.Slot || b.Hash != target.Hash)) {
+			return historyPull{}, provider.ErrChainSourceEvidence
+		}
 		if pull.bytes+len(event.Block.Original.CBOR) > HistoryPullBytes && len(pull.blocks) > 0 {
 			pull.stop = "bytes"
 			return pull, nil
@@ -172,6 +185,10 @@ func pullNativeHistory(ctx context.Context, s provider.ChainStream, cp provider.
 		}
 		for unit := range m {
 			units[unit] = true
+		}
+		if target != nil && b.Height == target.Height {
+			pull.stop = "target"
+			return pull, nil
 		}
 		if len(units) >= unitLimit {
 			pull.stop = "mint-units"

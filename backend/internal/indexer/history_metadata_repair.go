@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/benelferink/nft-market/backend/internal/cardano"
+	"github.com/benelferink/nft-market/backend/internal/evidence"
 	"github.com/benelferink/nft-market/backend/internal/provider"
 	"github.com/benelferink/nft-market/backend/internal/queue"
 	"github.com/benelferink/nft-market/backend/internal/store"
@@ -144,7 +145,7 @@ func (e *Engine) validateMetadataRepair(ctx context.Context, q store.Querier, r 
 // resume point are authenticated on the same connection before any data writes.
 func (e *Engine) repairHistoryMetadata(ctx context.Context, j *queue.Job) error {
 	if !e.historyEnabled() {
-		return errors.New("metadata repair requires Ogmios history")
+		return errors.New("metadata repair requires retained chain history")
 	}
 	saved, err := readMetadataRepair(ctx, e.DB.Pool, false)
 	if err != nil {
@@ -190,14 +191,45 @@ func (e *Engine) repairHistoryMetadata(ctx context.Context, j *queue.Job) error 
 			return errors.New("metadata repair origin unavailable")
 		}
 	}
-	blocks, reached, err := pullMetadataRepair(ctx, s, height, slot, hash, saved)
-	if err != nil {
-		return err
+	var blocks []Block
+	var native provider.ChainStream
+	var checkpoint provider.Checkpoint
+	reached := height == saved.TargetHeight && slot == saved.TargetSlot && hash == saved.TargetHash
+	if e.Provider.Config.HistorySource == "adder" && !reached {
+		// Release the proof gate/socket before native Open acquires the same
+		// capacity. Open still performs its own full qualification/node proof.
+		closeStream()
+		if e.ChainSource == nil {
+			return errors.New("Adder metadata repair source is not configured")
+		}
+		checkpoint = provider.Checkpoint{Network: e.Provider.Config.Public.Network, WatchHash: saved.Watch, SchemaVersion: evidence.SchemaVersion, Height: height, Fence: provider.Fence{JobID: j.ID, Token: j.Token}}
+		if height >= 0 {
+			checkpoint.Point = &provider.Point{Slot: slot, Hash: hash}
+			checkpoint.CoveredSlot = slot // never the later primary covered_slot
+		}
+		target := &Block{Height: saved.TargetHeight, Slot: saved.TargetSlot, Hash: saved.TargetHash}
+		var pull historyPull
+		pull, native, err = e.pullChainSourceBounded(ctx, checkpoint, nil, metadataRepairUnits, target)
+		if err != nil {
+			return err
+		}
+		blocks = pull.blocks
+		if len(blocks) == 0 {
+			return provider.ErrChainSourceYield
+		}
+		last := blocks[len(blocks)-1]
+		reached = last.Height == target.Height && last.Slot == target.Slot && last.Hash == target.Hash
+	} else {
+		blocks, reached, err = pullMetadataRepair(ctx, s, height, slot, hash, saved)
+		if err != nil {
+			return err
+		}
 	}
 	// No further chain responses are needed; the checkpoint/lease fences below
 	// protect the buffered batch without retaining an unused provider socket.
 	closeStream()
-	return e.Queue.Commit(ctx, j, func(tx pgx.Tx) error {
+	var committed metadataRepair
+	err = e.Queue.Commit(ctx, j, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(714903519)"); err != nil {
 			return err
 		}
@@ -249,8 +281,20 @@ func (e *Engine) repairHistoryMetadata(ctx context.Context, j *queue.Job) error 
 		if err = e.updateRepairedAssets(ctx, tx, sorted); err != nil {
 			return err
 		}
+		committed = *current
 		return e.enqueueMetadataRepair(ctx, tx, j.ID)
 	})
+	if err != nil {
+		return err
+	}
+	if native != nil {
+		// ACK is local to the closed stream and only follows a successful fenced
+		// transaction. Any error leaves the durable repair row authoritative.
+		checkpoint.Height, checkpoint.CoveredSlot = committed.Height, committed.Slot
+		checkpoint.Point = &provider.Point{Slot: committed.Slot, Hash: committed.Hash}
+		return native.Acknowledge(ctx, checkpoint)
+	}
+	return nil
 }
 
 // Both the immutable target and resume were authenticated before this bounded pull.
