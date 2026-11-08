@@ -77,7 +77,31 @@ tests when evaluating a change.
 
 Byron epoch-boundary headers omit slots and transactions in Ogmios and repeat the previous block's consensus difficulty. Discovery verifies their height and ancestor linkage, but persists only ordinary block points. It never invents a boundary slot; a pull ending at a boundary resumes from the preceding ordinary block and consumes that header again.
 
-Mint quantities, including burns, identify changed policies/units. Each block's cursor update, policy epoch change, durable mint window and item deliveries share a database transaction. `policy-window` queries bounded Kupo history and enqueues `sync-asset` items. Supply changes preserve burned assets at quantity zero. Metadata supports CIP-25 and CIP-68, mixed hex/text asset keys, fragmented text/media and absent/malformed metadata. Quantity and large monetary values retain decimal precision.
+Mint quantities, including burns, identify changed policies/units. Each block's cursor update, policy epoch change, durable mint window and item deliveries share a database transaction. `policy-window` queries bounded Kupo history and enqueues `sync-asset` items. Supply changes preserve burned assets at quantity zero. Metadata supports CIP-25 exact v1 text/v2 byte asset identities, CIP-68, fragmented text/media and absent/malformed metadata. Quantity and large monetary values retain decimal precision.
+
+
+The normalized asset `metadata` object retains the complete selected semantic
+metadata tree, including custom fields, nested objects, arrays, nulls and exact
+JSON numbers. It is a SQL-safe display view; original CBOR and chain identity
+remain authoritative. Publisher keys stay inside this object and cannot replace
+unit, policy, quantity, chain or ownership fields. NUL/invalid UTF-8 display text
+is replaced with U+FFFD. The semantic tree is bounded to 100,000 serialized JSON
+bytes, 32 container levels and 4,096 entries per container; invalid values or
+colliding converted keys fail interpretation explicitly.
+
+Existing name, description and media projections support multipart text. Trait
+values are never implicitly joined: `{"type":"Alien","traits":["Hat","Jet"]}`
+yields `type=Alien`, `traits=Hat`, and `traits=Jet`. Existing named attribute rows
+remain supported. Custom scalar leaves produce sorted, duplicate-free traits;
+nested map paths use dots, with literal dots, brackets and backslashes escaped
+by a backslash. Scalar lists share their facet path; object list entries include
+their index. Derived traits have the same 100,000-byte and 4,096-row envelope;
+overflow retains the semantic tree but marks interpretation incomplete without
+publishing partial facets. Known empty trees/trait arrays remain empty. Source
+fallback merges maps with current-source precedence and treats arrays/nulls
+atomically; newer mint snapshots replace their previous semantic tree and traits.
+Previously discarded custom metadata requires authenticated historical replay;
+normalizer deployment alone cannot reconstruct it.
 
 Finalization waits for every durable item and checks the original epoch, cursor and absence of an active window under the collection lock after provider I/O. Destructive pruning requires one exact Kupo slot/hash across all live-set partitions: a moving checkpoint retries instead of combining snapshots. Reaching a lagging Kupo ceiling cannot prune or mark a catalog complete. Catalog aggregates refresh at window completion (or a standalone repair), while market writes update their book/volume fields without rescanning asset metadata. Finalization derives collection count/title/media/mint dates/stats and updates known native-policy lock state at the stable tip. Unknown or malformed policy scripts leave lock status unknown. CMS title/art/social fields remain protected from chain-derived refreshes. Collection identity counts normalize CIP-68 reference/user/fungible siblings while NFT eligibility excludes labels 100 and 333.
 

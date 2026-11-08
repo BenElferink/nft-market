@@ -667,6 +667,13 @@ func (e *Engine) discover(ctx context.Context, j *queue.Job) (resultErr error) {
 			}
 		}
 	}()
+	// A retained discovery receipt must not pull forward while an old-prefix
+	// repair is unfinished. Its own durable repair continuation takes priority.
+	if pending, err := e.metadataRepairPending(ctx, e.DB.Pool); err != nil {
+		return err
+	} else if pending {
+		return e.Queue.Commit(ctx, j, func(tx pgx.Tx) error { return e.enqueueMetadataRepair(ctx, tx, j.ID) })
+	}
 	var height, slot int64
 	var hash string
 	height = -1
@@ -750,6 +757,13 @@ func (e *Engine) discover(ctx context.Context, j *queue.Job) (resultErr error) {
 		var current int64
 		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(714903519)"); err != nil {
 			return err
+		}
+		// Arming may have raced a previously opened pull. Discard that buffer
+		// under the same fence rather than advance the fixed repair checkpoint.
+		if pending, err := e.metadataRepairPending(ctx, tx); err != nil {
+			return err
+		} else if pending {
+			return e.enqueueMetadataRepair(ctx, tx, j.ID)
 		}
 		cursorSQL := `SELECT height FROM block_cursors WHERE chain='cardano' FOR UPDATE`
 		if e.historyEnabled() {
@@ -866,6 +880,11 @@ func (e *Engine) discover(ctx context.Context, j *queue.Job) (resultErr error) {
 func (e *Engine) enqueueDiscover(ctx context.Context, tx pgx.Tx, key, current string) error {
 	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(714903519)"); err != nil {
 		return err
+	}
+	if pending, err := e.metadataRepairPending(ctx, tx); err != nil {
+		return err
+	} else if pending {
+		return e.enqueueMetadataRepair(ctx, tx, current)
 	}
 	var active bool
 	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM indexer_jobs WHERE queue='chain-indexer-discover' AND payload->>'kind'='chain-discover' AND finished_at IS NULL AND id::text<>$1)`, current).Scan(&active); err != nil {

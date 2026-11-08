@@ -1,5 +1,5 @@
 {
-  "source": "Captured from existing TypeScript implementation with Node 22 + tsx",
+  "source": "Legacy TypeScript display fixtures; semantic metadata retention and non-concatenating trait arrays are explicit Go contract extensions.",
   "cases": [
     {
       "id": "chunks-files-traits",
@@ -54,7 +54,33 @@
             "trait": "Class",
             "value": "Scout"
           }
-        ]
+        ],
+        "metadata": {
+          "name": "SpaceBud #10",
+          "image": [
+            "ipfs://",
+            "QmHash"
+          ],
+          "mediaType": "image/png",
+          "description": [
+            "A ",
+            "bud"
+          ],
+          "files": [
+            {
+              "src": "ipfs://QmClip",
+              "mediaType": "video/mp4",
+              "name": "clip"
+            },
+            {
+              "src": "ipfs://QmClip"
+            }
+          ],
+          "attributes": {
+            "Background": "Violet",
+            "Class": "Scout"
+          }
+        }
       }
     },
     {
@@ -97,10 +123,37 @@
           },
           {
             "trait": "Color",
-            "value": "Dark blue"
+            "value": "Dark"
+          },
+          {
+            "trait": "Color",
+            "value": " blue"
           }
         ],
-        "decimals": 0
+        "decimals": 0,
+        "metadata": {
+          "files": [
+            {
+              "src": "ar://archive",
+              "mediaType": "video/mp4",
+              "name": "film"
+            }
+          ],
+          "traits": [
+            {
+              "trait_type": "Rarity",
+              "value": 10
+            },
+            {
+              "key": "Color",
+              "value": [
+                "Dark",
+                " blue"
+              ]
+            }
+          ],
+          "decimals": "0"
+        }
       }
     },
     {
@@ -115,7 +168,11 @@
           {
             "src": "https://gateway.pinata.cloud/ipfs/QmHash?filename=art.png"
           }
-        ]
+        ],
+        "metadata": {
+          "image": "https://ipfs.io/ipfs/QmHash?filename=art.png"
+        },
+        "traits": []
       }
     },
     {
@@ -130,7 +187,11 @@
           {
             "src": "https://gateway.pinata.cloud/ipfs/QmHash"
           }
-        ]
+        ],
+        "metadata": {
+          "image": "IPFS://ipfs/QmHash"
+        },
+        "traits": []
       }
     },
     {
@@ -145,7 +206,11 @@
           {
             "src": "https://gateway.pinata.cloud/ipfs/Qmaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
           }
-        ]
+        ],
+        "metadata": {
+          "image": "Qmaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "traits": []
       }
     },
     {
@@ -160,7 +225,11 @@
           {
             "src": "https://gateway.pinata.cloud/ipfs/QmHash"
           }
-        ]
+        ],
+        "metadata": {
+          "image": "ipfs/QmHash"
+        },
+        "traits": []
       }
     },
     {
@@ -232,7 +301,12 @@
           {
             "src": "https://gateway.pinata.cloud/ipfs/QmFallback"
           }
-        ]
+        ],
+        "metadata": {
+          "name": "Bud",
+          "image": "ipfs://QmFallback"
+        },
+        "traits": []
       }
     },
     {
@@ -271,7 +345,20 @@
             "mime": "video/mp4"
           }
         ],
-        "description": "A CNFT"
+        "description": "A CNFT",
+        "metadata": {
+          "ipfs": "QmCNFT",
+          "url": "https://gateway.pinata.cloud/ipfs",
+          "longDescription": "A CNFT",
+          "gallery": [
+            {
+              "ipfs": "QmMovie",
+              "url": "https://gateway.pinata.cloud/ipfs",
+              "mimeType": "video/mp4"
+            }
+          ]
+        },
+        "traits": []
       }
     },
     {
@@ -285,7 +372,12 @@
           {
             "src": "https://gateway.pinata.cloud/ipfs/QmRef"
           }
-        ]
+        ],
+        "metadata": {
+          "name": "Ref NFT",
+          "image": "ipfs://QmRef"
+        },
+        "traits": []
       }
     },
     {
@@ -307,7 +399,12 @@
             "src": "https://gateway.pinata.cloud/ipfs/QmMerge"
           }
         ],
-        "description": "Original"
+        "description": "Original",
+        "metadata": {
+          "name": "Incoming",
+          "image": "ipfs://QmMerge"
+        },
+        "traits": []
       }
     }
   ]

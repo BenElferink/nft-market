@@ -136,7 +136,7 @@ func first(d store.Document, keys ...string) any {
 // PostgreSQL cannot store U+0000 in text/JSONB. Only display fields are
 // normalized; ledger identities, quantities and retained CBOR remain exact.
 func displayText(v any) string {
-	return strings.ReplaceAll(JoinText(v), "\x00", "\uFFFD")
+	return metadataSafeText(JoinText(v))
 }
 
 func Metadata(v any) store.Document {
@@ -145,6 +145,16 @@ func Metadata(v any) store.Document {
 	if d == nil {
 		return out
 	}
+	tree, valid := metadataSemanticTree(d)
+	if !valid {
+		return store.Document{"complete": false}
+	}
+	out["metadata"] = tree
+	traits, valid := metadataTraits(tree)
+	if !valid {
+		return store.Document{"metadata": tree, "traits": []store.Document{}, "complete": false}
+	}
+	out["traits"] = traits
 	name := displayText(first(d, "name", "Name", "assetName"))
 	if name != "" {
 		out["name"] = name
@@ -206,30 +216,6 @@ func Metadata(v any) store.Document {
 	}
 	if len(files) > 0 {
 		out["files"] = files
-	}
-	traits := []store.Document{}
-	traitValue := first(d, "attributes", "traits")
-	if typed, ok := traitValue.(historyMetadataMap); ok {
-		traitValue = typed.Values
-	}
-	switch rows := traitValue.(type) {
-	case []any:
-		for _, row := range rows {
-			m := mapOf(row)
-			trait, value := displayText(first(m, "trait_type", "trait", "key")), displayText(m["value"])
-			if trait != "" && value != "" {
-				traits = append(traits, store.Document{"trait": displayText(trait), "value": value})
-			}
-		}
-	case map[string]any:
-		for trait, v := range rows {
-			if value := displayText(v); value != "" {
-				traits = append(traits, store.Document{"trait": displayText(trait), "value": value})
-			}
-		}
-	}
-	if len(traits) > 0 {
-		out["traits"] = traits
 	}
 	if raw := displayText(d["decimals"]); raw != "" {
 		n, e := strconv.Atoi(raw)
@@ -321,6 +307,10 @@ func fromLabel(raw any, unit string, legacy bool) store.Document {
 	if declared == "" && tokenName == "" {
 		return nested
 	}
+	semantic := Metadata(asset)
+	if semantic["complete"] == false {
+		return MergeMetadata(nested, semantic)
+	}
 	name := tokenName
 	if name == "" {
 		name = JoinText(first(asset, "assetName", "name"))
@@ -347,6 +337,9 @@ func fromLabel(raw any, unit string, legacy bool) store.Document {
 		}
 	}
 	incoming := Metadata(store.Document{"name": name, "image": cnftSource(asset), "mediaType": first(asset, "mimeType", "mediaType"), "description": first(asset, "longDescription", "assetDescription", "description"), "files": files, "attributes": asset["attributes"]})
+	// Legacy label-0 display aliases still use their historical interpretation,
+	// while retaining the complete selected asset object, including custom keys.
+	incoming["metadata"], incoming["traits"] = semantic["metadata"], semantic["traits"]
 	return MergeMetadata(nested, incoming)
 }
 func CIP25(root any, unit string) store.Document {
@@ -448,18 +441,19 @@ func cip68Metadata(raw any, unit string) (store.Document, bool) {
 	} else if version == 4 {
 		return nil, false
 	}
-	// Conversion is permissive for display values, including constructors.
-	// It must not turn a wrapped payload or selected v4 leaf into a valid map.
+	// Validate the selected payload before semantic conversion. Nested values
+	// cannot turn a wrapped payload or selected v4 leaf into a valid map.
 	switch d.(type) {
 	case map[any]any, map[string]any:
 	default:
 		return nil, false
 	}
-	interpreted := mapOf(plutusJSON(d))
-	if interpreted == nil {
+	interpreted, valid := metadataSemanticTree(d)
+	if !valid {
 		return nil, false
 	}
-	return Metadata(interpreted), true
+	result := Metadata(interpreted)
+	return result, result["complete"] != false
 }
 
 func cip68ByteMapValue(raw any, key []byte) (any, bool) {
@@ -490,6 +484,23 @@ func MergeMetadata(current, incoming store.Document) store.Document {
 	for k, v := range current {
 		if v != nil && v != "" {
 			out[k] = v
+		}
+	}
+	if currentTree, incomingTree := mapOf(current["metadata"]), mapOf(incoming["metadata"]); currentTree != nil || incomingTree != nil {
+		tree, valid := metadataSemanticTree(mergeMetadataTrees(currentTree, incomingTree))
+		if !valid {
+			out["complete"] = false
+			delete(out, "metadata")
+		} else {
+			out["metadata"] = tree
+			if currentTree != nil || current["traits"] == nil {
+				traits, valid := metadataTraits(tree)
+				if !valid {
+					out["complete"] = false
+					traits = []store.Document{}
+				}
+				out["traits"] = traits
+			}
 		}
 	}
 	return out

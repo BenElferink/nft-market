@@ -331,8 +331,8 @@ Original datum CBOR and witness hashes remain unchanged. These rules follow
 [CIP-68](https://cips.cardano.org/cip/CIP-0068); local synthetic fixtures establish
 parser/projection behavior, not production CIP-68 acceptance.
 
-The retained metadata repair logic handles prefixes previously ingested with
-detailed JSON treated as plain CIP-25 objects. The fresh baseline does not import
+The retained metadata repair logic reinterprets an authenticated existing prefix
+with the deployed parser, including metadata previously reduced to display fields. The fresh baseline does not import
 an old prefix or run historical migration scripts. Any separately reviewed repair
 must stop old writers, bind the exact history height/slot/hash/watch set in
 `chain_metadata_repair`, and clear only the corresponding projected completeness.
@@ -347,14 +347,23 @@ block, so the last block can cross the unit threshold within the byte bounds.
 Each batch authenticates the frozen
 target and its own exact resume point on one Ogmios connection, validates complete
 ancestry, and commits metadata plus its separate checkpoint under the queue lease.
-Rollbacks, cancellation, wrong intersections or changed targets commit no partial
-batch. The primary history cursor continues forward independently. An unresolved or
+Rollbacks, caller cancellation, admission loss, wrong intersections or changed
+targets commit no partial batch. A deliberate pull deadline, at most 90 seconds
+and 500 ms before an admitted session expires, may commit only whole blocks
+already validated before that deadline; a failed or unverified response never
+advances the repair checkpoint. Unfinished repair takes priority over new and
+retained forward-discovery receipts, including a pull that races repair arming.
+The primary history cursor stays fixed until repair completes, then normal
+discovery resumes automatically. An unresolved or
 parked repair failure blocks recurring repair kicks; only the queue's bounded
 30-minute recovery handoff can create the next retry generation. A recurring kick
 cannot reset exhausted work to generation zero. Per-field
 slot/transaction positions let older replay fill missing images while preserving
-newer names, partial updates and unsupported verdicts; burns and absent metadata
-do not change those positions.
+newer names, partial updates and unsupported verdicts. Only authenticated repair
+may reinterpret an equal slot/transaction position; ordinary ingestion remains
+idempotent there. Nested `metadata` and derived `traits` are whole snapshots,
+including empty objects/arrays that remove old semantic keys or traits. Strictly
+newer positions still win. Burns and absent metadata do not change positions.
 
 History-backed catalog pages and retained asset receipts acquire the same
 transaction advisory fence as discovery and repair, before cursor or collection
@@ -362,9 +371,11 @@ row locks. This keeps their canonical metadata reads, completeness checks and
 asset writes on one side of each repair commit; a stale catalog read cannot
 overwrite the final repaired display while reporting completeness.
 
-Repair updates existing asset display fields only. It never replays supply,
+Repair updates existing asset display/semantic fields and refreshes derived
+collection presentation once per affected policy in each bounded page, under
+existing collection locks acquired before asset updates. It never replays supply,
 creates/deletes assets, rewrites output/spend evidence or changes owners, media,
-CMS content, books, sales or rollups. Source interpretation verdicts remain separate
+CMS content, books, sales or market rollups. Source interpretation verdicts remain separate
 from the temporary completeness gate. After authenticating the exact final block,
 state changes from `scanning` to `projecting`; bounded unit-key pages rehydrate
 all retained history assets, including assets with no CIP-25 metadata and current
@@ -466,11 +477,12 @@ for the complete dependency cohort. Tests use only disposable local PostgreSQL; 
 backfill remain separate operator actions.
 
 Deploying these parser/repair changes does not rewrite an already indexed prefix.
-Previously accepted permissive CIP-25 display fields remain in canonical metadata;
-the existing per-field repair positions intentionally skip same-point values, so
-running that repair again does not establish their removal. Any demonstrated old
-misattribution requires a separately reviewed canonical correction or rebuild from
-an authenticated prefix. No such live row is inferred from synthetic regressions.
+Authenticated prefix repair can replace emitted same-position fields and whole
+semantic snapshots. It does not delete legacy display fields when the strict
+parser selects no asset metadata at all, or reconstruct older fallback fields
+after removing an invalid attribution. Any demonstrated old identity
+misattribution still requires a separately reviewed canonical correction or
+rebuild from an authenticated prefix. No such live row is inferred from synthetic regressions.
 An existing CIP-68 reference whose preimage was retained before this repair was
 installed also does not automatically emit a new witness job: the existing
 history-backed policy catalogue resync can reproject it from the current retained

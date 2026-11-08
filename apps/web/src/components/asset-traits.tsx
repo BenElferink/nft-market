@@ -24,9 +24,9 @@ export function AssetTraits({
       {rows.length > 0 ? (
         <div className="grid grid-cols-2 gap-2">
           {rows.map((row) => (
-            <div key={`${row.trait}-${row.value}`} className="surface-inset px-3 py-2.5">
-              <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-muted">{row.trait}</p>
-              <p className="mt-0.5 truncate text-sm font-medium">{row.value}</p>
+            <div key={JSON.stringify([row.trait, row.value])} className="surface-inset min-w-0 px-3 py-2.5">
+              <p title={row.trait} className="truncate text-[11px] font-semibold uppercase tracking-[0.12em] text-muted">{row.trait}</p>
+              <p title={row.value} className="mt-0.5 truncate text-sm font-medium">{row.value}</p>
             </div>
           ))}
         </div>

@@ -33,7 +33,7 @@ func (db *DB) ResolveAssets(ctx context.Context, units []string) (Document, erro
 	for _, unit := range units {
 		a, listing := byAsset[unit], byAsk[unit]
 		if listing != nil && a != nil {
-			for _, key := range []string{"name", "image", "files", "description", "traits"} {
+			for _, key := range []string{"name", "image", "files", "description", "traits", "metadata"} {
 				if value := a[key]; value != nil {
 					listing[key] = value
 				}

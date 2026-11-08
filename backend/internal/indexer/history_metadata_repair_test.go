@@ -300,7 +300,7 @@ func metadataProtectedSnapshot(t *testing.T, e *Engine) string {
 	t.Helper()
 	// Full rows for non-display tables; exact asset membership/quantities and
 	// history positions for supply. This catches accidental shared persistence.
-	tables := []string{"chain_history_cursor", "block_cursors", "chain_history_outputs", "chain_history_transactions", "chain_history_datums", "spent_market_outputs", "listings", "offers", "sales", "activity", "market_volume_totals", "collections", "work_windows", "media", "home_rollups"}
+	tables := []string{"chain_history_cursor", "block_cursors", "chain_history_outputs", "chain_history_transactions", "chain_history_datums", "spent_market_outputs", "listings", "offers", "sales", "activity", "market_volume_totals", "work_windows", "media", "home_rollups"}
 	out := store.Document{}
 	for _, table := range tables {
 		var data any
@@ -309,6 +309,13 @@ func metadataProtectedSnapshot(t *testing.T, e *Engine) string {
 		}
 		out[table] = data
 	}
+	// Collection aggregates and inferred presentation intentionally refresh; CMS,
+	// owner identity, membership and all other catalogue state remain protected.
+	var collections any
+	if err := e.DB.Pool.QueryRow(context.Background(), `SELECT COALESCE(jsonb_agg((to_jsonb(c)-ARRAY['title','logo','banner','asset_count','nft_count','on_chain_asset_count','metadata_standard','first_mint_at','last_mint_at','floor_lovelace','best_bid_lovelace','volume_lovelace','updated_at','body'])||jsonb_build_object('ownerTitle',CASE WHEN title_owner_set THEN title END,'ownerLogo',CASE WHEN media_owner_set THEN logo END,'ownerBanner',CASE WHEN media_owner_set THEN banner END,'body',body-ARRAY['title','logo','banner','assetCount','nftCount','onChainAssetCount','metadataStandard','firstMintAt','lastMintAt','latestMintImage','floorLovelace','bestBidLovelace','volumeLovelace']) ORDER BY policy_id),'[]'::jsonb) FROM collections c`).Scan(&collections); err != nil {
+		t.Fatal(err)
+	}
+	out["collections"] = collections
 	for key, sql := range map[string]string{
 		"assetSupply":   `SELECT jsonb_agg(jsonb_build_array(unit,quantity) ORDER BY unit) FROM assets`,
 		"historySupply": `SELECT jsonb_agg(jsonb_build_array(unit,policy_id,quantity,first_slot,updated_slot) ORDER BY unit) FROM chain_history_assets`,
