@@ -176,7 +176,7 @@ Rollups recompute home/rankings, floor/volume/sales and top-sold windows from co
 
 ## Fencing, duplicates and recovery
 
-`indexer_jobs` uses `FOR UPDATE SKIP LOCKED`, bounded attempts and active idempotency keys. Every claim increments a token. Workers renew every 30 seconds; renewal failure cancels their network work. `Queue.Commit` locks the job, checks token/expiry before work and checks expiry again before commit. A late or replaced worker cannot persist item writes or progress.
+`indexer_jobs` uses `FOR UPDATE SKIP LOCKED`, bounded attempts and active idempotency keys. Every claim increments a token. Workers renew every 30 seconds; renewal failure cancels their network work. Normal `Process` completion also cancels the job context: cancellation of an in-flight renewal during that cleanup is not a renewal failure. Actual renewal errors still cancel work. `Queue.Commit` locks the job, checks token/expiry before work and checks expiry again before commit. A late or replaced worker cannot persist item writes or progress.
 
 `work_windows` and `window_completions` provide durable per-item completion. Duplicate deliveries cannot decrement pending twice. Completing the final item and handing off the cursor/next window occur in the same transaction as that item's writes. A dedicated signed-market resync generation is independent of catalog epochs advanced by mint discovery. Every policy market commit locks and rechecks that generation after provider reads; superseded workers cannot write current book, diagnostics, receipts or progress.
 
