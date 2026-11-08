@@ -17,7 +17,7 @@ func historyMintMetadata(t historyTransaction, unit string) store.Document {
 	metadata := CIP25(t.Metadata, unit)
 	if t.MetadataUnsupported {
 		metadata["complete"] = false
-	} else if len(metadata) > 0 {
+	} else if len(metadata) > 0 && metadata["complete"] != false {
 		metadata["complete"] = true
 	}
 	return metadata
@@ -27,11 +27,17 @@ func historyMintMetadata(t historyTransaction, unit string) store.Document {
 // interpretation verdict independently. Burns and absent metadata do not advance
 // a version. A newer partial name cannot prevent recovery of an older image.
 func (e *Engine) mergeHistoryMetadata(ctx context.Context, tx pgx.Tx, unit string, incoming store.Document, slot int64, ordinal int) error {
+	return e.mergePositionedHistoryMetadata(ctx, tx, unit, incoming, slot, ordinal, false)
+}
+
+// Only authenticated old-prefix replay may reinterpret an existing source position.
+// Newer field positions always win; snapshots replace a whole field, never merge it.
+func (e *Engine) mergePositionedHistoryMetadata(ctx context.Context, tx pgx.Tx, unit string, incoming store.Document, slot int64, ordinal int, reinterpret bool) error {
 	if len(incoming) == 0 {
 		return nil
 	}
 	var metadata, positions store.Document
-	err := tx.QueryRow(ctx, `SELECT metadata,metadata_positions FROM chain_history_assets WHERE unit=$1 FOR UPDATE`, unit).Scan(&metadata, &positions)
+	err := tx.QueryRow(ctx, `SELECT metadata,metadata_positions FROM chain_history_assets WHERE unit=$1 FOR UPDATE`, unit).Scan(store.ScanDocument(&metadata), &positions)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}
@@ -41,7 +47,7 @@ func (e *Engine) mergeHistoryMetadata(ctx context.Context, tx pgx.Tx, unit strin
 	for key, value := range incoming {
 		previous, present := positions[key]
 		point := mapOf(previous)
-		if present && (store.Number(point, "slot") > slot || (store.Number(point, "slot") == slot && store.Number(point, "ordinal") >= int64(ordinal))) {
+		if present && (store.Number(point, "slot") > slot || (store.Number(point, "slot") == slot && (store.Number(point, "ordinal") > int64(ordinal) || (!reinterpret && store.Number(point, "ordinal") == int64(ordinal))))) {
 			continue
 		}
 		metadata[key] = value
@@ -96,6 +102,17 @@ func (e *Engine) enqueueMetadataRepair(ctx context.Context, tx pgx.Tx, current s
 	_, err := queue.Enqueue(ctx, tx, "chain-indexer-discover", Work{Kind: "chain-metadata-repair"}, "metadata-repair:"+current, 0)
 	return err
 }
+
+// Callers serialize scheduling and cursor commits with the discovery fence.
+func (e *Engine) metadataRepairPending(ctx context.Context, q store.Querier) (bool, error) {
+	if !e.historyEnabled() {
+		return false, nil
+	}
+	var pending bool
+	err := q.QueryRow(ctx, `SELECT EXISTS(SELECT FROM chain_metadata_repair WHERE chain='cardano' AND state<>'complete')`).Scan(&pending)
+	return pending, err
+}
+
 func exactMetadataIntersection(ctx context.Context, s *provider.Session, slot int64, hash string) error {
 	r, err := s.Call(ctx, "findIntersection", store.Document{"points": []any{store.Document{"slot": slot, "id": hash}}})
 	if err != nil {
@@ -173,64 +190,9 @@ func (e *Engine) repairHistoryMetadata(ctx context.Context, j *queue.Job) error 
 			return errors.New("metadata repair origin unavailable")
 		}
 	}
-	progress := chainProgress{Height: height, Slot: slot, Hash: hash}
-	blocks := []Block{}
-	units := map[string]bool{}
-	buffered := 0
-	sawForward := false
-	reached := height == saved.TargetHeight && slot == saved.TargetSlot && hash == saved.TargetHash
-	deadline := time.Now().Add(90 * time.Second)
-	for responses := 0; !reached && responses < 10000 && len(blocks) < 5000 && time.Now().Before(deadline); responses++ {
-		r, size, err := s.CallSized(ctx, "nextBlock", store.Document{})
-		if err != nil {
-			return err
-		}
-		if store.String(r, "direction") == "backward" {
-			p := mapOf(r["point"])
-			if !sawForward && ((height < 0 && r["point"] == "origin") || (height >= 0 && store.Number(p, "slot") == slot && store.String(p, "id") == hash)) {
-				continue
-			}
-			return errors.New("metadata repair rollback; operator review required")
-		}
-		if store.String(r, "direction") != "forward" {
-			return errors.New("invalid metadata repair direction")
-		}
-		sawForward = true
-		b, err := ParseBlock(mapOf(r["block"]))
-		if err != nil {
-			return err
-		}
-		if err = progress.accept(b); err != nil {
-			return err
-		}
-		if b.EpochBoundary {
-			continue
-		}
-		if b.Height > saved.TargetHeight || b.Slot > saved.TargetSlot {
-			return errors.New("metadata repair passed its exact target")
-		}
-		if b.Height == saved.TargetHeight && (b.Hash != saved.TargetHash || b.Slot != saved.TargetSlot) {
-			return errors.New("metadata repair target hash mismatch")
-		}
-		if buffered+size > HistoryPullBytes && len(blocks) > 0 {
-			break
-		}
-		buffered += size
-		minted, err := MintUnits(b)
-		if err != nil {
-			return err
-		}
-		for unit := range minted {
-			units[unit] = true
-		}
-		blocks = append(blocks, b)
-		reached = b.Height == saved.TargetHeight
-		if len(units) >= metadataRepairUnits {
-			break
-		}
-	}
-	if len(blocks) == 0 && !reached {
-		return errors.New("metadata repair made no bounded progress")
+	blocks, reached, err := pullMetadataRepair(ctx, s, height, slot, hash, saved)
+	if err != nil {
+		return err
 	}
 	// No further chain responses are needed; the checkpoint/lease fences below
 	// protect the buffered batch without retaining an unused provider socket.
@@ -264,7 +226,7 @@ func (e *Engine) repairHistoryMetadata(ctx context.Context, j *queue.Job) error 
 					if len(metadata) == 0 {
 						continue
 					}
-					if err = e.mergeHistoryMetadata(ctx, tx, unit, metadata, b.Slot, ordinal); err != nil {
+					if err = e.mergePositionedHistoryMetadata(ctx, tx, unit, metadata, b.Slot, ordinal, true); err != nil {
 						return err
 					}
 					changed[unit] = true
@@ -284,30 +246,139 @@ func (e *Engine) repairHistoryMetadata(ctx context.Context, j *queue.Job) error 
 			sorted = append(sorted, unit)
 		}
 		sort.Strings(sorted)
-		for _, unit := range sorted {
-			if err = e.updateRepairedAsset(ctx, tx, unit); err != nil {
-				return err
-			}
+		if err = e.updateRepairedAssets(ctx, tx, sorted); err != nil {
+			return err
 		}
 		return e.enqueueMetadataRepair(ctx, tx, j.ID)
 	})
 }
 
+// Both the immutable target and resume were authenticated before this bounded pull.
+// Only whole blocks with validated ancestry enter the durable repair checkpoint.
+func pullMetadataRepair(ctx context.Context, s historyBlockStream, height, slot int64, hash string, target *metadataRepair) ([]Block, bool, error) {
+	progress := chainProgress{Height: height, Slot: slot, Hash: hash}
+	blocks := []Block{}
+	units := map[string]bool{}
+	buffered := 0
+	sawForward := false
+	reached := height == target.TargetHeight && slot == target.TargetSlot && hash == target.TargetHash
+	deadline := time.Now().Add(90 * time.Second)
+	if admitted, ok := s.(interface{ AdmissionDeadline() time.Time }); ok {
+		if d := admitted.AdmissionDeadline(); !d.IsZero() && d.Add(-500*time.Millisecond).Before(deadline) {
+			deadline = d.Add(-500 * time.Millisecond)
+		}
+	}
+	pullCtx, cancel := context.WithDeadline(ctx, deadline)
+	defer cancel()
+	for responses := 0; !reached && responses < 10000 && len(blocks) < 5000 && time.Now().Before(deadline); responses++ {
+		r, size, err := s.CallSized(pullCtx, "nextBlock", store.Document{})
+		if err != nil {
+			// Only our deliberate earlier deadline yields a fully validated prefix.
+			// Admission loss, caller cancellation and arbitrary I/O failures abort.
+			if ctx.Err() == nil && pullCtx.Err() == context.DeadlineExceeded && errors.Is(err, context.DeadlineExceeded) && len(blocks) > 0 {
+				break
+			}
+			return nil, false, err
+		}
+		if store.String(r, "direction") == "backward" {
+			p := mapOf(r["point"])
+			if !sawForward && ((height < 0 && r["point"] == "origin") || (height >= 0 && store.Number(p, "slot") == slot && store.String(p, "id") == hash)) {
+				continue
+			}
+			return nil, false, errors.New("metadata repair rollback; operator review required")
+		}
+		if store.String(r, "direction") != "forward" {
+			return nil, false, errors.New("invalid metadata repair direction")
+		}
+		sawForward = true
+		b, err := ParseBlock(mapOf(r["block"]))
+		if err != nil {
+			return nil, false, err
+		}
+		if err = progress.accept(b); err != nil {
+			return nil, false, err
+		}
+		if b.EpochBoundary {
+			continue
+		}
+		if b.Height > target.TargetHeight || b.Slot > target.TargetSlot {
+			return nil, false, errors.New("metadata repair passed its exact target")
+		}
+		if b.Height == target.TargetHeight && (b.Hash != target.TargetHash || b.Slot != target.TargetSlot) {
+			return nil, false, errors.New("metadata repair target hash mismatch")
+		}
+		if buffered+size > HistoryPullBytes && len(blocks) > 0 {
+			break
+		}
+		buffered += size
+		minted, err := MintUnits(b)
+		if err != nil {
+			return nil, false, err
+		}
+		for unit := range minted {
+			units[unit] = true
+		}
+		blocks = append(blocks, b)
+		reached = b.Height == target.TargetHeight
+		if len(units) >= metadataRepairUnits {
+			break
+		}
+	}
+	if len(blocks) == 0 && !reached {
+		return nil, false, errors.New("metadata repair made no bounded progress")
+	}
+	return blocks, reached, nil
+}
+
 // UPDATE only: retain asset membership, exact quantity, owners, CMS/media,
-// collections, outputs, books, sales and the primary history cursor. Source
+// collection membership/CMS, outputs, books, sales and the primary cursor. Source
 // completeness is independent of the temporary projection gate.
+// Lock existing collections before asset updates, then refresh each once per
+// bounded page. Missing collections/membership are never created by repair.
+func (e *Engine) updateRepairedAssets(ctx context.Context, tx pgx.Tx, units []string) error {
+	rows, err := tx.Query(ctx, `SELECT policy_id FROM collections WHERE chain='cardano' AND policy_id IN (SELECT policy_id FROM assets WHERE chain='cardano' AND unit=ANY($1::text[])) ORDER BY policy_id FOR UPDATE`, units)
+	if err != nil {
+		return err
+	}
+	policies := []string{}
+	for rows.Next() {
+		var policy string
+		if err = rows.Scan(&policy); err != nil {
+			rows.Close()
+			return err
+		}
+		policies = append(policies, policy)
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return err
+	}
+	for _, unit := range units {
+		if err = e.updateRepairedAsset(ctx, tx, unit); err != nil {
+			return err
+		}
+	}
+	for _, policy := range policies {
+		if err = store.RefreshLockedCollection(ctx, tx, policy); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (e *Engine) updateRepairedAsset(ctx context.Context, tx pgx.Tx, unit string) error {
 	d, err := e.historyAssetDocument(ctx, tx, unit)
 	if err != nil || d == nil {
 		return err
 	}
 	display := store.Document{}
-	for _, key := range []string{"name", "description", "image", "files", "traits", "decimals", "complete"} {
+	for _, key := range []string{"name", "description", "image", "files", "traits", "metadata", "decimals", "complete"} {
 		if value, present := d[key]; present {
 			display[key] = value
 		}
 	}
-	_, err = tx.Exec(ctx, `UPDATE assets SET name=$2,image=$3,complete=$4,collection_stem=$5,body=(body-ARRAY['name','description','image','files','traits','decimals','complete'])||$6::jsonb WHERE chain='cardano' AND unit=$1`, unit, d["name"], d["image"], d["complete"], store.AssetStem(store.String(d, "name")), store.JSON(display))
+	_, err = tx.Exec(ctx, `UPDATE assets SET name=$2,image=$3,complete=$4,collection_stem=$5,body=(body-ARRAY['name','description','image','files','traits','metadata','decimals','complete'])||$6::jsonb WHERE chain='cardano' AND unit=$1`, unit, d["name"], d["image"], d["complete"], store.AssetStem(store.String(d, "name")), store.JSON(display))
 	return err
 }
 func (e *Engine) projectMetadataRepair(ctx context.Context, j *queue.Job, saved *metadataRepair) error {
@@ -347,11 +418,11 @@ func (e *Engine) projectMetadataRepair(ctx context.Context, j *queue.Job, saved 
 		if more {
 			units = units[:250]
 		}
-		for _, unit := range units {
-			if err = e.updateRepairedAsset(ctx, tx, unit); err != nil {
-				return err
-			}
-			current.ProjectedUnit = unit
+		if err = e.updateRepairedAssets(ctx, tx, units); err != nil {
+			return err
+		}
+		if len(units) > 0 {
+			current.ProjectedUnit = units[len(units)-1]
 		}
 		if !more {
 			current.State = "complete"

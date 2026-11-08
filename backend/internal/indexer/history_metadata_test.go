@@ -97,7 +97,14 @@ func TestHistoryMetadataRepresentations(t *testing.T) {
 	display := store.Document{"name": "empty token", "description": []any{"a\x00", "b"}, "image": []any{"ipfs://", "example"}, "decimals": json.Number("18")}
 	plain := store.Document{p: store.Document{"": display}}
 	detailed := store.Document{"map": []any{store.Document{"k": store.Document{"bytes": p}, "v": store.Document{"map": []any{store.Document{"k": store.Document{"bytes": ""}, "v": detailedMetadataTestValue(display)}}}}}}
-	wire, _ := cardano.Encode(map[any]any{cbor.ByteString(string(policy)): map[any]any{cbor.ByteString(""): display}})
+	// json.Number is a string-backed Go type; encode the equivalent ledger
+	// integer explicitly so all representations preserve the same semantic type.
+	cbordisplay := store.Document{}
+	for key, value := range display {
+		cbordisplay[key] = value
+	}
+	cbordisplay["decimals"] = uint64(18)
+	wire, _ := cardano.Encode(map[any]any{cbor.ByteString(string(policy)): map[any]any{cbor.ByteString(""): cbordisplay}})
 	var baseline string
 	for i, label := range []store.Document{{"json": plain}, {"json": detailed}, {"cbor": hex.EncodeToString(wire)}, {"cbor": hex.EncodeToString(wire), "json": store.Document{"map": "bad"}}} {
 		value, ok, err := historyLabelMetadata(label)
