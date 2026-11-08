@@ -100,6 +100,33 @@ func TestStreamFrameAccountingRestrictedPG18Atomicity(t *testing.T) {
 	if ok || waitErr == nil {
 		t.Fatal("blocked canceled statement accepted")
 	}
+	// The canceled call may finish after its client returns. Retire that
+	// restricted pool and prove its backends are gone before observing the
+	// final 0+0/1+1 result or resetting the next fault-injection phase.
+	retireCtx, retireCancel := context.WithTimeout(ctx, 5*time.Second)
+	defer retireCancel()
+	retired := make(chan struct{})
+	retiringPool := pool
+	go func() { retiringPool.Close(); close(retired) }()
+	select {
+	case <-retired:
+	case <-retireCtx.Done():
+		t.Fatal("restricted pool retirement timed out", retireCtx.Err())
+	}
+	for {
+		var remaining bool
+		if err = owner.Pool.QueryRow(retireCtx, `SELECT EXISTS(SELECT FROM pg_stat_activity WHERE usename='aggro_nft353_broker_ci')`).Scan(&remaining); err != nil {
+			t.Fatal("restricted backend retirement unavailable", err)
+		}
+		if !remaining {
+			break
+		}
+		select {
+		case <-retireCtx.Done():
+			t.Fatal("restricted backend remained after retirement", retireCtx.Err())
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
 	var events, messages int
 	if err = owner.Pool.QueryRow(ctx, `SELECT stream_events,protocol_messages FROM operations.provider_admission_ports WHERE provider='utxorpc' FOR UPDATE`).Scan(&events, &messages); err != nil || events != messages || events < 0 || events > 1 {
 		t.Fatalf("canceled response left partial accounting %d/%d: %v", events, messages, err)
@@ -107,9 +134,22 @@ func TestStreamFrameAccountingRestrictedPG18Atomicity(t *testing.T) {
 	if _, err = owner.Pool.Exec(ctx, `UPDATE operations.provider_admission_ports SET stream_events=0,protocol_messages=0`); err != nil {
 		t.Fatal(err)
 	}
+	pool, err = pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db.Pool = pool
 	// Force the second metric's write to fail after the first could have run.
 	if _, err = owner.Pool.Exec(ctx, `ALTER TABLE operations.provider_admission_ports ADD CONSTRAINT nft353_message_failure CHECK(protocol_messages=0)`); err != nil {
 		t.Fatal(err)
+	}
+	// Retirement may consume the old lease's remaining lifetime. Keep this
+	// phase about SQL failure, rather than an unrelated expired-lease refusal.
+	if _, err = owner.Pool.Exec(ctx, `UPDATE operations.provider_admission_ports SET usable_until=clock_timestamp()+interval '8 seconds'`); err != nil {
+		t.Fatal(err)
+	}
+	if current, err := db.ProviderSession(ctx, "check", r); err != nil || !current.Allowed {
+		t.Fatal("fresh restricted lease unavailable", current, err)
 	}
 	if ok, err := db.RecordProviderStreamFrame(ctx, r); err == nil || ok {
 		t.Fatal("statement failure was hidden")
