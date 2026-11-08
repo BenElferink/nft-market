@@ -247,17 +247,9 @@ func (e *Engine) worker(ctx context.Context, name string) error {
 			defer close(done)
 			ticker := time.NewTicker(30 * time.Second)
 			defer ticker.Stop()
-			for {
-				select {
-				case <-jobCtx.Done():
-					return
-				case <-ticker.C:
-					if err := e.Queue.Renew(jobCtx, j); err != nil {
-						renewErrors <- err
-						cancel()
-						return
-					}
-				}
+			if err := renewJobClaim(jobCtx, ticker.C, func(ctx context.Context) error { return e.Queue.Renew(ctx, j) }); err != nil {
+				renewErrors <- err
+				cancel()
 			}
 		}()
 		err = e.Process(jobCtx, j)
