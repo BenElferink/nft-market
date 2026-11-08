@@ -1,7 +1,7 @@
 # Asset metadata on the public API
 
 Catalogue assets and resolved listing cards expose optional `metadata`: the
-normalized selected asset-level CIP-25 semantic object. This includes arbitrary
+normalized selected asset-level CIP-25 or CIP-68 semantic object. This includes arbitrary
 custom strings, numbers, booleans, nulls, maps and arrays. It does not include the
 whole transaction metadata envelope or other assets' metadata. Ingestion bounds
 the tree to 100,000 serialized JSON bytes, 32 container levels and 4,096 entries

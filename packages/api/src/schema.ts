@@ -1808,7 +1808,7 @@ export interface components {
         };
         /** @description A JSON-safe selected asset metadata value. Numbers retain their exact JSON representation on the wire; JavaScript consumers must consider numeric precision. Original chain CBOR remains authoritative. */
         AssetMetadataValue: AssetMetadataValue;
-        /** @description Normalized selected asset-level CIP-25 semantic tree, bounded at ingestion to 100000 serialized bytes and 32 container levels. Custom maps, arrays, scalars and nulls remain typed. Publisher keys never override asset identity, ownership, supply or market fields. Absent when normalized metadata is unavailable. */
+        /** @description Normalized selected asset-level CIP-25 or CIP-68 semantic tree, bounded at ingestion to 100000 serialized bytes and 32 container levels. Custom maps, arrays, scalars and nulls remain typed. Publisher keys never override asset identity, ownership, supply or market fields. Absent when normalized metadata is unavailable. */
         AssetMetadata: {
             [key: string]: components["schemas"]["AssetMetadataValue"];
         };
