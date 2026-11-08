@@ -339,23 +339,42 @@ must stop old writers, bind the exact history height/slot/hash/watch set in
 A fresh database without a history cursor needs no prefix repair. Recovery and
 writer fencing follow [Render operations](render-runtime.md).
 
-The repair shares the discovery worker queue and its 90-second, 5000-block,
-8 MB pull bounds. Discovery stops after a block reaches 48 distinct minted units;
+The repair shares the discovery worker queue and its 5000-block, 8 MB pull
+bounds. With `HISTORY_SOURCE=ogmios`, it retains the bounded sequential Ogmios
+pull (at most 90 seconds, shortened before admission expiry). With
+`HISTORY_SOURCE=adder`, it uses the already-qualified native source and the
+existing six-second native pull/checked provider lifecycle. A missing or failed
+Adder source does not silently select JSON replay.
+Discovery stops after a block reaches 48 distinct minted units;
 metadata-only repair uses 250 to amortize authenticated connections through dense
 mint segments without increasing concurrency. Both thresholds finish the whole
 block, so the last block can cross the unit threshold within the byte bounds.
 Each batch authenticates the frozen
 target and its own exact resume point on one Ogmios connection, validates complete
 ancestry, and commits metadata plus its separate checkpoint under the queue lease.
-Rollbacks, caller cancellation, admission loss, wrong intersections or changed
-targets commit no partial batch. A deliberate pull deadline, at most 90 seconds
-and 500 ms before an admitted session expires, may commit only whole blocks
+The native checkpoint is the repair resume height/point, its own covered slot,
+and the current queue claim fence; it never inherits the later primary history
+coverage. Target and resume are proved on Ogmios before releasing that socket
+and proof gate for native Open, which retains its full qualification and network
+proof. Native original bytes and ancestry pass the existing decoder; the frozen
+target stops the pull exactly. After physical native close, the existing
+independent node endpoint/head proof selects only confirmed blocks. SQL remains
+metadata-only: decoded originals do not create archive records or replay ledger
+effects. The closed stream is acknowledged once, only after a successful fenced
+commit, using the actual committed repair point and slot. A failed ACK leaves
+that durable row authoritative; the ordinary queue worker cannot reopen a
+finished claim or manufacture another set of repair effects. Projection-only
+pages prove the frozen target without opening an unused native stream.
+
+Invalid bytes, deep rollbacks, accounting failures, wrong intersections, changed
+targets and failed commits are not acknowledged. The Ogmios path still aborts
+on rollbacks, caller cancellation, admission loss or invalid responses. Its
+deliberate pull deadline, at most 90 seconds and 500 ms before an admitted session expires, may commit only whole blocks
 already validated before that deadline; a failed or unverified response never
 advances the repair checkpoint. Unfinished repair takes priority over new and
 retained forward-discovery receipts, including a pull that races repair arming.
 The primary history cursor stays fixed until repair completes, then normal
-discovery resumes automatically. An unresolved or
-parked repair failure blocks recurring repair kicks; only the queue's bounded
+discovery resumes automatically. An unresolved or parked repair failure blocks recurring repair kicks; only the queue's bounded
 30-minute recovery handoff can create the next retry generation. A recurring kick
 cannot reset exhausted work to generation zero. Per-field
 slot/transaction positions let older replay fill missing images while preserving
