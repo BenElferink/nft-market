@@ -352,7 +352,7 @@ func (c *Client) Connect(ctx context.Context) (*Session, error) {
 	var socket *websocket.Conn
 	if lease != nil {
 		dialDone = make(chan struct{})
-		lease.OnExpireChecked(func() error {
+		if err := lease.beginTransport(func() error {
 			select {
 			case <-dialDone:
 				if socket != nil {
@@ -362,7 +362,10 @@ func (c *Client) Connect(ctx context.Context) (*Session, error) {
 			case <-time.After(2 * time.Second):
 				return ErrAdmissionUnavailable
 			}
-		})
+		}); err != nil {
+			release()
+			return nil, err
+		}
 	}
 	s, response, e := websocket.Dial(ctx, WSURL(c.Config.OgmiosURL), &websocket.DialOptions{HTTPHeader: h, HTTPClient: c.HTTP})
 	socket = s
@@ -410,7 +413,11 @@ func (c *Client) Connect(ctx context.Context) (*Session, error) {
 				err = errors.New("provider recovery network identity mismatch")
 			}
 			if err != nil {
-				failure := lease.failed("protocol", err)
+				kind := "protocol"
+				if ctx.Err() != nil || isAdmissionFailure(err) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+					kind = "transport"
+				}
+				failure := lease.failed(kind, err)
 				session.Close()
 				return nil, failure
 			}
