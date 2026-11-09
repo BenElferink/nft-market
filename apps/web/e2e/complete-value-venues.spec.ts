@@ -1,8 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { addressFromPaymentStake } from "@aggro/tx/scripts";
 import { Address, Assets, CBOR, TransactionHash, TransactionInput, TxOut } from "../../../packages/tx/node_modules/@evolution-sdk/evolution";
-import type { CNFTExchangeCounter, MarketOrderManifest, Offer, TxIntent } from "@aggro/types";
-import { cardanoHexToBech32 } from "@aggro/tx/address";
+import type { MarketOrderManifest, TxIntent } from "@aggro/types";
 import jpgPair from "./fixtures/jpg-paired-value-orders.json";
 import rawPeer from "./fixtures/tokenriot-raw-peer-orders.json";
 import jpgBatch from "./fixtures/jpg-batch-orders.json";
@@ -81,7 +80,7 @@ for (const width of [320, 1440])
         }).__venueQAAttempts)).toEqual([]);
     });
 for (const width of [320, 1440])
-    test(`Token Riot bound Value and legacy CNFT Activity recovery at ${width}px`, async ({ page }, info) => {
+    test(`Token Riot bound Value and retired CNFT Activity controls at ${width}px`, async ({ page }, info) => {
         const errors: string[] = [], requests: TxIntent[] = [];
         page.on("pageerror", e => errors.push(e.message));
         await page.setViewportSize({ width, height: 1000 });
@@ -102,7 +101,7 @@ for (const width of [320, 1440])
         await expect(accept).toBeEnabled();
         await accept.focus();
         await page.keyboard.press("Enter");
-        let drawer = page.getByTestId("tx-confirm-drawer");
+        const drawer = page.getByTestId("tx-confirm-drawer");
         await expect(drawer.getByTestId("tx-confirm-error")).toContainText("Private QA terms unavailable");
         await expect(drawer.getByTestId("tx-confirm")).toBeDisabled();
         expect(requests.at(-1)?.aggroService).toBe(false);
@@ -116,22 +115,11 @@ for (const width of [320, 1440])
         const exchange = page.getByTestId("qa-cnft-exchanger");
         await expect(exchange).toContainText("3 raw units");
         await expect(exchange).toContainText("5 raw units");
-        await exchange.getByRole("button", { name: "Cancel", exact: true }).focus();
-        await page.keyboard.press("Enter");
-        drawer = page.getByTestId("tx-confirm-drawer");
-        await expect(drawer.getByTestId("tx-confirm-error")).toContainText("Private QA terms unavailable");
-        await expect(drawer.getByTestId("tx-confirm")).toBeDisabled();
-        const cancelled = requests.at(-1)!;
-        expect(cancelled.aggroService).toBe(false);
-        expect(cancelled.build?.action).toBe("cancel-offer");
-        if (cancelled.build?.action !== "cancel-offer")
-            throw new Error("Expected an Activity escrow intent");
-        expect(cancelled.build.offer?.marketProfile).toBe("cnft-v3-exchanger");
+        await expect(exchange.getByRole("button")).toHaveCount(0);
+        await expect(page.getByTestId("tx-confirm-drawer")).toHaveCount(0);
+        expect(requests).toHaveLength(1);
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
-        expect(await drawer.evaluate(n => n.scrollWidth <= n.clientWidth + 1)).toBe(true);
-        await page.screenshot({ path: info.outputPath("bound-offer-activity-redemption.png"), animations: "disabled" });
-        await page.keyboard.press("Escape");
-        await expect(drawer).toHaveCount(0);
+        await page.screenshot({ path: info.outputPath("bound-offer-retired-redemption-controls.png"), animations: "disabled" });
         expect(errors).toEqual([]);
         expect(await page.evaluate(() => (window as unknown as {
             __venueQAAttempts: unknown[];
@@ -154,30 +142,6 @@ for (const width of [320,1440]) test(`real fungible source asset route at ${widt
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);expect(errors).toEqual([]);
  await page.keyboard.press("Escape");await expect(drawer).toHaveCount(0);
  expect(await page.evaluate(()=>(window as unknown as {__venueQAAttempts:unknown[]}).__venueQAAttempts)).toEqual([]);
-});
-
-for(const width of [320,1440])test(`public mixed-owner Activity redemption at ${width}px`,async({page},info)=>{
- const errors:string[]=[],requests:TxIntent[]=[];page.on("pageerror",e=>errors.push(e.message));
- await page.setViewportSize({width,height:1000});await page.emulateMedia({colorScheme:"dark",reducedMotion:"reduce"});
- await page.addInitScript(value=>localStorage.setItem("aggro_venue_qa_wallet",JSON.stringify(value)),wallet());
- await page.route("https://va.vercel-scripts.com/**",r=>r.abort());
- const activity="9902279d9e834859a5fca5b9a334d070aa1ae686be2f49407aae5ea9"+"4143544956495459",reward="6cfbfedd8c8ea23d264f5ae3ef039217100c210bb66de8711f21c903434e4654",script=cardanoHexToBech32("71"+"438a0728b3fa87565f2afd0d97e3eba82471d98da138cdffb5fe9121")!;
- const escrows:Offer[]=[0,1].map(index=>{const ref={txHash:"da".repeat(32),index},owner=addressFromPaymentStake((index?"11":"22").repeat(28),null,"mainnet"),id=`cnft-v3-exchanger:${ref.txHash}#${index}`;return{id,chain:"cardano",venue:"cnftio",marketProfile:"cnft-v3-exchanger",marketAddress:script,utxo:ref,kind:"asset",policyId:activity.slice(0,56),assetName:activity.slice(56),offeror:owner,amountLovelace:"0",marketOrder:{version:1,orderId:id,network:"mainnet",profile:"cnft-v3-exchanger",source:{ref,address:script,datumHash:"db".repeat(32),value:{lovelace:"3000000",assets:[{unit:activity,quantity:"7"},{unit:policy,quantity:"13"}]}},makerAuthority:(index?"11":"22").repeat(28),refundAddress:owner,offered:[],obligations:[]}};});
- const counter:CNFTExchangeCounter={source:{ref:{txHash:"dc".repeat(32),index:0},address:script,datumHash:"dd".repeat(32),value:{lovelace:"5000000",assets:[{unit:reward,quantity:"1000"}]}},count:"17",activityUnit:activity,rewardUnit:reward,rewardRate:"1",burnQuantity:"0",nextCount:"17",continuationValue:{lovelace:"5000000",assets:[{unit:reward,quantity:"1000"}]},rewards:[]};
- await page.route("**/market/activity-escrows*",r=>r.fulfill({status:200,contentType:"application/json",headers:{"access-control-allow-origin":"*"},body:JSON.stringify({escrows,counter,hasMore:false})}));
- await page.route("**/transactions/prepare",r=>{requests.push((r.request().postDataJSON() as {intent:TxIntent}).intent);return r.fulfill({status:503,contentType:"application/json",headers:{"access-control-allow-origin":"*"},body:JSON.stringify({error:"Private QA terms unavailable"})});});
- await page.goto("/market/activity-redemption",{waitUntil:"domcontentloaded"});await expect(page.locator("header")).toHaveAttribute("data-ready","true",{timeout:45000});
- await expect(page.getByRole("heading",{name:"Activity redemptions"})).toBeVisible();
- const choices=page.getByTestId("cnft-activity-redemption"),review=choices.getByRole("button",{name:"Review owner redemptions (0)"});await expect(review).toBeDisabled();
- await choices.getByRole("button",{name:"Load activity escrows",exact:true}).focus();await page.keyboard.press("Enter");
- await expect(choices.getByRole("checkbox")).toHaveCount(2);
- for(const checkbox of await choices.getByRole("checkbox").all()){await checkbox.focus();await page.keyboard.press("Space");}
- await expect(choices.getByLabel("Complete native owner remainder").first()).toContainText("13 raw units");await expect(choices.getByLabel("Raw reward for this owner").first()).toContainText("7 raw units");
- const selected=choices.getByRole("button",{name:"Review owner redemptions (2)"});await expect(selected).toBeEnabled();await selected.focus();await page.keyboard.press("Enter");
- const drawer=page.getByTestId("tx-confirm-drawer");await expect(drawer.getByTestId("tx-confirm-error")).toContainText("Private QA terms unavailable");await expect(drawer.getByTestId("tx-confirm")).toBeDisabled();
- const requested=requests.at(-1)!;expect(requested.kind).toBe("redeem-activity");expect(requested.aggroService).toBe(false);expect(requested.build?.action==="redeem-activity"&&requested.build.escrows.map(o=>o.marketOrder!.refundAddress)).toEqual(escrows.map(o=>o.marketOrder!.refundAddress));
- expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);expect(await drawer.evaluate(n=>n.scrollWidth<=n.clientWidth+1)).toBe(true);expect(errors).toEqual([]);
- await page.screenshot({path:info.outputPath("public-activity-redemption.png"),animations:"disabled"});await page.keyboard.press("Escape");await expect(drawer).toHaveCount(0);expect(await page.evaluate(()=>(window as unknown as {__venueQAAttempts:unknown[]}).__venueQAAttempts)).toEqual([]);
 });
 
 for(const width of [320,1440])test(`existing raw offer without known global supply at ${width}px`,async({page},info)=>{

@@ -5,6 +5,8 @@ import {addressFromPaymentStake} from "@aggro/tx/scripts";
 import {MockWalletSession} from "./wallet-session";
 import {CnftValueActions} from "./cnft-value-actions";
 import {cnftReceiveSelectionReady} from "./cnft-receive-selection";
+import {ListingActions} from "./listing-actions";
+import {OfferRowActions} from "./offer-row-actions";
 const {refresh,drawer}=vi.hoisted(()=>({refresh:vi.fn().mockResolvedValue(undefined),drawer:vi.fn()}));
 vi.mock("@aggro/types",async original=>({...await original<typeof import("@aggro/types")>(),marketOrderCan:()=>true}));
 vi.mock("@/lib/use-market-order-wallet",()=>({useMarketOrderWallet:()=>({value:{lovelace:"100000000",assets:[{unit:"77".repeat(28),quantity:"100"}]},busy:false,refresh})}));
@@ -16,6 +18,22 @@ const offer:Offer={id:manifest.orderId,venue:"cnftio",chain:"cardano",marketProf
 function view(order:Listing|Offer=listing){vi.stubEnv("NEXT_PUBLIC_NETWORK","mainnet");return render(<MockWalletSession address={buyer} chain="cardano" networkId={1}><CnftValueActions order={order}/></MockWalletSession>);}
 afterEach(()=>{cleanup();vi.clearAllMocks();vi.unstubAllEnvs();});
 describe("CNFT explicit complete Value review",()=>{
+ it.each([true,false])("exposes no Exchanger controls or generic fallbacks (manifest: %s)",withManifest=>{
+  vi.stubEnv("NEXT_PUBLIC_NETWORK","mainnet");
+  const id=`cnft-v3-exchanger:${ref.txHash}#${ref.index}`;
+  const marketOrder:MarketOrderManifest|undefined=withManifest?{...manifest,orderId:id,profile:"cnft-v3-exchanger"}:undefined;
+  const sourceListing:Listing={...listing,id,marketProfile:"cnft-v3-exchanger",marketOrder};
+  const sourceOffer:Offer={...offer,id,marketProfile:"cnft-v3-exchanger",marketOrder};
+  const callback=vi.fn();
+  const buy:TxIntent={kind:"buy",chain:"cardano",venue:"cnftio",aggroService:false,description:"Existing source",payouts:[],notes:[]};
+  const {container}=render(<MockWalletSession address={buyer} chain="cardano" networkId={1}>
+   <ListingActions listing={sourceListing} buy={buy}/>
+   <OfferRowActions venue="cnftio" chain="cardano" offer={sourceOffer} onAccept={callback} onReject={callback} onCancel={callback}/>
+  </MockWalletSession>);
+  expect(container).toBeEmptyDOMElement();
+  expect(drawer).not.toHaveBeenCalled();
+  expect(callback).not.toHaveBeenCalled();
+ });
  it("requires exact raw purchase choices and discloses every ordered recipient",()=>{view();expect(screen.getByRole("button",{name:"Review selected purchase"})).toBeDisabled();expect(screen.getByLabelText("Ordered fixed CNFT obligations")).toHaveTextContent(owner);expect(screen.getByLabelText("Ordered fixed CNFT obligations")).toHaveTextContent("4 raw units");const boxes=screen.getAllByRole("checkbox");fireEvent.click(boxes[0]!);fireEvent.change(screen.getByLabelText("Raw quantity to receive"),{target:{value:"1"}});fireEvent.click(screen.getByRole("button",{name:"Review selected purchase"}));const p=drawer.mock.calls.at(-1)![0];expect(p.intent.build.selectedReceives).toEqual([{unit,quantity:"1"}]);expect(p.intent.aggroService).toBe(true);expect(screen.getByTestId("cnft-value-confirm")).toHaveTextContent("buy");});
  it("preserves an explicit empty selection for ADA-only existing-offer proceeds",()=>{view(offer);fireEvent.click(screen.getByRole("button",{name:"Review selected offer proceeds"}));const p=drawer.mock.calls.at(-1)![0];expect(p.intent.build.selectedReceives).toEqual([]);expect(p.intent.aggroService).toBe(false);expect(p.intent.build.action).toBe("accept-offer");});
  it("clears choices and review on fresh wallet quantity refresh",()=>{view();fireEvent.click(screen.getAllByRole("checkbox")[0]!);fireEvent.click(screen.getByRole("button",{name:"Review selected purchase"}));fireEvent.click(screen.getByRole("button",{name:"Refresh wallet quantities"}));expect(refresh).toHaveBeenCalledOnce();expect(screen.getAllByRole("checkbox")[0]).not.toBeChecked();expect(screen.queryByTestId("cnft-value-confirm")).not.toBeInTheDocument();});

@@ -40,6 +40,7 @@ describe("SiteHeader", () => {
     expect(screen.getByTestId("pro-tag")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Market" })).toHaveAttribute("href", "/");
     expect(screen.getByRole("link", { name: "Collections" })).toHaveAttribute("href", "/collections");
+    expect(screen.queryByRole("link", { name: "Redemptions" })).not.toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "Lend" })).not.toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "Inventory" })).not.toBeInTheDocument();
     const menu = screen.getByRole("button", { name: "Menu" });
@@ -53,7 +54,7 @@ describe("SiteHeader", () => {
     expect(screen.getByTestId("site-menu")).toBeInTheDocument();
     const drawer = within(screen.getByTestId("site-menu"));
     expect(drawer.getByRole("link", { name: "Market" })).toBeInTheDocument();
-    expect(drawer.getByRole("link", { name: "Redemptions" })).toHaveAttribute("href", "/market/activity-redemption");
+    expect(drawer.queryByRole("link", { name: "Redemptions" })).not.toBeInTheDocument();
     expect(drawer.getByRole("link", { name: "Market" })).toHaveClass("nav-tab");
     const appearance = drawer.getByRole("region", { name: "Appearance" });
     const navigation = drawer.getByRole("navigation", { name: "Menu navigation" });

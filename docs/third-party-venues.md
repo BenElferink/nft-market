@@ -85,7 +85,7 @@ source are not automatically traded members or sale consideration.
 | CNFT V1/V2 | No native offer branch, atomic migration, merged positional payouts or generic multi-order batch. Original fixed recipient Values and residual refunds remain exact. |
 | CNFT DirectSale | The Activity990-compatible forms are admitted. Activity525 purchases conflict with the single-script-input rule; owner/configured recovery remains available. No atomic migration or arbitrary mixed-script transaction. |
 | CNFT Escrow/Auction | Escrow cancellation selects one to sixteen same-owner sources; actual evaluation may require fewer. Auction collection uses its exact bound auction and one to sixteen selected bids, not standalone wallet-NFT offer fills. No new auctions or bids. |
-| CNFT Exchanger | Counter/configuration records are dependencies, not orders. Counter refill/removal administration is excluded. Public Activity redemption selects at most 32 escrows, but execution/size limits can require fewer; 32 is not a successful-transaction guarantee. |
+| CNFT Exchanger | Counter/configuration records are dependencies, not orders. Counter refill/removal administration is excluded. The retained redemption protocol accepts at most 32 escrows, subject to execution/size limits; the storefront exposes no redemption action. |
 
 The only mixed-profile buy/unlist sets are Aggro + JPG V3, Aggro + Wayup,
 JPG V3 + Wayup, or all three, each capped at ten total sources. JPG V2's two-source
@@ -960,12 +960,15 @@ supply claim. Unrelated fungible catalog rows retain their existing routing
 boundary. The same complete-Value controls and independent preparation checks
 apply at the real detail entry point.
 
-### Existing CNFT Activity redemption
+### Retained CNFT Activity redemption protocol
 
 `redeem-activity` accepts an explicit `escrows` selection and an authenticated
-`exchangeCounter`. It does not create an escrow, listing, bid or offer. Inventory
-is available from the market navigation at `/market/activity-redemption`. Its
-seedless `GET /market/activity-escrows` and individual-source
+`exchangeCounter`. It does not create an escrow, listing, bid or offer. The
+standalone `/market/activity-redemption` route and its navigation and inline
+order controls are retired. Exchanger records cannot fall through to generic
+buy/offer controls. A future contextual claim UI requires an explicit product
+decision; protocol decoding, historical accounting and independent transaction
+validation remain supported. The retained seedless `GET /market/activity-escrows` and individual-source
 `GET /offers/{id}/activity-escrows` use a bounded primary-key
 prefix/keyset query and fresh ledger checks. The inventory cursor advances over
 indexed candidates even when spent or mismatched-policy rows are filtered out.
