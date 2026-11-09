@@ -367,7 +367,7 @@ export function History({
                 accessibilityLayer
                 margin={{ top: 12, right: 10, bottom: 0, left: 0 }}
               >
-                <CartesianGrid stroke="#23333b" vertical={false} />
+                <CartesianGrid stroke="var(--border)" vertical={false} />
                 <XAxis
                   dataKey="timestamp"
                   type="number"
@@ -387,21 +387,21 @@ export function History({
                     })
                   }
                   minTickGap={70}
-                  stroke="#91a6ae"
+                  stroke="var(--muted)"
                   fontSize={10}
                 />
                 <YAxis
                   width={65}
                   tickFormatter={(value) => format(value, metric)}
-                  stroke="#91a6ae"
+                  stroke="var(--muted)"
                   fontSize={10}
                 />
                 <Tooltip
                   contentStyle={{
-                    background: "#101c23",
-                    border: "1px solid #334852",
+                    background: "var(--raised)",
+                    border: "1px solid var(--border-solid)",
                     borderRadius: 6,
-                    color: "#e1eceb",
+                    color: "var(--foreground)",
                   }}
                   labelFormatter={(value) =>
                     new Date(Number(value)).toLocaleString()
@@ -411,10 +411,10 @@ export function History({
                 <Line
                   dataKey="value"
                   type="linear"
-                  stroke="#63e6b5"
+                  stroke="var(--accent)"
                   strokeWidth={2}
                   connectNulls={false}
-                  dot={{ r: 2.2, fill: "#63e6b5", strokeWidth: 0 }}
+                  dot={{ r: 2.2, fill: "var(--accent)", strokeWidth: 0 }}
                   isAnimationActive={false}
                 />
               </LineChart>

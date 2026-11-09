@@ -95,12 +95,29 @@ see [Render runtime](render-runtime.md) for release gates.
 
 ## Pipeline and provider workspaces
 
-Pipeline (`/indexers`) is the landing page. Providers (`/providers`) shows shared
-request/session admission counters, protocol calls/messages/events and automatic
-Ogmios recovery. Failures and Database are investigation tools. The old `/`,
-`/overview` and `/infrastructure` URLs redirect to Pipeline, preserving query state;
-`/sources` redirects to Providers. Native Render service maps, activation placeholders
-and duplicated infrastructure panels are not part of the UI. Use Render's existing
+The console is one owner workspace, using the Aggro Pro storefront crest,
+Geist typography and violet/lavender accent tokens. Dark and light themes share
+semantic status colors; appearance is the only value stored in browser local
+storage. The font is bundled locally, with its OFL license and source pin in
+`apps/console/public/fonts`, so rendering needs no third-party font requests.
+See the [visual reference](images/console/README.md) for desktop, mobile and explorer
+screenshots rendered against synthetic local fixtures.
+
+Pipeline (`/indexers`) opens the workspace at the top. The sticky section links
+focus Pipeline, Providers or the investigation tools without replacing the main
+pipeline/provider context. The old `/`, `/overview` and `/infrastructure` URLs
+redirect to Pipeline; `/sources` redirects to Providers. Existing query state and
+node/database deep links are retained. Database and Failures expand an
+investigation area in the same workspace and fetch only when opened.
+
+The main view leads with observed worker readiness, original source clocks,
+chain cursors and queue trends. Pipeline cards connect the primary indexing flow
+and separate recovery paths. Selecting a stage opens the work explorer; the tree
+and selected-node reads remain on demand. Providers show per-network admission
+counts, unknown/historical states and recovery/escalation summaries. Full counters,
+episodes and attempts sit behind a disclosure. Counts do not imply remote health
+or quota availability. Native Render service maps, activation placeholders and
+duplicated infrastructure panels are not part of the UI. Use Render's existing
 dashboard for native deployment, resource and billing information.
 
 Pipeline keeps accepted history separate from verified coverage. The Chain tip
@@ -125,10 +142,11 @@ remote write or paid platform feature is added. Ingestion/provider admission and
 confirmation rules are unchanged. Standby or request-only operation does not produce
 a new node head, and viewing the console does not start ingestion or refresh providers.
 
-Visible-page reads reuse the shared query cache. Pipeline and provider reads refresh
+Shared pipeline/provider reads are made once per workspace and reuse the query
+cache. They refresh
 every fifteen seconds; Database reads its sixty-second sample and activity keeps
 its existing fifteen-second sample. Background tabs do not poll. Optional worker and
-archive diagnostics sit behind a disclosure in Pipeline. Every provider panel keeps
+archive diagnostics sit behind a disclosure in the investigation area. Every provider panel keeps
 its source clocks, and provider admission counters do not establish provider health,
 remote session closure, Free eligibility or spend. Database relation inspection shows
 indexes associated with the selected table or index's parent table; truncated detail
