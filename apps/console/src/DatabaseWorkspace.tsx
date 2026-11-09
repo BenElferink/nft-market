@@ -40,9 +40,9 @@ const tabs = [
 const tabPurposes = {
   overview: "Database health",
   activity: "Sessions & blocking",
-  storage: "Tables, indexes & volumes",
+  storage: "Tables & indexes",
   maintenance: "Vacuum & table health",
-  durability: "WAL, replication & backups",
+  durability: "WAL & recovery evidence",
 };
 function Capability({
   value,

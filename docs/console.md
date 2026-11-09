@@ -90,13 +90,33 @@ responsive, loading, empty, stale and denied states. The shared Render image has
 amd64/arm64 build coverage. These checks do not establish deployment or live readiness;
 see [Render runtime](render-runtime.md) for release gates.
 
-## Pipeline-first interface
+## Render interface
 
-Pipeline (`/indexers`) is the landing page; `/` and `/overview` redirect there
-while retaining query state. Pipeline, Database and Failures are primary sections;
-Infrastructure and Sources are secondary. Infrastructure shows broker observations
-and activation/platform capability gaps. Database keeps SQL diagnostics separate
-from unobserved native storage and backup configuration.
+Overview (`/overview`) is the landing page; `/` redirects there while retaining
+query state. Existing overview links with a `stage` or `node` selection still open
+Pipeline. Overview summarizes stored history coverage, accepted and projected
+slots, catalog policies, queue pressure and the latest broker process observation.
+Absent or incomplete counters remain unknown; observed zero stays zero. Stale
+samples keep their source clock and are labelled historical. No tip, progress
+percentage, completion ETA, service health or cost estimate is inferred.
+
+Pipeline, Database and Failures retain detailed investigation flows. Render
+(`/infrastructure`, preserving old bookmarks) shows the configured service layout,
+broker process samples, activation boundaries and native capability gaps. The
+layout describes the repository deployment model, not a live inventory. Broker
+process CPU/memory/pool values are not Render service totals. Detailed readiness,
+lease and archive fields are disclosed separately. Sources retains freshness and
+coverage evidence. Database recovery/archive panels appear only under Durability;
+logical storage diagnostics remain separate from allocated native disk capacity.
+
+The browser reuses the existing authenticated endpoints and shared query cache.
+Visible-page reads refresh every 15 seconds, with the database sample every 60
+seconds; background tabs do not poll. Visitors do not start collection. This UI
+adds no collector, schema/grant, provider probe, cloud credential, native API,
+exporter, Prometheus remote write, log drain or paid telemetry feature. The Render
+dashboard link opens the existing native tooling for metrics, logs, deployments
+and billing. Native evidence and spend remain unmeasured here; SQL reading and
+existing collection still consume the provisioned database/runtime resources.
 
 The stage map visually separates normal indexing (ledger history, catalog projection
 and market discovery) from fixers (metadata repair, datum repair and policy resync),

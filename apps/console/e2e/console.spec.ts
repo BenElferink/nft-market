@@ -10,7 +10,8 @@ const routes = [
   ["Pipeline", "Pipeline"],
   ["Database", "Database & storage"],
   ["Failures", "Failures & evidence"],
-  ["Infrastructure", "Infrastructure"],
+  ["Overview", "System overview"],
+  ["Render", "Render runtime"],
   ["Sources", "Sources & coverage"],
 ];
 for (const width of [320, 768, 1440])

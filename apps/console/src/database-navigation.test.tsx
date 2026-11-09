@@ -67,6 +67,6 @@ describe("database destinations", () => {
     fireEvent.keyDown(screen.getByRole("tab", { name: "Durability" }), { key: "Home" });
     expect(overview).toHaveFocus();
     expect(overview).toHaveAttribute("aria-selected", "true");
-    expect(within(screen.getByRole("tab", { name: "Storage" })).getByText("Tables, indexes & volumes")).toBeInTheDocument();
+    expect(within(screen.getByRole("tab", { name: "Storage" })).getByText("Tables & indexes")).toBeInTheDocument();
   });
 });

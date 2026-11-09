@@ -290,7 +290,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe("pipeline-first navigation", () => {
+describe("console navigation", () => {
   it.each([
     { count: 1234, expected: "1,234", completeness: "partial", context: "Partial catalog" },
     { count: 0, expected: "0", completeness: "complete", context: "Catalog caught up" },
@@ -357,7 +357,7 @@ describe("pipeline-first navigation", () => {
   });
 
   it.each(["/", "/overview"])(
-    "redirects %s to Pipeline and preserves query state",
+    "preserves legacy pipeline selections from %s",
     async (path) => {
       wrap(<App />, `${path}?stage=stage%3Acatalog&node=${job.id}`);
       expect(
@@ -367,10 +367,10 @@ describe("pipeline-first navigation", () => {
         `/indexers?stage=stage%3Acatalog&node=${job.id}`,
       );
       const navigation = screen.getByRole("navigation", { name: "Console sections" });
-      expect(within(navigation).getAllByRole("link").map((link) => link.getAttribute("aria-label"))).toEqual(["Pipeline", "Database", "Failures", "Infrastructure", "Sources"]);
+      expect(within(navigation).getAllByRole("link").map((link) => link.getAttribute("aria-label"))).toEqual(["Overview", "Pipeline", "Database", "Failures", "Render", "Sources"]);
       expect(
-        screen.queryByRole("link", { name: "Overview" }),
-      ).not.toBeInTheDocument();
+        screen.getByRole("link", { name: "Overview" }),
+      ).toBeInTheDocument();
       expect(screen.queryByText("CPU / requested")).not.toBeInTheDocument();
     },
   );

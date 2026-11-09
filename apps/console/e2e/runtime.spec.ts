@@ -14,11 +14,11 @@ for (const width of [320, 768, 1440]) {
     await page.getByLabel("Owner password").fill("console-browser-only-password");
     await page.getByRole("button", { name: "Enter control room" }).click();
     await expect(page.getByRole("heading", { name: "Render runtime evidence" })).toBeVisible();
-    await expect(page.getByRole("region", { name: "Continuous workers" })).toContainText(/stale/i);
+    await expect(page.getByRole("region", { name: "Broker process samples" })).toContainText(/stale/i);
     await expect(page.getByRole("region", { name: "Trading activation boundary" })).toContainText("Disabled");
     await expect(page.getByRole("region", { name: "Render platform evidence" })).toContainText("Values remain unknown");
     await expect(page.getByRole("button", { name: "Collect platform evidence" })).toHaveCount(0);
-    const scroll = page.getByRole("region", { name: "Continuous worker observations table" });
+    const scroll = page.getByRole("region", { name: "Broker process observations table" });
     await scroll.focus();
     await expect(scroll).toBeFocused();
     await page.keyboard.press("ArrowRight");
@@ -29,6 +29,7 @@ for (const width of [320, 768, 1440]) {
     await page.evaluate(() => window.scrollTo(0, 0));
     if (artifactDir) await page.screenshot({ path: path.join(artifactDir, `runtime-render-${width}.png`), fullPage: true });
     await page.getByRole("link", { name: "Database", exact: true }).click();
+    await page.getByRole("tab", { name: "Durability", exact: true }).click();
     await expect(page.getByRole("region", { name: "Render recovery evidence" })).toContainText("Values remain unknown");
     await expect(page.getByRole("region", { name: "Evidence archive" })).toContainText("archive_operation_failed");
     await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);

@@ -12,23 +12,22 @@ import {
   Notice,
   Panel,
 } from "./components";
-import {
-  age,
-  format,
-  label,
-  numeric,
-  record,
-  rows,
-  time,
-} from "./format";
+import { age, format, label, numeric, record, rows, time } from "./format";
 import { Pipeline } from "./Pipeline";
 import { DatabaseWorkspace } from "./DatabaseWorkspace";
 import { RuntimeEvidence } from "./RuntimeEvidence";
+import { Overview, RenderLayout } from "./Overview";
 
 const definitions = {
+  overview: {
+    title: "System overview",
+    eyebrow: "RENDER / OPERATIONS",
+    description:
+      "Indexing progress, broker observations, and the work that needs attention.",
+  },
   infrastructure: {
-    title: "Infrastructure",
-    eyebrow: "RESOURCES / OWNERS",
+    title: "Render runtime",
+    eyebrow: "RENDER / SERVICES",
     description:
       "Broker observations, activation boundaries, and native evidence gaps.",
   },
@@ -58,20 +57,32 @@ const definitions = {
 } as const;
 type ScreenName = keyof typeof definitions;
 export function Screen({ name }: { name: ScreenName }) {
+  const [params, setParams] = useSearchParams();
   const runtime = useQuery({
     queryKey: ["runtime"],
     queryFn: ({ signal }) => get("/api/v1/runtime", signal),
-    enabled: name !== "failures",
+    enabled:
+      name !== "failures" &&
+      (name !== "database" || params.get("tab") === "durability"),
     refetchInterval: 15_000,
     refetchIntervalInBackground: false,
   });
-  const [params, setParams] = useSearchParams();
   const filter = params.get("q") ?? "";
-  const path = name === "infrastructure" ? "/api/v1/runtime" : `/api/v1/${name}` as const;
+  const path =
+    name === "infrastructure"
+      ? "/api/v1/runtime"
+      : name === "overview"
+        ? "/api/v1/indexers"
+        : (`/api/v1/${name}` as const);
   const failureCursor =
     name === "failures" ? (params.get("failureCursor") ?? "") : "";
-  const query = useQuery({
-    queryKey: name === "infrastructure" ? ["runtime"] : ["screen", name, failureCursor],
+  const screenQuery = useQuery({
+    enabled: name !== "infrastructure",
+    queryKey: [
+      "screen",
+      name === "overview" ? "indexers" : name,
+      failureCursor,
+    ],
     queryFn: ({ signal }) =>
       get(
         path,
@@ -83,9 +94,10 @@ export function Screen({ name }: { name: ScreenName }) {
             })
           : undefined,
       ),
-    refetchInterval: 15_000,
+    refetchInterval: name === "database" ? 60_000 : 15_000,
     refetchIntervalInBackground: false,
   });
+  const query = name === "infrastructure" ? runtime : screenQuery;
   const page = definitions[name];
   const response = record(query.data);
   const showDetails =
@@ -112,11 +124,13 @@ export function Screen({ name }: { name: ScreenName }) {
         <div className="page-fresh">
           <span className="dot" />{" "}
           {query.isFetching
-            ? "Collecting view…"
+            ? "Reading stored evidence…"
             : query.data
               ? `${response.sampledAt ? `Sampled ${age(response.sampledAt)}` : "Source evidence loaded"}`
               : "Awaiting source"}
-          <small>Visible-tab refresh · 15s</small>
+          <small>
+            Visible-tab refresh · {name === "database" ? "60s" : "15s"}
+          </small>
         </div>
       </div>
       {query.isPending ? <Notice>Loading source evidence…</Notice> : null}
@@ -131,19 +145,25 @@ export function Screen({ name }: { name: ScreenName }) {
           ) : null}
         </Notice>
       ) : null}
-      {query.data || name === "failures" || name === "indexers" ? (
+      {query.data ||
+      name === "failures" ||
+      name === "indexers" ||
+      name === "overview" ||
+      name === "infrastructure" ? (
         <>
           <div className="screen-toolbar">
-            <label className="search">
-              <Search size={14} aria-hidden="true" />
-              <span className="sr-only">Filter {page.title}</span>
-              <input
-                type="search"
-                value={filter}
-                onChange={(event) => setFilter(event.target.value)}
-                placeholder="Filter visible records…"
-              />
-            </label>
+            {name === "overview" || name === "infrastructure" ? null : (
+              <label className="search">
+                <Search size={14} aria-hidden="true" />
+                <span className="sr-only">Filter {page.title}</span>
+                <input
+                  type="search"
+                  value={filter}
+                  onChange={(event) => setFilter(event.target.value)}
+                  placeholder="Filter visible records…"
+                />
+              </label>
+            )}
             {response.status ? (
               <Freshness observation={response} compact />
             ) : (
@@ -159,24 +179,57 @@ export function Screen({ name }: { name: ScreenName }) {
           >
             <div className="screen-content">
               {name === "infrastructure" ? (
-                <RuntimeEvidence data={runtime.data} view={name} error={runtime.error?.message} />
+                <>
+                  <RenderLayout />
+                  <RuntimeEvidence data={runtime.data} view={name} />
+                </>
               ) : null}
-              {name === "infrastructure" ? null : name === "indexers" ? (
+              {name === "infrastructure" ? null : name === "overview" ? (
+                <Overview
+                  observation={response}
+                  runtime={runtime.data}
+                  runtimeError={runtime.error?.message}
+                  runtimeLoading={runtime.isPending}
+                />
+              ) : name === "indexers" ? (
                 <Pipeline observation={response} loading={query.isPending} />
               ) : name === "database" ? (
-                <DatabaseWorkspace observation={response} filter={filter} />
+                <>
+                  <DatabaseWorkspace observation={response} filter={filter} />
+                  {params.get("tab") === "durability" ? (
+                    <RuntimeEvidence
+                      data={runtime.data}
+                      view="database"
+                      error={runtime.error?.message}
+                    />
+                  ) : null}
+                </>
               ) : name === "failures" ? (
                 <Failures observation={response} filter={filter} />
               ) : (
-                <Sources data={query.data} filter={filter} platform={runtime.data?.platform} />
+                <Sources
+                  data={query.data}
+                  filter={filter}
+                  platform={runtime.data?.platform}
+                />
               )}
               {name === "indexers" ? (
                 <details className="runtime-details">
-                  <summary>Worker, provider, recovery & archive evidence</summary>
-                  <RuntimeEvidence data={runtime.data} view={name} error={runtime.error?.message} />
+                  <summary>
+                    Worker, provider, recovery & archive evidence
+                  </summary>
+                  <RuntimeEvidence
+                    data={runtime.data}
+                    view={name}
+                    error={runtime.error?.message}
+                  />
                 </details>
-              ) : name === "database" || name === "sources" ? (
-                <RuntimeEvidence data={runtime.data} view={name} error={runtime.error?.message} />
+              ) : name === "sources" ? (
+                <RuntimeEvidence
+                  data={runtime.data}
+                  view={name}
+                  error={runtime.error?.message}
+                />
               ) : null}
             </div>
             {showDetails ? <DetailPanel /> : null}
@@ -273,7 +326,15 @@ function Failures({
     </>
   );
 }
-function Sources({ data, filter, platform }: { data: unknown; filter: string; platform?: "render" }) {
+function Sources({
+  data,
+  filter,
+  platform,
+}: {
+  data: unknown;
+  filter: string;
+  platform?: "render";
+}) {
   const root = record(data);
   const payload = root.data;
   const entries = Array.isArray(record(payload).sources)
@@ -396,7 +457,18 @@ function Sources({ data, filter, platform }: { data: unknown; filter: string; pl
         <div className="code-boundary">
           Browser → private API → stored snapshots
           <br />
-          {platform === "render" ? <>Private broker → SQL observations / bounded local history<br />Console → stored SQL evidence only<br />Native platform and recovery evidence require independent verification</> : <>Selected runtime collection boundary is unknown</>}
+          {platform === "render" ? (
+            <>
+              Private broker → SQL observations / bounded local history
+              <br />
+              Console → stored SQL evidence only
+              <br />
+              Native platform and recovery evidence require independent
+              verification
+            </>
+          ) : (
+            <>Selected runtime collection boundary is unknown</>
+          )}
         </div>
         <p className="note">
           Every observation includes its source, collection state, last sample,
