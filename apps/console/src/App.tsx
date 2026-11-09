@@ -20,6 +20,8 @@ import {
 import { APIError, get, onSessionExpired, queryClient, request } from "./api";
 import { record, time } from "./format";
 import { Notice } from "./components";
+import { Brand } from "./Brand";
+import { ThemeToggle } from "./Theme";
 const Screen = lazy(() =>
   import("./screens").then((module) => ({ default: module.Screen })),
 );
@@ -29,33 +31,25 @@ const screens = [
     path: "/indexers",
     name: "indexers",
     title: "Pipeline",
-    description: "History, catalog & market",
     icon: Workflow,
-    primary: true,
   },
   {
     path: "/providers",
     name: "providers",
     title: "Providers",
-    description: "Connections & recovery",
     icon: PlugZap,
-    primary: true,
   },
   {
     path: "/failures",
     name: "failures",
     title: "Failures",
-    description: "Unresolved work",
     icon: TriangleAlert,
-    primary: true,
   },
   {
     path: "/database",
     name: "database",
     title: "Database",
-    description: "SQL diagnostics",
     icon: Database,
-    primary: false,
   },
 ] as const;
 function Redirect({ to = "/indexers" }: { to?: string }) {
@@ -65,18 +59,6 @@ function Redirect({ to = "/indexers" }: { to?: string }) {
       to={{ pathname: to, search: location.search, hash: location.hash }}
       replace
     />
-  );
-}
-function Brand() {
-  return (
-    <div className="brand">
-      <span className="mark" aria-hidden="true">
-        a<span>_</span>
-      </span>
-      <div>
-        AGGRO<small>CONTROL ROOM</small>
-      </div>
-    </div>
   );
 }
 export function App() {
@@ -222,14 +204,20 @@ function Login({
   }
   return (
     <main className="auth-shell">
-      <Brand />
+      <div className="auth-brand">
+        <Brand />
+        <ThemeToggle />
+      </div>
       <div className="auth-card">
         <div className="auth-lock">
           <LockKeyhole size={24} aria-hidden="true" />
         </div>
         <p className="eyebrow">PRIVATE / OWNER ACCESS</p>
-        <h1>Inside the system.</h1>
-        <p>Read the evidence. Understand the work in motion.</p>
+        <h1>See the whole picture.</h1>
+        <p>
+          Your pipelines, providers and the details that matter. One private
+          workspace.
+        </p>
         {expired ? (
           <Notice>Your session ended. Sign in to continue.</Notice>
         ) : null}
@@ -284,7 +272,7 @@ function Shell({
   const location = useLocation();
   const main = useRef<HTMLElement>(null);
   useEffect(() => {
-    main.current?.focus();
+    main.current?.focus({ preventScroll: true });
   }, [location.pathname]);
   async function signOut() {
     setSigningOut(true);
@@ -306,57 +294,73 @@ function Shell({
         Skip to content
       </a>
       <div className="app-shell">
-        <aside className="sidebar">
-          <Brand />
-          <div className="environment">
-            <span className="dot" /> Owner observability
-            <small>Pipelines · providers</small>
-          </div>
-          <nav aria-label="Console sections">
-            {screens.map(
-              ({ path, title, description, icon: Icon, primary }) => (
+        <div className="workspace">
+          <header className="console-header">
+            <NavLink
+              className="brand-link"
+              to="/indexers"
+              aria-label="Aggro Pro control room"
+            >
+              <Brand />
+            </NavLink>
+            <nav aria-label="Console sections">
+              {screens.map(({ path, title, name, icon: Icon }) => (
                 <NavLink
-                  to={path}
+                  to={{
+                    pathname: path,
+                    search: location.search,
+                    hash:
+                      name === "indexers"
+                        ? "#pipeline"
+                        : name === "providers"
+                          ? "#providers"
+                          : "#diagnostics",
+                  }}
                   aria-label={title}
+                  onClick={(event) => {
+                    if (
+                      event.button !== 0 ||
+                      event.metaKey ||
+                      event.ctrlKey ||
+                      event.shiftKey ||
+                      event.altKey
+                    )
+                      return;
+                    const section = document.getElementById(
+                      name === "indexers"
+                        ? "pipeline"
+                        : name === "providers"
+                          ? "providers"
+                          : "diagnostics",
+                    );
+                    section?.scrollIntoView?.({ block: "start" });
+                    section
+                      ?.querySelector<HTMLElement>("h2, h1")
+                      ?.focus({ preventScroll: true });
+                  }}
                   key={path}
-                  className={({ isActive }) =>
-                    `${isActive ? "active" : ""} ${primary ? "nav-primary" : "nav-secondary"}`
-                  }
+                  className={({ isActive }) => (isActive ? "active" : "")}
                 >
                   <Icon size={16} aria-hidden="true" />
-                  <span className="nav-copy">
-                    <span>{title}</span>
-                    <small className="nav-description">{description}</small>
-                  </span>
+                  <span>{title}</span>
                 </NavLink>
-              ),
-            )}
-          </nav>
-          <div className="sidebar-foot">
-            <LockKeyhole size={13} aria-hidden="true" /> Owner · read only
-            <small>No operational write access</small>
-          </div>
-        </aside>
-        <div className="workspace">
-          <header className="topbar">
-            <span className="mono">
-              AGGRO <span className="dim">/ owner</span>
-            </span>
-            <div>
+              ))}
+            </nav>
+            <div className="console-actions">
+              <ThemeToggle />
               <span
                 className="private-session"
                 title={`Expires ${time(expiresAt)}`}
               >
-                <ShieldCheck size={13} aria-hidden="true" />
-                Private session
+                <LockKeyhole size={14} aria-hidden="true" /> Read only
               </span>
               <button
                 className="quiet"
                 disabled={signingOut}
                 onClick={() => void signOut()}
               >
-                <LogOut size={13} aria-hidden="true" />
-                Sign out
+                <LogOut size={15} aria-hidden="true" />
+                <span>Sign out</span>
               </button>
             </div>
           </header>

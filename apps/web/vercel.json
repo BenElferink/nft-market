@@ -58,6 +58,7 @@
       "codex/nft-359-render-console-ui": false,
       "codex/nft-360-console-data-gaps": false,
       "codex/nft-360-broker-startup": false,
+      "codex/nft-363-console-redesign": false,
       "codex/nft-203-recovery-lifecycle": false
     }
   },

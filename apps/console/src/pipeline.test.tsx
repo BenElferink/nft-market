@@ -382,7 +382,7 @@ describe("console navigation", () => {
     expect(tip.getByText("Explicit node observation reason")).toBeInTheDocument();
     expect(tip.getByText(status === "ok" ? "Observed live slot" : "Last observed slot")).toBeInTheDocument();
     if(status !== "unavailable") expect(tip.getByText("5,000")).toBeInTheDocument();
-    else expect(tip.getByText("Unknown")).toBeInTheDocument();
+    else expect(tip.getAllByText("Unknown")).toHaveLength(2);
   });
   it("distinguishes observed empty queues from unavailable queue-state metrics", async () => {
     const zeroStages = stages.map((stage) => ({

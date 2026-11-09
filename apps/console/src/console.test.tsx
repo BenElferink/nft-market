@@ -168,7 +168,7 @@ describe("navigation and source screens", () => {
     expect(
       screen.queryByRole("heading", { name: "Kubernetes warnings" }),
     ).not.toBeInTheDocument();
-    expect(fetcher.mock.calls).toHaveLength(1);
+    expect(fetcher).toHaveBeenCalledWith("/api/v1/failures?limit=50", expect.any(Object));
     expect(
       screen.getByRole("link", { name: "Open operator runbook" }),
     ).toHaveAttribute(

@@ -66,6 +66,11 @@ export function age(value: unknown) {
       ? `${Math.floor(seconds / 60)}m ago`
       : `${Math.floor(seconds / 3600)}h ago`;
 }
+export function recent(value: unknown, maxAge: number): boolean {
+  if (typeof value !== "string") return false;
+  const elapsed = Date.now() - Date.parse(value);
+  return Number.isFinite(elapsed) && elapsed >= -5_000 && elapsed <= maxAge;
+}
 export function identifier(row: RecordData) {
   return String(
     row.entity_key ??

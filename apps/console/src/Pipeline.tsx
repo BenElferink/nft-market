@@ -1,4 +1,4 @@
-import { useId, type KeyboardEvent } from "react";
+import { useEffect, useId, type KeyboardEvent } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useSearchParams } from "react-router";
 import {
@@ -36,12 +36,31 @@ const stageGroups = [
   },
 ];
 const stagePresentation: Record<string, { purpose: string; path: string[] }> = {
-  history: { purpose: "Read chain history and establish verified coverage.", path: ["History", "Discovery jobs"] },
-  catalog: { purpose: "Turn discovered policies into indexed assets and metadata.", path: ["Shards", "Policies", "Scan windows", "Asset jobs"] },
-  market: { purpose: "Discover marketplace activity across venue addresses.", path: ["Venues", "Streams", "Windows", "Jobs"] },
-  repair: { purpose: "Rebuild missing metadata from accepted chain history.", path: ["Repair cursor", "Repair jobs"] },
-  datum: { purpose: "Recover missing datum data; accepted unavailable entries stay dormant until verified bytes appear.", path: ["Waiting gates", "Repair jobs"] },
-  resync: { purpose: "Replay targeted policy and venue history.", path: ["Targets", "Streams", "Windows", "Jobs"] },
+  history: {
+    purpose: "Read chain history and establish verified coverage.",
+    path: ["History", "Discovery jobs"],
+  },
+  catalog: {
+    purpose: "Turn discovered policies into indexed assets and metadata.",
+    path: ["Shards", "Policies", "Scan windows", "Asset jobs"],
+  },
+  market: {
+    purpose: "Discover marketplace activity across venue addresses.",
+    path: ["Venues", "Streams", "Windows", "Jobs"],
+  },
+  repair: {
+    purpose: "Rebuild missing metadata from accepted chain history.",
+    path: ["Repair cursor", "Repair jobs"],
+  },
+  datum: {
+    purpose:
+      "Recover missing datum data; accepted unavailable entries stay dormant until verified bytes appear.",
+    path: ["Waiting gates", "Repair jobs"],
+  },
+  resync: {
+    purpose: "Replay targeted policy and venue history.",
+    path: ["Targets", "Streams", "Windows", "Jobs"],
+  },
 };
 function focusHierarchy() {
   requestAnimationFrame(() => {
@@ -212,9 +231,10 @@ function PolicyAssets({ node }: { node: Node }) {
       <details className="count-definitions">
         <summary>Count definitions</summary>
         <p className="policy-count-context">
-          Catalog assets count stored asset units. Distinct identities group recognized
-          labelled counterparts. NFT assets follow the catalog’s quantity-one and label
-          rules. Unknown counts have not been measured; zero is an observed value.
+          Catalog assets count stored asset units. Distinct identities group
+          recognized labelled counterparts. NFT assets follow the catalog’s
+          quantity-one and label rules. Unknown counts have not been measured;
+          zero is an observed value.
         </p>
       </details>
     </section>
@@ -242,6 +262,11 @@ export function Pipeline({
   );
   if (!params.has("open")) open.add(stageId);
   const selectedId = params.get("node") ?? stageId;
+  const explorerOpen =
+    params.get("explore") === "1" || params.has("stage") || params.has("node");
+  useEffect(() => {
+    if (explorerOpen && selectedId === stageId) focusHierarchy();
+  }, [explorerOpen, selectedId, stageId]);
   const q = params.get("q") ?? "";
   const state = params.get("state") ?? "";
   const history = useQuery({
@@ -305,13 +330,42 @@ export function Pipeline({
   const historyLag = numeric(data.historyLagSlots);
   return (
     <div className="pipeline-workspace">
-      <Panel title="Chain tip" extra={<Badge status={data.tipStatus} />}>
+      <Panel
+        title="Chain tip"
+        className="cursor-panel"
+        extra={<Badge status={data.tipStatus} />}
+      >
         <div className="pipeline-tip">
-          <div><span className="eyebrow">{data.tipStatus === "ok" ? "Observed live slot" : "Last observed slot"}</span><strong>{format(data.tipSlot)}</strong></div>
-          <div><span className="eyebrow">Observed</span><span>{age(data.tipObservedAt)}</span></div>
-          <div><span className="eyebrow">Stability buffer</span><span>{format(data.stabilitySlots)} slots</span></div>
+          <div>
+            <span className="eyebrow">
+              {data.tipStatus === "ok"
+                ? "Observed live slot"
+                : "Last observed slot"}
+            </span>
+            <strong>{format(data.tipSlot)}</strong>
+          </div>
+          <div className="cursor-step">
+            <span className="eyebrow">Covered through</span>
+            <strong>{format(data.historyCoveredSlot)}</strong>
+            <small>Verified history cursor</small>
+          </div>
+          <div className="cursor-step">
+            <span className="eyebrow">Stable target</span>
+            <strong>{format(data.stableTargetSlot)}</strong>
+            <small>Node head − {format(data.stabilitySlots)} slots</small>
+          </div>
+          <div>
+            <span className="eyebrow">Observed</span>
+            <span>{age(data.tipObservedAt)}</span>
+          </div>
+          <div>
+            <span className="eyebrow">Stability buffer</span>
+            <span>{format(data.stabilitySlots)} slots</span>
+          </div>
         </div>
-        {data.tipReason ? <p className="note">{format(data.tipReason)}</p> : null}
+        {data.tipReason ? (
+          <p className="note">{format(data.tipReason)}</p>
+        ) : null}
       </Panel>
       <div className="pipeline-vitals">
         <article>
@@ -387,33 +441,75 @@ export function Pipeline({
                       return (
                         <button
                           key={key}
-                          className={`stage-card ${node?.id === stageId ? "selected" : ""}`}
+                          className={`stage-card ${explorerOpen && node?.id === stageId ? "selected" : ""}`}
                           disabled={!node}
                           aria-label={`Open ${node?.label ?? label(key)} branch`}
-                          aria-pressed={node?.id === stageId}
+                          aria-pressed={explorerOpen && node?.id === stageId}
                           onClick={() => node && chooseStage(node.id)}
                         >
                           <span className="stage-tag">
-                            {group.id === "indexing" ? { history: "CHAIN", catalog: "ASSETS", market: "MARKETS" }[key] : "FIX"}
+                            {group.id === "indexing"
+                              ? {
+                                  history: "CHAIN",
+                                  catalog: "ASSETS",
+                                  market: "MARKETS",
+                                }[key]
+                              : "FIX"}
                           </span>
                           <span className="stage-title">
                             {node?.label ?? label(key)}
                           </span>
                           <Badge status={node?.state} />
-                          <span className="stage-purpose">{stagePresentation[key]?.purpose}</span>
+                          <span className="stage-purpose">
+                            {stagePresentation[key]?.purpose}
+                          </span>
+                          {group.id === "indexing" && (
+                            <span className="stage-connection">
+                              <Network size={12} aria-hidden="true" />
+                              {key === "history"
+                                ? "Feeds catalog + market"
+                                : "From verified history"}
+                            </span>
+                          )}
                           <div className="stage-primary-metric">
-                            <strong>{format(node?.metrics?.[{
-                              history: "coveredSlot", catalog: "policies", market: "ready",
-                              repair: "slot", datum: "waitingJobs", resync: "incomplete",
-                            }[key] ?? ""])}</strong>
-                            <small>{{
-                              history: "verified slot", catalog: "policies observed", market: "jobs ready",
-                              repair: "repair slot", datum: "jobs waiting", resync: "unfinished targets",
-                            }[key]}</small>
+                            <strong>
+                              {format(
+                                node?.metrics?.[
+                                  {
+                                    history: "coveredSlot",
+                                    catalog: "policies",
+                                    market: "ready",
+                                    repair: "slot",
+                                    datum: "waitingJobs",
+                                    resync: "incomplete",
+                                  }[key] ?? ""
+                                ],
+                              )}
+                            </strong>
+                            <small>
+                              {
+                                {
+                                  history: "verified slot",
+                                  catalog: "policies observed",
+                                  market: "jobs ready",
+                                  repair: "repair slot",
+                                  datum: "jobs waiting",
+                                  resync: "unfinished targets",
+                                }[key]
+                              }
+                            </small>
                           </div>
                           <StateBar metrics={node?.metrics} />
-                          {node?.kind === "stage" && node?.id === "stage:datum" && numeric(node?.metrics?.acceptedUnavailable) !== null ? (
-                            <span className="stage-purpose">Accepted unavailable {format(node.metrics?.acceptedUnavailable)} · Dormant jobs {format(node.metrics?.dormantJobs)}. These remain unresolved data gaps.</span>
+                          {node?.kind === "stage" &&
+                          node?.id === "stage:datum" &&
+                          numeric(node?.metrics?.acceptedUnavailable) !==
+                            null ? (
+                            <span className="stage-purpose">
+                              Accepted unavailable{" "}
+                              {format(node.metrics?.acceptedUnavailable)} ·
+                              Dormant jobs {format(node.metrics?.dormantJobs)}.
+                              These remain unresolved data gaps.
+                            </span>
                           ) : null}
                           <span className="stage-corner">
                             <ArrowDownRight size={15} aria-hidden="true" />
@@ -455,8 +551,36 @@ export function Pipeline({
           </>
         )}
       </Panel>
-      {stage ? (
-        <div className="pipeline-detail-layout">
+      <div className="explorer-toggle-row">
+        <span>Select a stage to follow its work, or open the explorer.</span>
+        <button
+          id="pipeline-explorer-toggle"
+          aria-expanded={explorerOpen}
+          aria-controls="pipeline-explorer"
+          onClick={() => {
+            setParams((current) => {
+              const next = new URLSearchParams(current);
+              if (explorerOpen) {
+                for (const key of [...next.keys()])
+                  if (
+                    ["stage", "node", "open", "explore", "state"].includes(
+                      key,
+                    ) ||
+                    key.startsWith("page.")
+                  )
+                    next.delete(key);
+              } else next.set("explore", "1");
+              return next;
+            });
+            if (!explorerOpen) focusHierarchy();
+          }}
+        >
+          {explorerOpen ? "Hide explorer" : "Explore pipeline"}
+          <ArrowDownRight size={15} aria-hidden="true" />
+        </button>
+      </div>
+      {stage && explorerOpen ? (
+        <div id="pipeline-explorer" className="pipeline-detail-layout">
           <Panel
             title={`${stage.label} / work hierarchy`}
             extra={<Badge status={stage.state} />}
@@ -465,7 +589,11 @@ export function Pipeline({
             <div className="branch-context">
               <p>{stagePresentation[stageId.replace("stage:", "")]?.purpose}</p>
               <ol aria-label="Hierarchy levels">
-                {(stagePresentation[stageId.replace("stage:", "")]?.path ?? []).map((level) => <li key={level}>{level}</li>)}
+                {(
+                  stagePresentation[stageId.replace("stage:", "")]?.path ?? []
+                ).map((level) => (
+                  <li key={level}>{level}</li>
+                ))}
               </ol>
             </div>
             <div className="hierarchy-toolbar">
@@ -519,7 +647,7 @@ export function Pipeline({
           />
         </div>
       ) : null}
-      {!stage && params.has("node") ? (
+      {!stage && explorerOpen && params.has("node") ? (
         <NodeInspector
           stages={stages}
           selectedId={selectedId}
@@ -818,13 +946,26 @@ function NodeInspector({
           <span className="eyebrow">{label(node.kind)} / READ ONLY</span>
           {node.kind !== "stage" ? (
             <nav className="node-location" aria-label="Selected work location">
-              <button className="text-link" onClick={() => {
-                select(params.get("stage") ?? "stage:history");
-                focusHierarchy();
-              }}>Back to branch</button>
-              {node.relations?.filter((relation) => relation.label === "Parent").map((parent) => (
-                <button key={parent.id} className="text-link" onClick={() => select(parent.id)}>↑ {label(parent.kind)}</button>
-              ))}
+              <button
+                className="text-link"
+                onClick={() => {
+                  select(params.get("stage") ?? "stage:history");
+                  focusHierarchy();
+                }}
+              >
+                Back to branch
+              </button>
+              {node.relations
+                ?.filter((relation) => relation.label === "Parent")
+                .map((parent) => (
+                  <button
+                    key={parent.id}
+                    className="text-link"
+                    onClick={() => select(parent.id)}
+                  >
+                    ↑ {label(parent.kind)}
+                  </button>
+                ))}
               <span>{label(node.kind)}</span>
             </nav>
           ) : null}
