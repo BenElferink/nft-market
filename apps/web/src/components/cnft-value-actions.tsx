@@ -9,18 +9,19 @@ import { walletSessionKey } from "@/lib/wallet-session-key";
 import { useMarketOrderWallet } from "@/lib/use-market-order-wallet";
 import { NativeAssets } from "./native-assets";
 import { CnftReceiveSelection, cnftReceiveSelectionReady } from "./cnft-receive-selection";
-import { CnftActivityRedemptionActions } from "./cnft-activity-redemption-actions";
 import { CnftDirectCloseActions } from "./cnft-direct-close-actions";
 import { TxConfirmDrawer } from "./tx-confirm-drawer";
 import { useWalletSession } from "./wallet-session";
 import { useTradingUnavailable } from "./trading-status";
 
 export function isCnftValueOrder(order: Listing | Offer): boolean {
-  return !!order.marketOrder && ["cnft-v1","cnft-v2","cnft-v3-direct","cnft-v3-exchanger"].includes(order.marketProfile??"");
+  // Keep Exchanger records out of generic buy/offer controls, even without a manifest.
+  return order.marketProfile === "cnft-v3-exchanger" ||
+    !!order.marketOrder && ["cnft-v1","cnft-v2","cnft-v3-direct"].includes(order.marketProfile??"");
 }
 export function CnftValueActions({ order }: {order:Listing|Offer}) {
   const session=useWalletSession(),scope=JSON.stringify([walletSessionKey(session),order.utxo,order.marketOrder]);
-  if ("offeror" in order && order.marketProfile === "cnft-v3-exchanger" && order.marketOrder) return <CnftActivityRedemptionActions key={scope} offer={order}/>;
+  if (order.marketProfile === "cnft-v3-exchanger") return null;
   return <ScopedCnftValueActions key={scope} order={order}/>;
 }
 function ScopedCnftValueActions({order}:{order:Listing|Offer}) {

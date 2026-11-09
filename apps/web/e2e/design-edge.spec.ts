@@ -190,8 +190,8 @@ test.describe("rare desks and overflow", () => {
     const brandBox = await brand.boundingBox();
     expect(navBox && brandBox).toBeTruthy();
     expect(navBox!.y).toBeGreaterThan(brandBox!.y);
-    await expect(nav.getByRole("link")).toHaveCount(5);
-    for (const [label, href] of [["Market", "/"], ["Collections", "/collections"], ["Redemptions", "/market/activity-redemption"], ["Favorites", "/favorites"], ["Fee benefits", "/discounts"]]) {
+    await expect(nav.getByRole("link")).toHaveCount(4);
+    for (const [label, href] of [["Market", "/"], ["Collections", "/collections"], ["Favorites", "/favorites"], ["Fee benefits", "/discounts"]]) {
       await expect(nav.getByRole("link", { name: label, exact: true })).toHaveAttribute("href", href);
     }
   });
