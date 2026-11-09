@@ -82,7 +82,9 @@ The provider process and session close before a final independent Ogmios proof.
 On one new sequential admitted socket, the broker verifies network identity and
 the exact final retained ordinary candidate with `findIntersection`, then
 validates that response's complete head point. The final request/admission step
-has an eight-second deadline, shortened by the caller; existing admission
+allows the configured SQL queue wait plus one session hold (20 seconds by default,
+at most 23). The granted lease still limits dialing and proof together to at most
+eight seconds, shortened by the caller; existing admission
 cleanup uses separate bounded cleanup contexts and must succeed. The socket
 closes before waiting for SQL. Only the authenticated contiguous prefix at least
 2160 slots behind this independent head can publish. An observed canonical

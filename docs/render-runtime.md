@@ -86,8 +86,10 @@ to start a service. Switching back to standby stops provider-dependent service
 and ingestion after the prior revision drains; it does not prove remote session
 retirement or undo previously committed projections.
 
-Continuous workers retain their existing startup network proof and its
-eight-second attempt deadline. A typed shared-admission deferral keeps the
+Continuous workers retain their existing startup network proof. Its outer bound
+allows one configured SQL queue wait plus one session hold (20 seconds by default,
+at most 23); actual dialing/proof remains subject to the at-most-eight-second
+granted lease and any shorter caller deadline. A typed shared-admission deferral keeps the
 process, SQL observer and metrics publisher alive while that pipeline waits at
 least thirty seconds, or its longer bounded admission delay, before retrying.
 Queues and readiness remain gated on successful proof. Wrong-network,

@@ -288,7 +288,9 @@ type Session struct {
 	id        int
 }
 
-func (c *Client) Connect(ctx context.Context) (*Session, error) {
+func (c *Client) Connect(ctx context.Context) (_ *Session, resultErr error) {
+	diagnostic := connectionDiagnostic{started: time.Now(), class: admissionClass(ctx)}
+	defer func() { diagnostic.report(resultErr) }()
 	if c.Remote != nil {
 		return nil, ErrRemoteOperation
 	}
@@ -306,6 +308,7 @@ func (c *Client) Connect(ctx context.Context) (*Session, error) {
 		return nil, err
 	}
 	if lease != nil {
+		diagnostic.token = lease.request.Token
 		previous := release
 		release = func() { previous(); lease.Close() }
 		ctx = lease.Context()
@@ -367,7 +370,19 @@ func (c *Client) Connect(ctx context.Context) (*Session, error) {
 			return nil, err
 		}
 	}
+	diagnostic.phase = "dial"
+	diagnostic.dialStarted = time.Now()
+	if deadline, ok := ctx.Deadline(); ok {
+		diagnostic.bounded = true
+		diagnostic.remaining = time.Until(deadline)
+	}
 	s, response, e := websocket.Dial(ctx, WSURL(c.Config.OgmiosURL), &websocket.DialOptions{HTTPHeader: h, HTTPClient: c.HTTP})
+	diagnostic.dialDuration = time.Since(diagnostic.dialStarted)
+	diagnostic.cause = e
+	diagnostic.upgraded = e == nil
+	if response != nil {
+		diagnostic.status = response.StatusCode
+	}
 	socket = s
 	if dialDone != nil {
 		close(dialDone)
@@ -398,11 +413,13 @@ func (c *Client) Connect(ctx context.Context) (*Session, error) {
 	s.SetReadLimit(8000000)
 	session := &Session{Socket: s, client: c, release: release, lease: lease}
 	if lease != nil {
+		diagnostic.phase = "ownership_check"
 		if err := lease.Check(ctx); err != nil {
 			session.Close()
 			return nil, err
 		}
 		if lease.recovering {
+			diagnostic.phase = "recovery_proof"
 			// Prove the selected network on this candidate's own socket. Calling
 			// Client.Verify/RPC here would request a second scarce connection.
 			var genesis struct {
@@ -418,9 +435,11 @@ func (c *Client) Connect(ctx context.Context) (*Session, error) {
 					kind = "transport"
 				}
 				failure := lease.failed(kind, err)
+				diagnostic.cause = err
 				session.Close()
 				return nil, failure
 			}
+			diagnostic.phase = "recovery_ready"
 			if err = lease.Check(ctx); err == nil {
 				err = lease.outcome("ready")
 			}
@@ -429,6 +448,7 @@ func (c *Client) Connect(ctx context.Context) (*Session, error) {
 				return nil, err
 			}
 		}
+		diagnostic.phase = "establish"
 		if err := lease.establishedSession(); err != nil {
 			session.Close()
 			return nil, err
