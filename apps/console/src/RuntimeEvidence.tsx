@@ -5,66 +5,21 @@ import { ProviderRecovery } from "./ProviderRecovery";
 
 type Runtime = ResponseFor<"/api/v1/runtime">;
 type RuntimeSource = Runtime["sources"][string];
-type View = "infrastructure" | "database" | "indexers" | "sources";
+type View = "indexers" | "providers";
 const titles: Record<string, string> = {
   workers: "Broker process samples",
   provider: "Provider admission",
   providerRecovery: "Automatic Ogmios recovery",
   archive: "Evidence archive",
-  activation: "Trading activation boundary",
-  renderPlatform: "Render platform evidence",
-  renderRecovery: "Render recovery evidence",
 };
 const renderViews: Record<View, string[]> = {
-  infrastructure: ["workers", "activation", "renderPlatform"],
-  database: ["renderRecovery", "archive"],
-  indexers: [
-    "activation",
-    "workers",
-    "provider",
-    "providerRecovery",
-    "archive",
-  ],
-  sources: [
-    "activation",
-    "renderPlatform",
-    "renderRecovery",
-    "workers",
-    "provider",
-    "providerRecovery",
-    "archive",
-  ],
+  indexers: ["workers", "archive"],
+  providers: ["provider", "providerRecovery"],
 };
 function SourceData({ name, source }: { name: string; source: RuntimeSource }) {
   const value = source.data;
   if (name === "providerRecovery") return <ProviderRecovery value={value} />;
   const data = record(value);
-  if (name === "activation")
-    return (
-      <>
-        <DataContent
-          data={{
-            consoleActivationSetting:
-              data.consoleMarketIsLive === false
-                ? "Disabled"
-                : data.consoleMarketIsLive === true
-                  ? "Enabled"
-                  : "Unknown",
-            operatorActivationControls: "Unavailable in this console",
-            apiEnforcement: "Unknown",
-            brokerEnforcement: "Unknown",
-            authorizerEnforcement: "Unknown",
-          }}
-        />
-        <p className="note">
-          The console setting defaults to disabled. It does not prove the
-          deployed API, broker or authorizer settings. Each service enforces
-          activation independently; signing, submission and registry actions
-          require separate authorization.
-        </p>
-      </>
-    );
-
   if (name === "workers") {
     const workers = rows(data.items).map((row) => {
       const metrics = record(row.data);
@@ -140,6 +95,8 @@ function SourceData({ name, source }: { name: string; source: RuntimeSource }) {
             "provider",
             "requests_admitted",
             "requests_rejected",
+            "sessions_admitted",
+            "sessions_rejected",
             "active_sessions",
             "waiting_sessions",
             "blocked_expired_sessions",
@@ -187,38 +144,19 @@ export function RuntimeEvidence({
   const names = renderViews[view];
   return (
     <div className="runtime-evidence">
-      {view === "infrastructure" || view === "sources" ? (
-        <Panel
-          title="Render runtime evidence"
-          extra={<span className="chip">SQL only</span>}
-        >
-          <p className="note">
-            The private broker collects SQL observations independently of
-            visitors. This console has no platform management access; native
-            configuration, backups and recovery remain unknown until separately
-            verified.
-          </p>
-          {error ? <Notice alert>{error}</Notice> : null}
-        </Panel>
-      ) : null}
-      {error && view !== "infrastructure" && view !== "sources" ? (
-        <Notice alert>{error}</Notice>
-      ) : null}
+      {error ? <Notice alert>{error}</Notice> : null}
       {names.map((name) => {
         const source = data.sources[name];
         if (!source)
-          return name === "providerRecovery" ? (
+          return (
             <Panel
               key={name}
               title={titles[name]}
               extra={<Badge status="unknown" />}
             >
-              <p className="empty">
-                Recovery evidence has not been collected by this runtime. Values
-                remain unknown.
-              </p>
+              <p className="empty">{name === "providerRecovery" ? "Recovery evidence has not been collected by this runtime." : "This source has not been collected by this runtime."} Values remain unknown.</p>
             </Panel>
-          ) : null;
+          );
         return (
           <Panel
             key={name}

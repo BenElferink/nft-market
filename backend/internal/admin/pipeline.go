@@ -336,6 +336,9 @@ func ReadPipelineChildren(ctx context.Context, db *store.DB, parent, cursor, sta
 		rows.Close()
 		return enrichPipelinePolicies(ctx, tx, out.Items)
 	})
+	if err == nil {
+		err = enrichHistoryProgress(ctx, db, out.Items)
+	}
 	return out, err
 }
 func ReadPipelineDetail(ctx context.Context, db *store.DB, rawID string) (PipelineNode, error) {
@@ -388,6 +391,11 @@ func ReadPipelineDetail(ctx context.Context, db *store.DB, rawID string) (Pipeli
 		result = nodes[0]
 		return nil
 	})
+	if err == nil {
+		nodes := []PipelineNode{result}
+		err = enrichHistoryProgress(ctx, db, nodes)
+		result = nodes[0]
+	}
 	return result, err
 }
 func pipelineMetric(m map[string]*float64, key string, value any) {
@@ -436,6 +444,8 @@ func buildPipelineTopology(data map[string]any, summary map[string]map[string]*f
 			pipelineMetric(node.Metrics, "stableTargetSlot", data["stableTargetSlot"])
 			pipelineMetric(node.Metrics, "lagSlots", data["historyLagSlots"])
 			node.Details["tipStatus"] = data["tipStatus"]
+			node.Details["tipReason"] = data["tipReason"]
+			node.Details["tipObservedAt"] = data["tipObservedAt"]
 		case "repair":
 			r := first("repair")
 			node.State = "unknown"

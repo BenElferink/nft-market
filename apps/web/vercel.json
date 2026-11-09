@@ -54,7 +54,8 @@
       "codex/nft-203-timed-broker": false,
       "codex/nft-203-provider-config": false,
       "codex/nft-203-finite-replay-tooling": false,
-      "codex/nft-359-render-console-ui": false
+      "codex/nft-359-render-console-ui": false,
+      "codex/nft-360-console-data-gaps": false
     }
   },
   "ignoreCommand": "node --test ../../scripts/vercel-source-only.test.mjs && node ../../scripts/vercel-source-only.mjs",

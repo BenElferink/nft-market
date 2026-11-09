@@ -63,6 +63,7 @@ func (e *Engine) pullChainSourceBounded(ctx context.Context, cp provider.Checkpo
 	if err != nil {
 		return historyPull{}, nil, err
 	}
+	e.WorkerStatus.observeChainTip(tip)
 	return pull, s, nil
 }
 

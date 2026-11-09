@@ -158,23 +158,6 @@ describe("bounded history", () => {
   });
 });
 describe("navigation and source screens", () => {
-  it("shows source records from the actual sources response wrapper", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () =>
-        json({
-          data: {
-            sources: [
-              { section: "exporter", ...observation(null, "unsupported") },
-            ],
-          },
-        }),
-      ),
-    );
-    wrap(<Screen name="sources" />, "/sources");
-    expect(await screen.findByText("Unsupported")).toBeInTheDocument();
-    expect(screen.getByText("exporter")).toBeInTheDocument();
-  });
   it("keeps Failures pipeline-only and links the operator guide without loading Kubernetes", async () => {
     const fetcher = vi.fn(async () => json({}, 503));
     vi.stubGlobal("fetch", fetcher);
@@ -232,61 +215,7 @@ describe("navigation and source screens", () => {
     fireEvent.click(screen.getByRole("button", { name: "First failure page" }));
     expect(await screen.findByText("queue_parked")).toBeInTheDocument();
   });
-  it("shows actual retained history separately from the seven-day retention target", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () =>
-        json({
-          data: {
-            sources: [
-              {
-                section: "pipeline",
-                ...observation(null),
-                historyCoverage: {
-                  status: "available",
-                  oldestAt: "2026-10-18T10:00:00Z",
-                  newestAt: "2026-10-18T11:00:00Z",
-                  points: 61,
-                  retentionSeconds: 604800,
-                  cadenceSeconds: 60,
-                },
-              },
-              {
-                section: "exporter",
-                ...observation(null, "unsupported"),
-                historyCoverage: {
-                  status: "available",
-                  oldestAt: null,
-                  newestAt: null,
-                  points: 0,
-                  retentionSeconds: 604800,
-                  cadenceSeconds: 60,
-                },
-              },
-            ],
-          },
-        }),
-      ),
-    );
-    wrap(<Screen name="sources" />, "/sources");
-    expect(
-      await screen.findByRole("heading", {
-        name: "History coverage / retained samples",
-      }),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByText("1h 0m between oldest and newest"),
-    ).toBeInTheDocument();
-    expect(screen.getAllByText("7 days")).toHaveLength(2);
-    expect(screen.getByText("61")).toBeInTheDocument();
-    expect(screen.getByText("0")).toBeInTheDocument();
-    expect(screen.getByText("History has not accumulated")).toBeInTheDocument();
-    expect(
-      screen.getByText(
-        /retention target does not guarantee a complete history/,
-      ),
-    ).toBeInTheDocument();
-  });
+
 });
 describe("private session", () => {
   it("uses same-origin cookies, blocks rapid attempts after 429, and stores no password", async () => {

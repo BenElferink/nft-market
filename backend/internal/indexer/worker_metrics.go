@@ -39,6 +39,13 @@ type WorkerMetrics struct {
 	SourceLease       WorkerLeaseMetrics   `json:"sourceLease"`
 	Queues            []queue.Metrics      `json:"queues"`
 	Archive           WorkerArchiveMetrics `json:"archive"`
+	ChainTip          *WorkerChainTip      `json:"chainTip,omitempty"`
+}
+
+type WorkerChainTip struct {
+	Slot       int64     `json:"slot"`
+	BlockHash  string    `json:"blockHash"`
+	ObservedAt time.Time `json:"observedAt"`
 }
 
 type cpuSample struct {
@@ -66,6 +73,7 @@ func sampleCPU(previous *cpuSample) (*float64, error) {
 
 func collectWorkerMetrics(ctx context.Context, e *Engine, status *WorkerStatus, cpu *cpuSample) (WorkerMetrics, error) {
 	m := WorkerMetrics{SchemaVersion: 1, ProcessID: e.ProcessID, Network: e.Provider.Config.Public.Network, ObservedAt: time.Now().UTC(), ChainReady: status.chainReady.Load(), MarketReady: status.marketReady.Load(), Archive: status.archiveMetrics()}
+	m.ChainTip = status.chainTip.Load()
 	var err error
 	if m.CPUPercent, err = sampleCPU(cpu); err != nil {
 		return m, err

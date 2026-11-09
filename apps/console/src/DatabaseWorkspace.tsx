@@ -120,7 +120,7 @@ function EvidenceTable({
                     <button
                       className="cell-link"
                       onClick={() => select(row)}
-                      aria-label={`Inspect ${title === "Sessions" ? `session ${format(row.pid)}` : format(row.relname ?? row.indexrelname ?? row[key])}`}
+                      aria-label={`Inspect ${title === "Sessions" ? `session ${format(row.pid)}` : format((title === "Indexes" ? row.indexrelname : row.relname) ?? row[key])}`}
                     >
                       <Value value={row[key]} field={key} />
                       <ArrowUpRight size={12} aria-hidden="true" />
@@ -663,7 +663,7 @@ function Storage({
                 <h3>Related indexes</h3>
                 <DataTable
                   data={indexes.filter(
-                    (index) => index.tableKey === selected.key,
+                    (index) => index.tableKey === (selected.tableKey ?? selected.key),
                   )}
                   name="Indexes for selected relation"
                 />

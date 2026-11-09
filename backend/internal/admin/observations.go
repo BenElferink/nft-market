@@ -43,6 +43,11 @@ func ReadObservation(ctx context.Context, db *store.DB, section string) (Observa
 		o.Status = "stale"
 		o.Reason = "Collector sample is older than the freshness threshold"
 	}
+	if section == "pipeline" {
+		if err := refreshPipelineObservation(&o); err != nil {
+			return Observation{}, err
+		}
+	}
 	return o, nil
 }
 func ReadHistory(ctx context.Context, db *store.DB, span, entity string) (HistoryResponse, error) {

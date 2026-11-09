@@ -3,41 +3,23 @@ import path from "node:path";
 
 
 for (const width of [320, 768, 1440]) {
-  test(`Render runtime evidence and keyboard controls fit ${width}px`, async ({ page }) => {
+  test(`Provider evidence and keyboard controls fit ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 1000 });
     const nativeRequests: string[] = [];
     page.on("request", (request) => {
       if (request.url().includes("refresh=platform")) nativeRequests.push(request.url());
     });
     expect((await page.request.post("/__test/reset-login-budget")).status()).toBe(204);
-    await page.goto("/infrastructure");
+    expect((await page.request.post("/__test/recovery-state?state=observed")).status()).toBe(204);
+    await page.goto("/providers");
     await page.getByLabel("Owner password").fill("console-browser-only-password");
     await page.getByRole("button", { name: "Enter control room" }).click();
-    await expect(page.getByRole("heading", { name: "Render runtime evidence" })).toBeVisible();
-    await expect(page.getByRole("region", { name: "Broker process samples" })).toContainText(/stale/i);
-    await expect(page.getByRole("region", { name: "Trading activation boundary" })).toContainText("Disabled");
-    await expect(page.getByRole("region", { name: "Render platform evidence" })).toContainText("Values remain unknown");
-    await expect(page.getByRole("button", { name: "Collect platform evidence" })).toHaveCount(0);
-    const scroll = page.getByRole("region", { name: "Broker process observations table" });
-    await scroll.focus();
-    await expect(scroll).toBeFocused();
-    await page.keyboard.press("ArrowRight");
+    await expect(page.getByRole("heading", { name: "Providers", exact: true })).toBeVisible();
+    await expect(page.getByRole("table", { name: "Shared provider admission" })).toBeVisible();
+    await expect(page.getByRole("columnheader", { name: "Sessions admitted", exact: false })).toBeVisible();
+    await expect(page.getByRole("region", { name: "Render platform evidence" })).toHaveCount(0);
     expect(nativeRequests).toHaveLength(0);
-    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-
     const artifactDir = process.env.CONSOLE_REVIEW_ARTIFACT_DIR;
-    await page.evaluate(() => window.scrollTo(0, 0));
-    if (artifactDir) await page.screenshot({ path: path.join(artifactDir, `runtime-render-${width}.png`), fullPage: true });
-    await page.getByRole("link", { name: "Database", exact: true }).click();
-    await page.getByRole("tab", { name: "Durability", exact: true }).click();
-    await expect(page.getByRole("region", { name: "Render recovery evidence" })).toContainText("Values remain unknown");
-    await expect(page.getByRole("region", { name: "Evidence archive" })).toContainText("archive_operation_failed");
-    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-    if (artifactDir && width !== 768) await page.screenshot({ path: path.join(artifactDir, `runtime-database-${width}.png`), fullPage: true });
-
-    expect((await page.request.post("/__test/recovery-state?state=observed")).status()).toBe(204);
-    await page.goto("/indexers");
-    await page.getByText("Worker, provider, recovery & archive evidence", { exact: true }).click();
     const automatic = page.getByRole("region", { name: "Automatic Ogmios recovery" });
     await expect(automatic).toContainText("bounded automatic retries continue");
     await expect(automatic).toContainText("This sample is truncated");
@@ -54,7 +36,11 @@ for (const width of [320, 768, 1440]) {
     expect(await automatic.getByRole("button").count()).toBe(0);
     await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     if (artifactDir) await page.screenshot({ path: path.join(artifactDir, `runtime-recovery-${width}.png`), fullPage: true });
-    await page.getByRole("link", { name: "Sources", exact: true }).click();
+    await page.getByRole("link", { name: "Pipeline", exact: true }).click();
+    await page.getByText("Worker & archive diagnostics", { exact: true }).click();
+    await expect(page.getByRole("region", { name: "Broker process samples" })).toContainText(/stale/i);
+    await expect(page.getByRole("region", { name: "Evidence archive" })).toContainText("archive_operation_failed");
+    await page.getByRole("link", { name: "Providers", exact: true }).click();
     await expect(page.getByRole("region", { name: "Automatic Ogmios recovery" })).toContainText("Sampled Ogmios recovery summary");
     await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 
@@ -63,7 +49,7 @@ for (const width of [320, 768, 1440]) {
     expect(await runtime.text()).not.toContain("browser-private");
     await page.getByRole("button", { name: "Sign out" }).click();
     await expect(page.getByLabel("Owner password")).toBeVisible();
-    await expect(page.getByRole("heading", { name: "Render runtime evidence" })).toHaveCount(0);
+    await expect(page.getByRole("heading", { name: "Providers", exact: true })).toHaveCount(0);
     expect((await page.request.get("/api/v1/runtime?refresh=platform")).status()).toBe(401);
   });
 }
@@ -71,7 +57,7 @@ for (const width of [320, 768, 1440]) {
 test("recovery cache preserves empty, denied, malformed, old and stale states", async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 1000 });
   expect((await page.request.post("/__test/reset-login-budget")).status()).toBe(204);
-  await page.goto("/indexers");
+  await page.goto("/providers");
   await page.getByLabel("Owner password").fill("console-browser-only-password");
   await page.getByRole("button", { name: "Enter control room" }).click();
   await expect(page.getByRole("button", { name: "Sign out" })).toBeVisible();
@@ -86,7 +72,6 @@ test("recovery cache preserves empty, denied, malformed, old and stale states", 
   for (const [state, text, status] of cases) {
     expect((await page.request.post(`/__test/recovery-state?state=${state}`)).status()).toBe(204);
     await page.reload();
-    await page.getByText("Worker, provider, recovery & archive evidence", { exact: true }).click();
     const panel = page.getByRole("region", { name: "Automatic Ogmios recovery" });
     await expect(panel).toContainText(text);
     const response = await page.request.get("/api/v1/runtime");

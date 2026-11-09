@@ -23,6 +23,17 @@ function workspace(data: Record<string, unknown> = {}) {
 }
 
 describe("database destinations", () => {
+  it("selects an index by name and shows its table's sampled indexes", async () => {
+    workspace({ storage: { tables: [{ key: "catalogue.assets", relname: "assets" }], indexes: [
+      { key: "catalogue.assets_pkey", tableKey: "catalogue.assets", indexrelname: "assets_pkey", relname: "assets" },
+      { key: "catalogue.assets_policy", tableKey: "catalogue.assets", indexrelname: "assets_policy", relname: "assets" },
+    ] } });
+    fireEvent.click(screen.getByRole("button", { name: "Open Storage" }));
+    fireEvent.click(screen.getByRole("button", { name: "Inspect assets_pkey" }));
+    const related=within(screen.getByRole("table", { name: "Indexes for selected relation" }));
+    expect(related.getByText("assets_pkey")).toBeInTheDocument();
+    expect(related.getByText("assets_policy")).toBeInTheDocument();
+  });
   it("labels PostgreSQL 18 vacuum memory as bytes and item identifiers", () => {
     workspace({ capabilities: { status: "partial" }, maintenance: { status: "partial", reason: "Native progress visibility is incomplete", progressVersion: 18, vacuumProgress: [{ pid: 42, phase: "scanning heap", deadTupleBytes: 1024, maxDeadTupleBytes: 8192, deadItemIds: 64 }] } });
     fireEvent.click(screen.getByRole("button", { name: "Open Maintenance" }));
