@@ -40,13 +40,19 @@ func chainProofPoint(value any) (Point, bool) {
 // VerifyChainStability authenticates one uncommitted ordinary endpoint and the
 // independent node head on the same socket. Call only after closing the native
 // source; the returned head must never replace a FollowTip action's own Tip.
-// The request/admission budget is eight seconds, shortened by the caller.
+// SQL queue waiting has a separate budget from the at-most-eight-second granted
+// session. Both remain shortened by the caller; unadmitted I/O keeps an
+// eight-second total bound.
 // Checked admission cleanup has its own existing bounded cleanup contexts.
 func (c *Client) VerifyChainStability(ctx context.Context, point Point) (tip Point, err error) {
 	if point.Slot < 0 || !cardano.Hash.MatchString(point.Hash) || c.Config.Public.NetworkMagic == 0 {
 		return Point{}, ErrChainSourceEvidence
 	}
-	ctx, cancel := context.WithTimeout(WithAdmissionClass(ctx, AdmissionIngestion), 8*time.Second)
+	budget, err := c.nativeProofTimeout()
+	if err != nil {
+		return Point{}, stabilityUnavailable(err)
+	}
+	ctx, cancel := context.WithTimeout(WithAdmissionClass(ctx, AdmissionIngestion), budget)
 	defer cancel()
 	if ctx.Err() != nil {
 		return Point{}, stabilityUnavailable(ctx.Err())

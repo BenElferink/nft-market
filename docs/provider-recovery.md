@@ -41,6 +41,22 @@ SQL records that candidate as abandoned. Cancellation or lease loss during the
 same-socket identity proof remains a transient failure, while a rejected or
 invalid identity still escalates as a protocol failure.
 
+Native startup and candidate-stability proofs allow the configured SQL queue wait
+plus one session hold (20 seconds by default, at most 23 seconds). The granted
+session still bounds dialing and proof together to at most eight seconds, and a
+shorter caller deadline wins. Waiting for another owner must not consume the
+new owner's entire proof budget. Without SQL admission, the existing total
+eight-second request bound remains.
+
+Failed connection attempts emit a `provider connection failed` diagnostic with
+fixed phase/category, work class, SQL lease token, HTTP status, upgrade result and
+local timings. `remaining_at_dial_ms` records the effective context budget before
+dialing; `before_dial_ms` includes SQL and local waiting. `total_ms` includes
+bounded cleanup. No raw error, endpoint, key, header or response body is logged.
+Match the token to the recovery attempt to distinguish a dial failure from a
+post-upgrade ownership or identity-proof failure. A `transport` SQL outcome alone
+does not establish whether the cause was provider failure or caller cancellation.
+
 The ordinary failure delay is one/two/four seconds, increasing to a five-minute
 cap. HTTP429 keeps at least the shared thirty-second cooldown. Eight attempts,
 authentication or protocol failure makes escalation visible; automatic attempts
