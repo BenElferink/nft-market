@@ -218,19 +218,20 @@ func (c *Client) AcquireAdmission(ctx context.Context, name string) (func(), err
 }
 
 type AdmissionLease struct {
-	client          *Client
-	request         store.ProviderSessionRequest
-	deadline        time.Time
-	ctx             context.Context
-	cancel          context.CancelFunc
-	once            sync.Once
-	closeMu         sync.Mutex
-	closeTransport  func() error
-	closed          bool
-	closeErr        error
-	recovering      bool
-	established     bool
-	failureRecorded bool
+	client           *Client
+	request          store.ProviderSessionRequest
+	deadline         time.Time
+	ctx              context.Context
+	cancel           context.CancelFunc
+	once             sync.Once
+	closeMu          sync.Mutex
+	closeTransport   func() error
+	closed           bool
+	closeErr         error
+	transportStarted bool
+	recovering       bool
+	established      bool
+	failureRecorded  bool
 }
 
 // AcquireProviderSession admits one locally fenced candidate per port. Ogmios
@@ -326,6 +327,20 @@ func (l *AdmissionLease) Deadline() time.Time {
 	return l.deadline
 }
 
+// beginTransport binds cleanup and reserves the dial under the same lock as
+// Close. Cancellation while waiting locally must not fabricate a failed remote
+// session, and an already closed lease must never start a new transport.
+func (l *AdmissionLease) beginTransport(closeTransport func() error) error {
+	l.closeMu.Lock()
+	defer l.closeMu.Unlock()
+	if l.closed || l.ctx.Err() != nil || !time.Now().Before(l.deadline) {
+		return ErrAdmissionLeaseLost
+	}
+	l.transportStarted = true
+	l.closeTransport = closeTransport
+	return nil
+}
+
 // OnExpire is for an infallible close callback. Bind it before upstream I/O;
 // use OnExpireChecked when physical termination can fail. It runs before the SQL slot is released.
 func (l *AdmissionLease) OnExpire(closeTransport func()) {
@@ -346,6 +361,7 @@ func (l *AdmissionLease) OnExpireChecked(closeTransport func() error) {
 		return
 	}
 	l.closeTransport = closeTransport
+	l.transportStarted = true
 	l.closeMu.Unlock()
 }
 func (l *AdmissionLease) Check(ctx context.Context) error {
@@ -492,7 +508,7 @@ func (l *AdmissionLease) Close() error {
 			}
 		}
 		l.closeMu.Lock()
-		unfinished := !l.established && !l.failureRecorded
+		unfinished := l.transportStarted && !l.established && !l.failureRecorded
 		l.closeMu.Unlock()
 		if unfinished {
 			// Expiry can race a dial/proof failure. Persist the dependency failure
@@ -504,6 +520,9 @@ func (l *AdmissionLease) Close() error {
 				return
 			}
 		}
+		// A never-dialed healthy owner can release normally. If this was already
+		// a recovery reservation, SQL still records abandonment and retains its
+		// replacement charge and unresolved fence.
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
 		_, e := l.client.Admission.ProviderSession(ctx, "release", l.request)

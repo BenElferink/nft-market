@@ -32,6 +32,15 @@ empty-slot retry. New admission is atomic under the port row lock; stale outcome
 releases cannot change a successor. Compatibility wrappers also prevent older
 clients/manual confirmation from clearing an open automatic episode.
 
+Cancellation before an Ogmios dial begins releases an ordinary reservation
+without inventing a transport failure. A dial starts only after its cleanup is
+bound atomically to a still-usable lease. Once dialing begins, cancellation and
+uncertain closure retain conservative recovery tracking. A replacement already
+reserved for an open episode remains charged even if canceled before dialing;
+SQL records that candidate as abandoned. Cancellation or lease loss during the
+same-socket identity proof remains a transient failure, while a rejected or
+invalid identity still escalates as a protocol failure.
+
 The ordinary failure delay is one/two/four seconds, increasing to a five-minute
 cap. HTTP429 keeps at least the shared thirty-second cooldown. Eight attempts,
 authentication or protocol failure makes escalation visible; automatic attempts
