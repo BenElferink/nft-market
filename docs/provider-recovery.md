@@ -59,14 +59,14 @@ The collector can read these fixed metrics without opening a provider session.
 `physicalClosureProved=false` and `billingKnown=false` mean those claims have not
 been established. They do not establish a physical outage or zero cost.
 
-On the fresh baseline, the owner console's Sources and Pipeline evidence views
+On the fresh baseline, the owner console's Providers workspace
 expose a sanitized collector-cached recovery summary, episode states, recent
 fixed outcomes and retry deadlines. An observed empty sample, stale history and
 unavailable evidence remain separate. Escalation continues automatic retries;
 the console cannot release sessions, reset backoff or retry a job manually.
-The collector alone executes the bounded helper; the web role reads stored
-observations and has no direct recovery-table or helper permission. See
-[console recovery evidence](console.md#automatic-provider-recovery) for sample
+The collector executes the bounded helper; the console request path reads stored
+observations and has no direct recovery-table access. See
+[console recovery evidence](console.md#pipeline-and-provider-workspaces) for sample
 limits, clocks and rollout requirements. The owner bootstrap installs these
 functions and indexes with the fresh baseline; runtime admission verifies its
 identity and checksum before the collector starts.

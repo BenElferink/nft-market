@@ -3,12 +3,17 @@ package indexer
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/benelferink/nft-market/backend/internal/config"
 	"github.com/benelferink/nft-market/backend/internal/provider"
@@ -75,6 +80,7 @@ func TestNativeRunRefusesWrongNetworkConfigAndCancellationBeforeQueue(t *testing
 				}))
 				defer server.Close()
 				e := startupEngineFixture(t, server.URL)
+				e.continuousWorker = true
 				ctx, cancel := context.WithCancel(context.Background())
 				defer cancel()
 				if mode == "unqualified" {
@@ -93,5 +99,72 @@ func TestNativeRunRefusesWrongNetworkConfigAndCancellationBeforeQueue(t *testing
 				}
 			})
 		}
+	}
+}
+
+func TestContinuousStartupWaitsForCapacityThenProvesNetwork(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		e := startupEngineFixture(t, "http://127.0.0.1:18189")
+		e.continuousWorker = true
+		calls := 0
+		e.Provider.HTTP.Transport = mockUpstreams(func(r *http.Request) (*http.Response, error) {
+			calls++
+			if calls < 3 {
+				return &http.Response{StatusCode: 429, Body: io.NopCloser(strings.NewReader(""))}, nil
+			}
+			return upstreamJSON(store.Document{"result": store.Document{"networkMagic": 764824073}}), nil
+		})
+		started := time.Now()
+		if err := e.awaitStartup(context.Background()); err != nil || calls != 3 || time.Since(started) != time.Minute {
+			t.Fatal("startup did not wait between admitted proof attempts", err, calls, time.Since(started))
+		}
+	})
+}
+
+func TestContinuousRunCapacityWaitCancelsBeforeQueueOrReadiness(t *testing.T) {
+	for _, pipeline := range []string{"chain", "market"} {
+		t.Run(pipeline, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				e := startupEngineFixture(t, "http://127.0.0.1:18189")
+				e.continuousWorker = true
+				e.WorkerStatus = &WorkerStatus{}
+				calls := 0
+				e.Provider.HTTP.Transport = mockUpstreams(func(r *http.Request) (*http.Response, error) {
+					calls++
+					return &http.Response{StatusCode: 429, Body: io.NopCloser(strings.NewReader(""))}, nil
+				})
+				ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+				defer cancel()
+				started := time.Now()
+				// An attempted Kick would panic: DB/Queue deliberately have no pool.
+				err := e.Run(ctx, pipeline)
+				if err != nil || calls != 1 || time.Since(started) != 10*time.Second || e.WorkerStatus.chainReady.Load() || e.WorkerStatus.marketReady.Load() {
+					t.Fatal("capacity wait started queues, became ready or ignored cancellation", err, calls, time.Since(started))
+				}
+			})
+		})
+	}
+}
+
+func TestStartupDoesNotRetryStandaloneCapacityOrFatalAuthorization(t *testing.T) {
+	for _, status := range []int{429, 401, 403} {
+		synctest.Test(t, func(t *testing.T) {
+			e := startupEngineFixture(t, "http://127.0.0.1:18189")
+			e.continuousWorker = status != 429
+			calls := 0
+			e.Provider.HTTP.Transport = mockUpstreams(func(r *http.Request) (*http.Response, error) {
+				calls++
+				return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(""))}, nil
+			})
+			started := time.Now()
+			err := e.awaitStartup(context.Background())
+			if err == nil || calls != 1 || time.Since(started) != 0 {
+				t.Fatal("one-shot/fatal startup retried", status, err, calls)
+			}
+			var capacity provider.AdmissionError
+			if errors.As(err, &capacity) != (status == 429) {
+				t.Fatal("startup error classification changed", err)
+			}
+		})
 	}
 }

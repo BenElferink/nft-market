@@ -85,6 +85,58 @@ func TestProviderRecoveryCachedStatesAndIndependentClocks(t *testing.T) {
 	}
 }
 
+func TestProviderRecoveryFirstAdmissionClockMayPrecedeEpisodeInsert(t *testing.T) {
+	for _, state := range []string{"connecting", "retrying", "resolved"} {
+		t.Run(state, func(t *testing.T) {
+			observation := recoveryFixture(t, state)
+			episode := &observation.Data.Episodes[0]
+			episode.Attempts, observation.Data.Summary[0].Attempts = "1", "1"
+			episode.RecentAttempts = episode.RecentAttempts[:1]
+			started := episode.CreatedAt.Add(-315 * time.Microsecond)
+			episode.RecentAttempts[0].StartedAt = started
+			if state == "connecting" {
+				episode.RecentAttempts[0].FinishedAt = nil
+				episode.RecentAttempts[0].Outcomes = []string{}
+				episode.LastFailureCode = nil
+			}
+			got := projectProviderRecoveryRuntime(recoveryParent(t, observation), nil)
+			if got.Status == "unavailable" {
+				t.Fatal("valid first admission clock discarded all recovery evidence", got)
+			}
+			var data providerRecoveryData
+			if err := json.Unmarshal(got.Data, &data); err != nil {
+				t.Fatal(err)
+			}
+			if !data.Episodes[0].CreatedAt.Equal(episode.CreatedAt) || !data.Episodes[0].RecentAttempts[0].StartedAt.Equal(started) {
+				t.Fatal("original producer clocks changed", data)
+			}
+		})
+	}
+	complete := recoveryFixture(t, "retrying")
+	complete.Data.Episodes[0].RecentAttempts[1].StartedAt = complete.Data.Episodes[0].CreatedAt.Add(-315 * time.Microsecond)
+	if got := projectProviderRecoveryRuntime(recoveryParent(t, complete), nil); got.Status != "partial" {
+		t.Fatal("complete history did not identify its oldest attempt", got)
+	}
+	for _, mode := range []string{"later-attempt", "truncated-first", "future-first"} {
+		observation := recoveryFixture(t, "retrying")
+		episode := &observation.Data.Episodes[0]
+		episode.RecentAttempts[0].StartedAt = episode.CreatedAt.Add(-time.Microsecond)
+		if mode == "truncated-first" {
+			episode.Attempts, observation.Data.Summary[0].Attempts = "3", "3"
+			episode.AttemptsTruncated, observation.Data.Truncated = recoveryBool(true), recoveryBool(true)
+			episode.RecentAttempts[0].StartedAt = episode.CreatedAt
+			episode.RecentAttempts[1].StartedAt = episode.CreatedAt.Add(-time.Microsecond)
+		}
+		if mode == "future-first" {
+			episode.RecentAttempts[0].StartedAt = episode.CreatedAt
+			episode.RecentAttempts[1].StartedAt = observation.CheckedAt.Add(2 * time.Minute)
+		}
+		if got := projectProviderRecoveryRuntime(recoveryParent(t, observation), nil); got.Status != "unavailable" {
+			t.Fatal(mode, "accepted incompatible attempt chronology", got)
+		}
+	}
+}
+
 func TestProviderRecoveryUnavailableNeverBecomesEmptyOrRefreshesClock(t *testing.T) {
 	for _, reason := range []string{"not-configured", "permission-denied", "query-failed", "invalid-evidence"} {
 		observation := providerRecoveryObservation{SchemaVersion: 1, Source: recoverySource, Status: "unavailable", ReasonCode: reason, CheckedAt: time.Now().UTC().Add(-time.Second)}

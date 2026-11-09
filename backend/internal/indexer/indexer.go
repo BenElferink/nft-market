@@ -117,6 +117,29 @@ func (e *Engine) verifyStartup(ctx context.Context) error {
 	return e.Provider.Verify(provider.WithAdmissionClass(ctx, provider.AdmissionStartup), e.ProofAddresses())
 }
 
+// Continuous workers must survive temporary shared admission contention during
+// a rolling deploy. Keep the existing proof and its per-attempt limits; wait
+// without marking readiness or starting queues until that proof succeeds.
+func (e *Engine) awaitStartup(ctx context.Context) error {
+	for ctx.Err() == nil {
+		err := e.verifyStartup(ctx)
+		if err == nil {
+			return nil
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		delay, retryable := provider.AdmissionRetryDelay(err)
+		if !e.continuousWorker || !retryable {
+			return err
+		}
+		if !pause(ctx, max(30*time.Second, delay)) {
+			return ctx.Err()
+		}
+	}
+	return ctx.Err()
+}
+
 func (e *Engine) Run(ctx context.Context, pipeline string) error {
 	if pipeline != "chain" && pipeline != "market" {
 		return errors.New("unknown pipeline")
@@ -137,7 +160,7 @@ func (e *Engine) Run(ctx context.Context, pipeline string) error {
 	if err := cardano.VerifyRelease(e.Provider.Config.Public.Release); err != nil {
 		return err
 	}
-	if err := e.verifyStartup(ctx); err != nil {
+	if err := e.awaitStartup(ctx); err != nil {
 		if ctx.Err() != nil {
 			return nil
 		}

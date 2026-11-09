@@ -86,6 +86,15 @@ to start a service. Switching back to standby stops provider-dependent service
 and ingestion after the prior revision drains; it does not prove remote session
 retirement or undo previously committed projections.
 
+Continuous workers retain their existing startup network proof and its
+eight-second attempt deadline. A typed shared-admission deferral keeps the
+process, SQL observer and metrics publisher alive while that pipeline waits at
+least thirty seconds, or its longer bounded admission delay, before retrying.
+Queues and readiness remain gated on successful proof. Wrong-network,
+authorization and configuration failures remain fatal; standalone worker runs
+retain one-shot startup. This adds no health probe, provider session limit or
+platform telemetry feature.
+
 ### Owner reads before ingestion
 
 `BROKER_MODE=requests` is an explicit non-ingesting broker composition. It starts
