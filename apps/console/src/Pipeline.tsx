@@ -1,13 +1,12 @@
 import { useId, type KeyboardEvent } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Link, useSearchParams } from "react-router";
+import { useSearchParams } from "react-router";
 import {
   ArrowDownRight,
   ArrowUpRight,
   ChevronDown,
   ChevronRight,
   CircleDot,
-  Layers3,
   Link2,
   Network,
   X,
@@ -221,36 +220,6 @@ function PolicyAssets({ node }: { node: Node }) {
     </section>
   );
 }
-function DatabaseHealth() {
-  const query = useQuery({
-    queryKey: ["screen", "database", ""],
-    queryFn: ({ signal }) => get("/api/v1/database", signal),
-    refetchInterval: 15_000,
-    refetchIntervalInBackground: false,
-  });
-  const observation = record(query.data);
-  const data = record(observation.data);
-  return (
-    <Link className="database-health" to="/database">
-      <span>
-        <Layers3 size={15} aria-hidden="true" /> Database
-      </span>
-      {query.isPending ? (
-        <small>Awaiting sample</small>
-      ) : query.isError ? (
-        <small className="status-unavailable">Source unavailable</small>
-      ) : (
-        <>
-          <Badge status={observation.status} />
-          <span>{format(data.connections)} sessions</span>
-          <span>{format(data.logicalBytes, "logicalBytes")}</span>
-          <small>Last success {age(observation.lastSuccessAt)}</small>
-        </>
-      )}
-      <ArrowUpRight size={13} aria-hidden="true" />
-    </Link>
-  );
-}
 export function Pipeline({
   observation,
   loading = false,
@@ -336,7 +305,14 @@ export function Pipeline({
   const historyLag = numeric(data.historyLagSlots);
   return (
     <div className="pipeline-workspace">
-      <DatabaseHealth />
+      <Panel title="Chain tip" extra={<Badge status={data.tipStatus} />}>
+        <div className="pipeline-tip">
+          <div><span className="eyebrow">{data.tipStatus === "ok" ? "Observed live slot" : "Last observed slot"}</span><strong>{format(data.tipSlot)}</strong></div>
+          <div><span className="eyebrow">Observed</span><span>{age(data.tipObservedAt)}</span></div>
+          <div><span className="eyebrow">Stability buffer</span><span>{format(data.stabilitySlots)} slots</span></div>
+        </div>
+        {data.tipReason ? <p className="note">{format(data.tipReason)}</p> : null}
+      </Panel>
       <div className="pipeline-vitals">
         <article>
           <span className="eyebrow">HISTORY / COVERED THROUGH</span>

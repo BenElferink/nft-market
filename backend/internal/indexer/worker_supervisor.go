@@ -28,12 +28,21 @@ func NewProcessID() (string, error) {
 }
 
 type WorkerStatus struct {
+	chainTip           atomic.Pointer[WorkerChainTip]
 	chainReady         atomic.Bool
 	marketReady        atomic.Bool
 	archiveEnabled     bool
 	archiveHealthy     atomic.Bool
 	archiveFailures    atomic.Uint64
 	archiveLastSuccess atomic.Int64
+}
+
+// Retain the independently authenticated node head, never a native replay
+// cursor. Publishing diagnostics must not open another provider connection.
+func (s *WorkerStatus) observeChainTip(tip provider.Point) {
+	if s != nil {
+		s.chainTip.Store(&WorkerChainTip{Slot: tip.Slot, BlockHash: tip.Hash, ObservedAt: time.Now().UTC()})
+	}
 }
 
 func (s *WorkerStatus) setReady(pipeline string, ready bool) {

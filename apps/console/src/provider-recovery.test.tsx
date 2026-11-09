@@ -24,12 +24,12 @@ function fixture(status: Runtime["sources"][string]["status"] = "partial"): Runt
     providerRecovery: { source: "postgresql-provider-recovery", status, sampledAt: at, checkedAt: at, reason: "Recovery needs attention; bounded automatic retries continue", data: recoveryData() },
   } };
 }
-function show(data = fixture(), view: "indexers" | "sources" = "indexers") {
+function show(data = fixture(), view: "providers" = "providers") {
   render(<MemoryRouter><RuntimeEvidence data={data} view={view} /></MemoryRouter>);
   return screen.getByRole("region", { name: "Automatic Ogmios recovery" });
 }
 describe("collector-backed automatic recovery evidence", () => {
-  it.each(["indexers", "sources"] as const)("shows retry, escalation, resolution and exact decimal counters in %s", (view) => {
+  it.each(["providers"] as const)("shows retry, escalation, resolution and exact decimal counters in %s", (view) => {
     const panel = show(fixture(), view);
     expect(panel).toHaveTextContent("Partial");
     expect(panel).toHaveTextContent("bounded automatic retries continue");

@@ -10,8 +10,6 @@ import { useQuery } from "@tanstack/react-query";
 import { NavLink, Navigate, Route, Routes, useLocation } from "react-router";
 import {
   Database,
-  LayoutDashboard,
-  Layers3,
   LockKeyhole,
   LogOut,
   PlugZap,
@@ -20,7 +18,7 @@ import {
   Workflow,
 } from "lucide-react";
 import { APIError, get, onSessionExpired, queryClient, request } from "./api";
-import { format, record, time } from "./format";
+import { record, time } from "./format";
 import { Notice } from "./components";
 const Screen = lazy(() =>
   import("./screens").then((module) => ({ default: module.Screen })),
@@ -28,81 +26,45 @@ const Screen = lazy(() =>
 
 const screens = [
   {
-    path: "/overview",
-    name: "overview",
-    title: "Overview",
-    description: "Progress & attention",
-    icon: LayoutDashboard,
-    primary: true,
-  },
-  {
     path: "/indexers",
     name: "indexers",
     title: "Pipeline",
-    description: "Chain → assets",
+    description: "History, catalog & market",
     icon: Workflow,
     primary: true,
   },
   {
-    path: "/database",
-    name: "database",
-    title: "Database",
-    description: "Queries & storage",
-    icon: Database,
+    path: "/providers",
+    name: "providers",
+    title: "Providers",
+    description: "Connections & recovery",
+    icon: PlugZap,
     primary: true,
   },
   {
     path: "/failures",
     name: "failures",
     title: "Failures",
-    description: "Stuck work",
+    description: "Unresolved work",
     icon: TriangleAlert,
     primary: true,
   },
   {
-    path: "/infrastructure",
-    name: "infrastructure",
-    title: "Render",
-    description: "Services & broker",
-    icon: Layers3,
-    primary: false,
-  },
-  {
-    path: "/sources",
-    name: "sources",
-    title: "Sources",
-    description: "Data freshness",
-    icon: PlugZap,
+    path: "/database",
+    name: "database",
+    title: "Database",
+    description: "SQL diagnostics",
+    icon: Database,
     primary: false,
   },
 ] as const;
-function LandingRedirect() {
+function Redirect({ to = "/indexers" }: { to?: string }) {
   const location = useLocation();
   return (
     <Navigate
-      to={{
-        pathname: "/overview",
-        search: location.search,
-        hash: location.hash,
-      }}
+      to={{ pathname: to, search: location.search, hash: location.hash }}
       replace
     />
-  );
-}
-function OverviewRoute() {
-  const location = useLocation();
-  const params = new URLSearchParams(location.search);
-  return params.has("stage") || params.has("node") ? (
-    <Navigate
-      to={{
-        pathname: "/indexers",
-        search: location.search,
-        hash: location.hash,
-      }}
-      replace
-    />
-  ) : (
-    <Screen name="overview" />
   );
 }
 function Brand() {
@@ -348,7 +310,7 @@ function Shell({
           <Brand />
           <div className="environment">
             <span className="dot" /> Owner observability
-            <small>Render · stored SQL evidence</small>
+            <small>Pipelines · providers</small>
           </div>
           <nav aria-label="Console sections">
             {screens.map(
@@ -402,18 +364,15 @@ function Shell({
             {signOutError ? <Notice alert>{signOutError}</Notice> : null}
             <Suspense fallback={<Notice>Loading console section…</Notice>}>
               <Routes>
-                <Route path="/" element={<LandingRedirect />} />
+                <Route path="/" element={<Redirect />} />
+                <Route path="/overview" element={<Redirect />} />
+                <Route path="/infrastructure" element={<Redirect />} />
+                <Route path="/sources" element={<Redirect to="/providers" />} />
                 {screens.map((screen) => (
                   <Route
                     key={screen.path}
                     path={screen.path}
-                    element={
-                      screen.name === "overview" ? (
-                        <OverviewRoute />
-                      ) : (
-                        <Screen name={screen.name} />
-                      )
-                    }
+                    element={<Screen name={screen.name} />}
                   />
                 ))}
                 <Route
@@ -433,9 +392,7 @@ function Shell({
                 <LockKeyhole size={11} aria-hidden="true" /> Read only owner
                 console
               </span>
-              <span>
-                Unknown data remains unknown · {format("SQL observations")}
-              </span>
+              <span>Stored observations · Read only</span>
             </footer>
           </main>
         </div>

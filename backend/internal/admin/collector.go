@@ -79,7 +79,7 @@ func historyAggregate(section string, data map[string]any) map[string]any {
 		for _, key := range []string{"stableTargetSlot", "stabilitySlots", "chainLagSlots", "historyLagSlots", "historyAcceptedSlot", "historyCoveredSlot"} {
 			out[key] = data[key]
 		}
-		if v := data["tipSlot"]; v != nil {
+		if v := data["tipSlot"]; v != nil && data["tipStatus"] == "ok" {
 			out["tipSlot"] = v
 		}
 		for _, v := range []struct{ source, target string }{{"cursors", "chainSlot"}, {"history", "historySlot"}} {

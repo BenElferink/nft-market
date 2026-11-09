@@ -35,6 +35,9 @@ func TestConsoleBrowserQA(t *testing.T) {
 	derivePipelineProgress(pipeline, &tip)
 	pipeline["tipSlot"] = tip
 	pipeline["tipStatus"] = "ok"
+	pipeline["tipSource"] = "worker-node-confirmation"
+	pipeline["tipBlockHash"] = strings.Repeat("e", 64)
+	pipeline["tipObservedAt"] = time.Now().UTC().Format(time.RFC3339Nano)
 	pipeline["tipReason"] = ""
 	summary := map[string]map[string]*float64{}
 	for _, node := range pipeline["topology"].(PipelineTopology).Stages {
@@ -85,6 +88,40 @@ func TestConsoleBrowserQA(t *testing.T) {
 	}
 	handler := service.Handler()
 	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/__test/tip-state" {
+			mode := r.URL.Query().Get("state")
+			if r.Method != "POST" || mode != "current" && mode != "stale" && mode != "unavailable" {
+				w.WriteHeader(400)
+				return
+			}
+			var raw []byte
+			if err := db.Pool.QueryRow(r.Context(), `SELECT data FROM console_observe.snapshots WHERE section='pipeline'`).Scan(&raw); err != nil {
+				w.WriteHeader(500)
+				return
+			}
+			var data map[string]any
+			if json.Unmarshal(raw, &data) != nil {
+				w.WriteHeader(500)
+				return
+			}
+			tip := int64(5000)
+			observed := time.Now().UTC()
+			if mode == "stale" {
+				observed = observed.Add(-3 * time.Minute)
+			}
+			data["tipSlot"], data["tipObservedAt"], data["tipBlockHash"], data["tipSource"], data["tipStatus"] = tip, observed.Format(time.RFC3339Nano), strings.Repeat("e", 64), "worker-node-confirmation", "ok"
+			derivePipelineProgress(data, &tip)
+			if mode == "unavailable" {
+				data["tipSlot"], data["tipObservedAt"], data["tipStatus"], data["tipReason"] = nil, nil, "unavailable", "No authenticated node head has been published by the current source worker."
+				derivePipelineProgress(data, nil)
+			}
+			if err := saveObservation(r.Context(), db, "pipeline", "local-browser-fixture", "ok", "", data); err != nil {
+				w.WriteHeader(500)
+				return
+			}
+			w.WriteHeader(204)
+			return
+		}
 		if r.URL.Path == "/__test/recovery-state" && service.Settings.RuntimePlatform == "render" {
 			if r.Method != "POST" {
 				w.WriteHeader(http.StatusMethodNotAllowed)

@@ -19,14 +19,14 @@ test("pending session and source reads recover from a session outage through key
     await sessionReady;
     await route.fulfill({ status: 503, json: { error: "local-session-outage" } });
   });
-  await page.route("**/api/v1/sources", async (route) => {
+  await page.route("**/api/v1/runtime", async (route) => {
     sourceReads++;
     await sourcesReady;
     await route.continue();
   });
 
   try {
-    await page.goto("/sources");
+    await page.goto("/providers");
     await expect(page.getByText("Checking your private session…", { exact: true })).toBeVisible();
     await expect(page.getByRole("navigation")).toHaveCount(0);
     await expect(page.getByLabel("Owner password")).toHaveCount(0);
@@ -53,25 +53,25 @@ test("pending session and source reads recover from a session outage through key
     await page.getByLabel("Owner password").fill("console-browser-only-password");
     await page.getByRole("button", { name: "Enter control room" }).click();
     await expect(page.getByRole("button", { name: "Sign out" })).toBeVisible();
-    await expect(page.getByRole("heading", { name: "Sources & coverage", exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Providers", exact: true })).toBeVisible();
     await expect(page.getByText("Loading source evidence…", { exact: true })).toBeVisible();
-    await expect(page.getByRole("table", { name: "Collection sources", exact: true })).toHaveCount(0);
+    await expect(page.getByRole("table", { name: "Shared provider admission", exact: true })).toHaveCount(0);
     expect(sourceReads).toBe(1);
 
     const loaded = page.waitForResponse((response) =>
-      new URL(response.url()).pathname === "/api/v1/sources" && response.status() === 200,
+      new URL(response.url()).pathname === "/api/v1/runtime" && response.status() === 200,
     );
     releaseSources();
     await loaded;
     await expect(page.getByText("Loading source evidence…", { exact: true })).toHaveCount(0);
-    await expect(page.getByRole("table", { name: "Collection sources", exact: true })).toContainText("local-browser-fixture");
+    await expect(page.getByRole("table", { name: "Shared provider admission", exact: true })).toContainText("ogmios");
     await expect(page.getByRole("alert")).toHaveCount(0);
-    expect(new URL(page.url()).pathname).toBe("/sources");
+    expect(new URL(page.url()).pathname).toBe("/providers");
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
 
     await page.getByRole("button", { name: "Sign out" }).click();
     await expect(page.getByLabel("Owner password")).toBeVisible();
-    await expect(page.getByRole("table", { name: "Collection sources", exact: true })).toHaveCount(0);
+    await expect(page.getByRole("table", { name: "Shared provider admission", exact: true })).toHaveCount(0);
     expect(await page.evaluate(() => ({ local: localStorage.length, session: sessionStorage.length }))).toEqual({ local: 0, session: 0 });
     expect(errors).toEqual([]);
   } finally {

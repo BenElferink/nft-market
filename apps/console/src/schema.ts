@@ -274,6 +274,10 @@ export interface components {
             historyAcceptedSlot: number | null;
             historyCoveredSlot: number | null;
             topology?: components["schemas"]["PipelineTopology"];
+            tipObservedAt?: string | null;
+            tipUnavailableAt?: string | null;
+            tipBlockHash?: string | null;
+            tipSource?: string;
         };
         PipelineObservation: {
             source: string;

@@ -5,7 +5,9 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"os"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/benelferink/nft-market/backend/internal/config"
 	"github.com/benelferink/nft-market/backend/internal/evidence"
@@ -55,11 +57,15 @@ func TestCapturedNativeCursorTipDoesNotEstablishStableCompletion(t *testing.T) {
 				stream := &recordingNativeStream{nativeFixtureStream: nativeFixtureStream{events: []provider.ChainEvent{
 					{Direction: provider.ChainForward, Block: &original, Tip: point},
 				}, terminal: provider.ErrChainSourceYield}}
-				e := &Engine{Provider: provider.New(config.Config{Public: config.Public{Network: "mainnet"}}), ChainSource: &recordingNativeSource{stream: stream}}
+				e := &Engine{Provider: provider.New(config.Config{Public: config.Public{Network: "mainnet"}}), ChainSource: &recordingNativeSource{stream: stream}, WorkerStatus: &WorkerStatus{}}
 				calls := installNativeStabilityPeer(t, e, point, stream)
 				pull, _, err := e.pullChainSource(context.Background(), cp, nil)
 				if err != nil || len(pull.blocks) != 1 || pull.blocks[0].Hash != fixture.hash || pull.atTip || !stream.closed || calls.Load() != 2 {
 					t.Fatal("authenticated stable candidate did not progress", pull, err, calls.Load())
+				}
+				observed := e.WorkerStatus.chainTip.Load()
+				if observed == nil || observed.Slot != point.Slot+StabilitySlots || observed.BlockHash != strings.Repeat("c", 64) || time.Since(observed.ObservedAt) > time.Second {
+					t.Fatal("diagnostics did not retain the independent current node head", observed)
 				}
 				if stream.events[0].Tip != point {
 					t.Fatal("source cursor was replaced by confirmation head")

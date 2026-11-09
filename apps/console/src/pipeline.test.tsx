@@ -11,6 +11,7 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { App } from "./App";
 import { queryClient } from "./api";
 import { Screen } from "./screens";
+import { Pipeline } from "./Pipeline";
 import { chartPoints, History } from "./history";
 import type { components } from "./schema";
 
@@ -367,13 +368,22 @@ describe("console navigation", () => {
         `/indexers?stage=stage%3Acatalog&node=${job.id}`,
       );
       const navigation = screen.getByRole("navigation", { name: "Console sections" });
-      expect(within(navigation).getAllByRole("link").map((link) => link.getAttribute("aria-label"))).toEqual(["Overview", "Pipeline", "Database", "Failures", "Render", "Sources"]);
+      expect(within(navigation).getAllByRole("link").map((link) => link.getAttribute("aria-label"))).toEqual(["Pipeline", "Providers", "Failures", "Database"]);
       expect(
-        screen.getByRole("link", { name: "Overview" }),
-      ).toBeInTheDocument();
+        screen.queryByRole("link", { name: "Overview" }),
+      ).not.toBeInTheDocument();
       expect(screen.queryByText("CPU / requested")).not.toBeInTheDocument();
     },
   );
+  it.each(["ok", "stale", "unavailable"])("shows the node head observation and reason for %s", async (status) => {
+    const observedAt="2026-11-09T07:00:00Z";
+    wrap(<Pipeline observation={observation({ ...pipeline, tipStatus: status, tipSlot: status === "unavailable" ? null : 5000, tipObservedAt: status === "unavailable" ? null : observedAt, tipReason: "Explicit node observation reason", stabilitySlots: 2160, stableTargetSlot: status === "ok" ? 2840 : null, historyLagSlots: status === "ok" ? 2650 : null })} />, "/indexers");
+    const tip=within(screen.getByRole("region", { name: "Chain tip" }));
+    expect(tip.getByText("Explicit node observation reason")).toBeInTheDocument();
+    expect(tip.getByText(status === "ok" ? "Observed live slot" : "Last observed slot")).toBeInTheDocument();
+    if(status !== "unavailable") expect(tip.getByText("5,000")).toBeInTheDocument();
+    else expect(tip.getByText("Unknown")).toBeInTheDocument();
+  });
   it("distinguishes observed empty queues from unavailable queue-state metrics", async () => {
     const zeroStages = stages.map((stage) => ({
       ...stage,

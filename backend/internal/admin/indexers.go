@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"time"
 
 	"github.com/benelferink/nft-market/backend/internal/indexer"
 	"github.com/benelferink/nft-market/backend/internal/store"
@@ -67,12 +66,7 @@ func collectPipeline(ctx context.Context, db *store.DB) (map[string]any, string,
 		return nil, "unavailable", "Database pipeline observation failed", err
 	}
 	defer func() { data["topology"] = buildPipelineTopology(data, topologySummary) }()
-	derivePipelineProgress(data, nil)
-	data["tipSlot"] = nil
-	data["tipObservedAt"] = nil
-	data["tipUnavailableAt"] = time.Now().UTC().Format(time.RFC3339Nano)
-	data["tipStatus"] = "unavailable"
-	data["tipReason"] = "Live tip is unavailable: the read-only collector does not open provider sessions."
+	collectPipelineTip(ctx, db, data)
 	metrics, metricsErr := db.ProviderAdmissionMetrics(ctx)
 	if metricsErr != nil {
 		data["providerAdmissionStatus"] = "unavailable"
@@ -82,7 +76,10 @@ func collectPipeline(ctx context.Context, db *store.DB) (map[string]any, string,
 		data["providerAdmissionStatus"] = "ok"
 	}
 	data["providerRecovery"] = collectProviderRecovery(ctx, db)
-	return data, "partial", "Database observed; live tip requires a fresh admitted worker observation", nil
+	if data["tipStatus"] == "ok" {
+		return data, "ok", "", nil
+	}
+	return data, "partial", "Stored indexing evidence is available; a fresh node head is unavailable", nil
 }
 
 // Acceptance and coverage are distinct: only covered_slot establishes the

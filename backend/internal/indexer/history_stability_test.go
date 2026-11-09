@@ -94,6 +94,7 @@ func TestNativeFinalProofFailureNeverFallsBackOrCommits(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			e := integrationEngine(t)
 			e.Provider.Config.HistorySource = "adder"
+			e.WorkerStatus = &WorkerStatus{}
 			o, b, _ := syntheticNativeFixture(t, false)
 			seedNativeCursor(t, e, b)
 			stream := &recordingNativeStream{nativeFixtureStream: nativeFixtureStream{events: []provider.ChainEvent{{Direction: provider.ChainForward, Block: &o, Tip: o.Point}}, terminal: provider.ErrChainSourceYield}}
@@ -102,6 +103,9 @@ func TestNativeFinalProofFailureNeverFallsBackOrCommits(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
 			err := e.Process(ctx, claimWork(t, e, Work{Kind: "chain-discover"}))
+			if e.WorkerStatus.chainTip.Load() != nil {
+				t.Fatal("failed proof published a live tip")
+			}
 			if err == nil || errors.Is(err, provider.ErrChainSourceUnavailable) || errors.Is(err, provider.ErrChainCheckpointContradiction) || len(stream.acks) != 0 || calls.Load() != 2 {
 				t.Fatal("unsafe final proof failure", err, len(stream.acks), calls.Load())
 			}

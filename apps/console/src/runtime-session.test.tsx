@@ -26,7 +26,7 @@ describe("SQL runtime session isolation", () => {
       return json({ source: "fixture", status: "ok", data: {} });
     });
     vi.stubGlobal("fetch", fetcher);
-    render(<QueryClientProvider client={queryClient}><MemoryRouter initialEntries={["/infrastructure"]}><App /></MemoryRouter></QueryClientProvider>);
+    render(<QueryClientProvider client={queryClient}><MemoryRouter initialEntries={["/providers"]}><App /></MemoryRouter></QueryClientProvider>);
     await screen.findByRole("button", { name: "Sign out" });
     await waitFor(() => expect(fetcher.mock.calls.some(([url]) => url === "/api/v1/runtime")).toBe(true), { timeout: 5000 });
     expect(screen.queryByRole("button", { name: /Collect platform/ })).not.toBeInTheDocument();

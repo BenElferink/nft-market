@@ -10,9 +10,7 @@ const routes = [
   ["Pipeline", "Pipeline"],
   ["Database", "Database & storage"],
   ["Failures", "Failures & evidence"],
-  ["Overview", "System overview"],
-  ["Render", "Render runtime"],
-  ["Sources", "Sources & coverage"],
+  ["Providers", "Providers"],
 ];
 for (const width of [320, 768, 1440])
   test(`pipeline workspace and database tabs fit ${width}px`, async ({

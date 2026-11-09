@@ -4,7 +4,6 @@ import { useSearchParams } from "react-router";
 import { ArrowUpRight, Search, X } from "lucide-react";
 import { get, request, type ResponseFor } from "./api";
 import {
-  Badge,
   DataContent,
   DataTable,
   DetailLink,
@@ -12,24 +11,16 @@ import {
   Notice,
   Panel,
 } from "./components";
-import { age, format, label, numeric, record, rows, time } from "./format";
+import { age, label, record } from "./format";
 import { Pipeline } from "./Pipeline";
 import { DatabaseWorkspace } from "./DatabaseWorkspace";
 import { RuntimeEvidence } from "./RuntimeEvidence";
-import { Overview, RenderLayout } from "./Overview";
 
 const definitions = {
-  overview: {
-    title: "System overview",
-    eyebrow: "RENDER / OPERATIONS",
-    description:
-      "Indexing progress, broker observations, and the work that needs attention.",
-  },
-  infrastructure: {
-    title: "Render runtime",
-    eyebrow: "RENDER / SERVICES",
-    description:
-      "Broker observations, activation boundaries, and native evidence gaps.",
+  providers: {
+    title: "Providers",
+    eyebrow: "CONNECTIONS / RECOVERY",
+    description: "Request admission, provider sessions and automatic recovery.",
   },
   indexers: {
     title: "Pipeline",
@@ -48,12 +39,6 @@ const definitions = {
     eyebrow: "ATTENTION / DIAGNOSIS",
     description: "Inspect unresolved work and its source evidence.",
   },
-  sources: {
-    title: "Sources & coverage",
-    eyebrow: "PROVENANCE / FRESHNESS",
-    description:
-      "Know what was collected, when it last succeeded, and where coverage ends.",
-  },
 } as const;
 type ScreenName = keyof typeof definitions;
 export function Screen({ name }: { name: ScreenName }) {
@@ -61,28 +46,18 @@ export function Screen({ name }: { name: ScreenName }) {
   const runtime = useQuery({
     queryKey: ["runtime"],
     queryFn: ({ signal }) => get("/api/v1/runtime", signal),
-    enabled:
-      name !== "failures" &&
-      (name !== "database" || params.get("tab") === "durability"),
+    enabled: name === "indexers" || name === "providers",
     refetchInterval: 15_000,
     refetchIntervalInBackground: false,
   });
   const filter = params.get("q") ?? "";
   const path =
-    name === "infrastructure"
-      ? "/api/v1/runtime"
-      : name === "overview"
-        ? "/api/v1/indexers"
-        : (`/api/v1/${name}` as const);
+    name === "providers" ? "/api/v1/runtime" : (`/api/v1/${name}` as const);
   const failureCursor =
     name === "failures" ? (params.get("failureCursor") ?? "") : "";
   const screenQuery = useQuery({
-    enabled: name !== "infrastructure",
-    queryKey: [
-      "screen",
-      name === "overview" ? "indexers" : name,
-      failureCursor,
-    ],
+    enabled: name !== "providers",
+    queryKey: ["screen", name, failureCursor],
     queryFn: ({ signal }) =>
       get(
         path,
@@ -97,12 +72,12 @@ export function Screen({ name }: { name: ScreenName }) {
     refetchInterval: name === "database" ? 60_000 : 15_000,
     refetchIntervalInBackground: false,
   });
-  const query = name === "infrastructure" ? runtime : screenQuery;
+  const query = name === "providers" ? runtime : screenQuery;
   const page = definitions[name];
   const response = record(query.data);
   const showDetails =
     params.has("detail") &&
-    (["failures", "sources"].includes(name) ||
+    (name === "failures" ||
       (name === "database" &&
         ["tables", "indexes", "sessions", "locks"].includes(
           params.get("detail") ?? "",
@@ -148,11 +123,10 @@ export function Screen({ name }: { name: ScreenName }) {
       {query.data ||
       name === "failures" ||
       name === "indexers" ||
-      name === "overview" ||
-      name === "infrastructure" ? (
+      name === "providers" ? (
         <>
           <div className="screen-toolbar">
-            {name === "overview" || name === "infrastructure" ? null : (
+            {name === "providers" ? null : (
               <label className="search">
                 <Search size={14} aria-hidden="true" />
                 <span className="sr-only">Filter {page.title}</span>
@@ -178,59 +152,25 @@ export function Screen({ name }: { name: ScreenName }) {
             }
           >
             <div className="screen-content">
-              {name === "infrastructure" ? (
+              {name === "indexers" ? (
                 <>
-                  <RenderLayout />
-                  <RuntimeEvidence data={runtime.data} view={name} />
-                </>
-              ) : null}
-              {name === "infrastructure" ? null : name === "overview" ? (
-                <Overview
-                  observation={response}
-                  runtime={runtime.data}
-                  runtimeError={runtime.error?.message}
-                  runtimeLoading={runtime.isPending}
-                />
-              ) : name === "indexers" ? (
-                <Pipeline observation={response} loading={query.isPending} />
-              ) : name === "database" ? (
-                <>
-                  <DatabaseWorkspace observation={response} filter={filter} />
-                  {params.get("tab") === "durability" ? (
+                  <Pipeline observation={response} loading={query.isPending} />
+                  <details className="runtime-details">
+                    <summary>Worker & archive diagnostics</summary>
                     <RuntimeEvidence
                       data={runtime.data}
-                      view="database"
+                      view="indexers"
                       error={runtime.error?.message}
                     />
-                  ) : null}
+                  </details>
                 </>
-              ) : name === "failures" ? (
-                <Failures observation={response} filter={filter} />
+              ) : name === "providers" ? (
+                <RuntimeEvidence data={runtime.data} view="providers" />
+              ) : name === "database" ? (
+                <DatabaseWorkspace observation={response} filter={filter} />
               ) : (
-                <Sources
-                  data={query.data}
-                  filter={filter}
-                  platform={runtime.data?.platform}
-                />
+                <Failures observation={response} filter={filter} />
               )}
-              {name === "indexers" ? (
-                <details className="runtime-details">
-                  <summary>
-                    Worker, provider, recovery & archive evidence
-                  </summary>
-                  <RuntimeEvidence
-                    data={runtime.data}
-                    view={name}
-                    error={runtime.error?.message}
-                  />
-                </details>
-              ) : name === "sources" ? (
-                <RuntimeEvidence
-                  data={runtime.data}
-                  view={name}
-                  error={runtime.error?.message}
-                />
-              ) : null}
             </div>
             {showDetails ? <DetailPanel /> : null}
           </div>
@@ -238,15 +178,6 @@ export function Screen({ name }: { name: ScreenName }) {
       ) : null}
     </>
   );
-}
-function duration(seconds: number | null) {
-  return seconds === null
-    ? "Unknown"
-    : seconds < 60
-      ? `${Math.floor(seconds)}s`
-      : seconds < 3600
-        ? `${Math.floor(seconds / 60)}m`
-        : `${Math.floor(seconds / 3600)}h ${Math.floor((seconds % 3600) / 60)}m`;
 }
 function Failures({
   observation,
@@ -322,162 +253,6 @@ function Failures({
             Open operator runbook <ArrowUpRight size={12} aria-hidden="true" />
           </a>
         </div>
-      </Panel>
-    </>
-  );
-}
-function Sources({
-  data,
-  filter,
-  platform,
-}: {
-  data: unknown;
-  filter: string;
-  platform?: "render";
-}) {
-  const root = record(data);
-  const payload = root.data;
-  const entries = Array.isArray(record(payload).sources)
-    ? record(payload).sources
-    : Array.isArray(payload)
-      ? payload
-      : Array.isArray(root.sources)
-        ? root.sources
-        : Array.isArray(data)
-          ? data
-          : Object.values(record(payload)).filter(
-              (value) => record(value).status,
-            );
-  return (
-    <>
-      <Panel title="Collection sources">
-        <DataTable
-          data={entries}
-          name="Collection sources"
-          filter={filter}
-          columns={[
-            "section",
-            "source",
-            "status",
-            "sampledAt",
-            "lastSuccessAt",
-            "intervalSeconds",
-            "reason",
-          ]}
-        />
-      </Panel>
-      <Panel title="History coverage / retained samples">
-        <p className="note">
-          Actual coverage is the oldest through newest retained sample for each
-          source. A retention target does not guarantee a complete history;
-          collection gaps remain visible.
-        </p>
-        {rows(entries)
-          .filter(
-            (source) =>
-              !filter ||
-              JSON.stringify(source)
-                .toLowerCase()
-                .includes(filter.toLowerCase()),
-          )
-          .map((source, index) => {
-            const coverage = record(source.historyCoverage);
-            const retention = numeric(coverage.retentionSeconds);
-            const available = coverage.status === "available";
-            const oldest =
-              available && typeof coverage.oldestAt === "string"
-                ? coverage.oldestAt
-                : null;
-            const newest =
-              available && typeof coverage.newestAt === "string"
-                ? coverage.newestAt
-                : null;
-            return (
-              <section
-                className="data-section"
-                key={`${source.section}-${index}`}
-              >
-                <h3>
-                  {format(source.section)} / history{" "}
-                  <Badge status={coverage.status ?? "unavailable"} />
-                </h3>
-                <dl className="data-grid">
-                  <div>
-                    <dt>Oldest retained sample</dt>
-                    <dd>
-                      {oldest ? (
-                        <time dateTime={oldest}>{time(oldest)}</time>
-                      ) : (
-                        "No retained sample"
-                      )}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt>Newest retained sample</dt>
-                    <dd>
-                      {newest ? (
-                        <time dateTime={newest}>{time(newest)}</time>
-                      ) : (
-                        "No retained sample"
-                      )}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt>Retained points</dt>
-                    <dd>{format(available ? coverage.points : null)}</dd>
-                  </div>
-                  <div>
-                    <dt>Retention target</dt>
-                    <dd>
-                      {retention === null
-                        ? "Unknown"
-                        : `${format(retention / 86400)} days`}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt>History cadence</dt>
-                    <dd>{format(coverage.cadenceSeconds)} seconds</dd>
-                  </div>
-                  <div>
-                    <dt>Actual coverage</dt>
-                    <dd>
-                      {oldest && newest
-                        ? `${duration(Math.max(0, (Date.parse(newest) - Date.parse(oldest)) / 1000))} between oldest and newest`
-                        : available
-                          ? "History has not accumulated"
-                          : "History coverage unavailable"}
-                    </dd>
-                  </div>
-                </dl>
-              </section>
-            );
-          })}
-      </Panel>
-      <Panel title="Collection boundary">
-        <div className="code-boundary">
-          Browser → private API → stored snapshots
-          <br />
-          {platform === "render" ? (
-            <>
-              Private broker → SQL observations / bounded local history
-              <br />
-              Console → stored SQL evidence only
-              <br />
-              Native platform and recovery evidence require independent
-              verification
-            </>
-          ) : (
-            <>Selected runtime collection boundary is unknown</>
-          )}
-        </div>
-        <p className="note">
-          Every observation includes its source, collection state, last sample,
-          last successful collection, and interval. Unknown, unsupported, stale,
-          and partial coverage remain explicit.
-        </p>
-        <p className="note">
-          The browser reads stored evidence. It has no operational controls.
-        </p>
       </Panel>
     </>
   );
@@ -582,6 +357,12 @@ function DetailPanel() {
             </p>
           )}
           <DataContent data={data.items} title={`${label(kind)} details`} />
+          {data.truncated === true || payload.truncated === true ? (
+            <Notice>
+              This source sample is truncated. Other records may exist outside
+              the retained sample.
+            </Notice>
+          ) : null}
           <div className="pagination">
             {cursor ? (
               <button
@@ -605,7 +386,7 @@ function DetailPanel() {
                 Next page <ArrowUpRight size={12} />
               </button>
             ) : (
-              <small>End of available records</small>
+              <small>End of this source sample</small>
             )}
           </div>
         </>

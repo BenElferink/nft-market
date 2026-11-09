@@ -90,33 +90,46 @@ responsive, loading, empty, stale and denied states. The shared Render image has
 amd64/arm64 build coverage. These checks do not establish deployment or live readiness;
 see [Render runtime](render-runtime.md) for release gates.
 
-## Render interface
+## Pipeline and provider workspaces
 
-Overview (`/overview`) is the landing page; `/` redirects there while retaining
-query state. Existing overview links with a `stage` or `node` selection still open
-Pipeline. Overview summarizes stored history coverage, accepted and projected
-slots, catalog policies, queue pressure and the latest broker process observation.
-Absent or incomplete counters remain unknown; observed zero stays zero. Stale
-samples keep their source clock and are labelled historical. No tip, progress
-percentage, completion ETA, service health or cost estimate is inferred.
+Pipeline (`/indexers`) is the landing page. Providers (`/providers`) shows shared
+request/session admission counters, protocol calls/messages/events and automatic
+Ogmios recovery. Failures and Database are investigation tools. The old `/`,
+`/overview` and `/infrastructure` URLs redirect to Pipeline, preserving query state;
+`/sources` redirects to Providers. Native Render service maps, activation placeholders
+and duplicated infrastructure panels are not part of the UI. Use Render's existing
+dashboard for native deployment, resource and billing information.
 
-Pipeline, Database and Failures retain detailed investigation flows. Render
-(`/infrastructure`, preserving old bookmarks) shows the configured service layout,
-broker process samples, activation boundaries and native capability gaps. The
-layout describes the repository deployment model, not a live inventory. Broker
-process CPU/memory/pool values are not Render service totals. Detailed readiness,
-lease and archive fields are disclosed separately. Sources retains freshness and
-coverage evidence. Database recovery/archive panels appear only under Durability;
-logical storage diagnostics remain separate from allocated native disk capacity.
+Pipeline keeps accepted history separate from verified coverage. The Chain tip
+panel shows the actual node observation time and current/stale/unavailable reason.
+Stable target is `max(0, tipSlot - 2160)` and history distance is
+`max(0, stableTargetSlot - coveredSlot)`. These are slots, not block counts or
+completion percentages. A source action's historical replay cursor is never the
+live node head.
 
-The browser reuses the existing authenticated endpoints and shared query cache.
-Visible-page reads refresh every 15 seconds, with the database sample every 60
-seconds; background tabs do not poll. Visitors do not start collection. This UI
-adds no collector, schema/grant, provider probe, cloud credential, native API,
-exporter, Prometheus remote write, log drain or paid telemetry feature. The Render
-dashboard link opens the existing native tooling for metrics, logs, deployments
-and billing. Native evidence and spend remain unmeasured here; SQL reading and
-existing collection still consume the provisioned database/runtime resources.
+The source worker retains the independent node head already obtained by successful
+native ingestion confirmation. It includes slot, block hash and original observation
+time in its existing fifteen-second process snapshot. The collector accepts only
+the configured network's current, live source-lease owner with a recent process
+snapshot. Heads older than two minutes, invalid or future observations, stale workers
+and unavailable sources cannot establish a current target. API reads also recheck
+that original clock, including stage details. Last observed heads may remain visible
+as historical; current distance stays unknown until a fresh observation exists.
+
+This uses existing worker snapshots and safe pipeline observations: no schema/grant
+changes, provider polling/session, management API, telemetry exporter, Prometheus
+remote write or paid platform feature is added. Ingestion/provider admission and
+confirmation rules are unchanged. Standby or request-only operation does not produce
+a new node head, and viewing the console does not start ingestion or refresh providers.
+
+Visible-page reads reuse the shared query cache. Pipeline and provider reads refresh
+every fifteen seconds; Database reads its sixty-second sample and activity keeps
+its existing fifteen-second sample. Background tabs do not poll. Optional worker and
+archive diagnostics sit behind a disclosure in Pipeline. Every provider panel keeps
+its source clocks, and provider admission counters do not establish provider health,
+remote session closure, Free eligibility or spend. Database relation inspection shows
+indexes associated with the selected table or index's parent table; truncated detail
+samples remain explicitly bounded rather than implying complete coverage.
 
 The stage map visually separates normal indexing (ledger history, catalog projection
 and market discovery) from fixers (metadata repair, datum repair and policy resync),
@@ -151,9 +164,8 @@ window page before resolving node details. Existing window/catalog parents take
 precedence over a stream link, and an absent stream parent has no children.
 State filters and keyset cursors apply before each kind's limit, including the
 job-to-window page boundary; completed historical evidence remains visible.
-The collector reads shared admission counters through SQL. Its independent
-Ogmios tip probe is disabled; live tip and lag stay unavailable with an explicit
-observation time/reason until an admitted worker observation supplies them. See
+The collector reads shared admission counters and existing worker node-head
+observations through SQL. It never opens an independent tip-probe session. See
 [shared provider admission](provider-admission.md) for the Free limits and recovery
 contract.
 Node fields expose safe identifiers, numeric evidence, relation links and
