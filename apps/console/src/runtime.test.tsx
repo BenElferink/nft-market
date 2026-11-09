@@ -47,7 +47,7 @@ describe("Render runtime evidence", () => {
     expect(screen.queryByRole("region", { name: "Cloud Run revisions" })).not.toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "Capacity decisions & limits" })).not.toBeInTheDocument();
     expect(screen.queryByText("aggro-api-0002-abc")).not.toBeInTheDocument();
-    expect(screen.getByRole("region", { name: "Continuous workers" })).toHaveTextContent("Stale");
+    expect(screen.getByRole("region", { name: "Broker process samples" })).toHaveTextContent("Stale");
   });
   it("retains query failure and unknown activation states", () => {
     const data = renderFixture();

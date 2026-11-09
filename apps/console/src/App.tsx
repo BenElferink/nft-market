@@ -10,6 +10,7 @@ import { useQuery } from "@tanstack/react-query";
 import { NavLink, Navigate, Route, Routes, useLocation } from "react-router";
 import {
   Database,
+  LayoutDashboard,
   Layers3,
   LockKeyhole,
   LogOut,
@@ -26,6 +27,14 @@ const Screen = lazy(() =>
 );
 
 const screens = [
+  {
+    path: "/overview",
+    name: "overview",
+    title: "Overview",
+    description: "Progress & attention",
+    icon: LayoutDashboard,
+    primary: true,
+  },
   {
     path: "/indexers",
     name: "indexers",
@@ -53,8 +62,8 @@ const screens = [
   {
     path: "/infrastructure",
     name: "infrastructure",
-    title: "Infrastructure",
-    description: "Runtime & resources",
+    title: "Render",
+    description: "Services & broker",
     icon: Layers3,
     primary: false,
   },
@@ -67,9 +76,23 @@ const screens = [
     primary: false,
   },
 ] as const;
-function PipelineRedirect() {
+function LandingRedirect() {
   const location = useLocation();
   return (
+    <Navigate
+      to={{
+        pathname: "/overview",
+        search: location.search,
+        hash: location.hash,
+      }}
+      replace
+    />
+  );
+}
+function OverviewRoute() {
+  const location = useLocation();
+  const params = new URLSearchParams(location.search);
+  return params.has("stage") || params.has("node") ? (
     <Navigate
       to={{
         pathname: "/indexers",
@@ -78,6 +101,8 @@ function PipelineRedirect() {
       }}
       replace
     />
+  ) : (
+    <Screen name="overview" />
   );
 }
 function Brand() {
@@ -109,7 +134,8 @@ export function App() {
     queryFn: ({ signal }) => get("/api/v1/session", signal),
     enabled: !expired,
     retry: false,
-    refetchInterval: (query) => record(query.state.data).authenticated === true ? 15_000 : false,
+    refetchInterval: (query) =>
+      record(query.state.data).authenticated === true ? 15_000 : false,
     refetchIntervalInBackground: false,
   });
   const sessionData = record(session.data);
@@ -322,25 +348,27 @@ function Shell({
           <Brand />
           <div className="environment">
             <span className="dot" /> Owner observability
-            <small>Evidence from local sources</small>
+            <small>Render · stored SQL evidence</small>
           </div>
           <nav aria-label="Console sections">
-            {screens.map(({ path, title, description, icon: Icon, primary }) => (
-              <NavLink
-                to={path}
-                aria-label={title}
-                key={path}
-                className={({ isActive }) =>
-                  `${isActive ? "active" : ""} ${primary ? "nav-primary" : "nav-secondary"}`
-                }
-              >
-                <Icon size={16} aria-hidden="true" />
-                <span className="nav-copy">
-                  <span>{title}</span>
-                  <small className="nav-description">{description}</small>
-                </span>
-              </NavLink>
-            ))}
+            {screens.map(
+              ({ path, title, description, icon: Icon, primary }) => (
+                <NavLink
+                  to={path}
+                  aria-label={title}
+                  key={path}
+                  className={({ isActive }) =>
+                    `${isActive ? "active" : ""} ${primary ? "nav-primary" : "nav-secondary"}`
+                  }
+                >
+                  <Icon size={16} aria-hidden="true" />
+                  <span className="nav-copy">
+                    <span>{title}</span>
+                    <small className="nav-description">{description}</small>
+                  </span>
+                </NavLink>
+              ),
+            )}
           </nav>
           <div className="sidebar-foot">
             <LockKeyhole size={13} aria-hidden="true" /> Owner · read only
@@ -374,13 +402,18 @@ function Shell({
             {signOutError ? <Notice alert>{signOutError}</Notice> : null}
             <Suspense fallback={<Notice>Loading console section…</Notice>}>
               <Routes>
-                <Route path="/" element={<PipelineRedirect />} />
-                <Route path="/overview" element={<PipelineRedirect />} />
+                <Route path="/" element={<LandingRedirect />} />
                 {screens.map((screen) => (
                   <Route
                     key={screen.path}
                     path={screen.path}
-                    element={<Screen name={screen.name} />}
+                    element={
+                      screen.name === "overview" ? (
+                        <OverviewRoute />
+                      ) : (
+                        <Screen name={screen.name} />
+                      )
+                    }
                   />
                 ))}
                 <Route
@@ -401,7 +434,7 @@ function Shell({
                 console
               </span>
               <span>
-                Unknown data remains unknown · {format("Local collection")}
+                Unknown data remains unknown · {format("SQL observations")}
               </span>
             </footer>
           </main>
