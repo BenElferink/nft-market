@@ -477,15 +477,21 @@ func TestProviderRecoverySQLNativeReadyProducerClocksSurviveCache(t *testing.T) 
 	if _, err := db.Pool.Exec(ctx, `UPDATE provider_admission_ports SET usable_until=clock_timestamp()+interval '1 minute'`); err != nil {
 		t.Fatal(err)
 	}
+	// The first budget-v1 replacement can carry an admission clock captured
+	// just before the episode INSERT evaluates its created_at default.
+	if _, err := db.Pool.Exec(ctx, `UPDATE provider_session_recovery_attempts a SET started_at=e.created_at-interval '315 microseconds'
+ FROM provider_session_recovery_episodes e WHERE a.episode_id=e.id AND e.id=$1`, id); err != nil {
+		t.Fatal(err)
+	}
 	var accepted bool
 	if err := db.Pool.QueryRow(ctx, `SELECT operations.provider_ogmios_session_outcome('mainnet','ogmios',$1,$2,99123456789,'ready')`,
 		fmt.Sprintf("%064x", 1), strings.Repeat("d", 32)).Scan(&accepted); err != nil || !accepted {
 		t.Fatal("native ready transition failed", accepted, err)
 	}
-	var updated, resolved, finished time.Time
-	if err := db.Pool.QueryRow(ctx, `SELECT e.updated_at,e.resolved_at,a.finished_at
+	var updated, resolved, finished, created, started time.Time
+	if err := db.Pool.QueryRow(ctx, `SELECT e.updated_at,e.resolved_at,a.finished_at,e.created_at,a.started_at
  FROM provider_session_recovery_episodes e JOIN provider_session_recovery_attempts a ON a.episode_id=e.id
- WHERE e.id=$1`, id).Scan(&updated, &resolved, &finished); err != nil {
+ WHERE e.id=$1`, id).Scan(&updated, &resolved, &finished, &created, &started); err != nil {
 		t.Fatal(err)
 	}
 	if finished.After(updated) || finished.After(resolved) {
@@ -509,6 +515,7 @@ func TestProviderRecoverySQLNativeReadyProducerClocksSurviveCache(t *testing.T) 
 	var projected providerRecoveryData
 	if got.Status != "ok" || json.Unmarshal(got.Data, &projected) != nil || len(projected.Episodes) != 1 ||
 		!projected.Episodes[0].UpdatedAt.Equal(updated) || !projected.Episodes[0].ResolvedAt.Equal(resolved) ||
+		!projected.Episodes[0].CreatedAt.Equal(created) || !projected.Episodes[0].RecentAttempts[0].StartedAt.Equal(started) ||
 		!projected.Episodes[0].RecentAttempts[0].FinishedAt.Equal(finished) {
 		t.Fatal("web projection changed native lifecycle clocks", got)
 	}

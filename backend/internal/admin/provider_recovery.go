@@ -186,8 +186,13 @@ func validateProviderRecoveryData(data *providerRecoveryData, at time.Time) bool
 		if attempts.Cmp(retained) < 0 || *episode.AttemptsTruncated != (attempts.Cmp(retained) > 0) {
 			return false
 		}
-		for _, attempt := range episode.RecentAttempts {
-			if !recoveryTime(attempt.StartedAt, at) || attempt.StartedAt.Before(episode.CreatedAt) ||
+		for index, attempt := range episode.RecentAttempts {
+			// Admission can capture its clock before INSERT creates the episode,
+			// then persist that clock on its first candidate. Only a complete
+			// retained attempt list identifies that first attempt; preserve its
+			// exact timestamp rather than imposing an invented clock tolerance.
+			firstAttempt := !*episode.AttemptsTruncated && index == len(episode.RecentAttempts)-1
+			if !recoveryTime(attempt.StartedAt, at) || (attempt.StartedAt.Before(episode.CreatedAt) && !firstAttempt) ||
 				attempt.StartedAt.After(episode.UpdatedAt) ||
 				!recoveryNullableTime(attempt.FinishedAt, at) || (attempt.FinishedAt != nil && attempt.FinishedAt.Before(attempt.StartedAt)) ||
 				(attempt.FinishedAt != nil && attempt.FinishedAt.After(episode.UpdatedAt)) ||

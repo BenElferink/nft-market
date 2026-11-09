@@ -74,6 +74,9 @@ Ogmios recovery and archive evidence. Original connection credentials, owner/fen
 tokens, job payloads and raw errors stay private. Provider recovery keeps attempts,
 backoff, readiness, escalation and native termination evidence distinct; missing
 or stale evidence is not recovered health. See [provider recovery](provider-recovery.md).
+The first admission attempt can precede its episode's insertion clock; a complete
+retained attempt list identifies that first candidate. Preserve both original
+timestamps rather than rejecting all recovery evidence or rebasing the clocks.
 
 The console does not collect native platform evidence or expose an HTTP refresh
 command. Removed Kubernetes, CNPG, Cloud Run and capacity-controller routes and
