@@ -17,6 +17,7 @@ import (
 )
 
 type historyTransaction struct {
+	PolicyScripts            map[string]string
 	ID                       string
 	Inputs                   []cardano.Ref
 	References               []cardano.Ref
@@ -47,6 +48,15 @@ func decodeHistoryTransaction(raw store.Document, b Block, network string) (hist
 		return t, errors.New("missing ledger transaction outcome")
 	}
 	t.Successful = spends == "inputs"
+	if t.Successful {
+		t.PolicyScripts = map[string]string{}
+		for hash, value := range mapOf(raw["scripts"]) {
+			script := mapOf(value)
+			if store.String(script, "language") == "native" {
+				t.PolicyScripts[strings.ToLower(hash)] = store.String(script, "cbor")
+			}
+		}
+	}
 	inputKey := "inputs"
 	if spends == "collaterals" {
 		inputKey = "collaterals"

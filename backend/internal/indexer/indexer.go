@@ -370,6 +370,8 @@ func (e *Engine) Process(ctx context.Context, j *queue.Job) error {
 		return e.repairHistoryMetadata(ctx, j)
 	case "chain-datum-metadata":
 		return e.repairDatumMetadata(ctx, j, w)
+	case "policy-status":
+		return e.refreshPolicyStatuses(ctx, j)
 	case "policy-window":
 		return e.policyWindow(ctx, j, w)
 	case "sync-asset":
@@ -414,6 +416,9 @@ func (e *Engine) chainStart(ctx context.Context, j *queue.Job) error {
 		if err := e.enqueueMetadataRepair(ctx, tx, ""); err != nil {
 			return err
 		}
+		if err := e.enqueuePolicyStatuses(ctx, tx, ""); err != nil {
+			return err
+		}
 		for shard := 0; shard < 4; shard++ {
 			_, err := tx.Exec(ctx, `INSERT INTO policy_shards(chain,shard) VALUES('cardano',$1) ON CONFLICT DO NOTHING`, shard)
 			if err != nil {
@@ -429,7 +434,7 @@ func (e *Engine) chainStart(ctx context.Context, j *queue.Job) error {
 				continue
 			}
 			var next string
-			err = tx.QueryRow(ctx, `SELECT policy_id FROM collections WHERE chain='cardano' AND (('x'||left(policy_id,2))::bit(8)::int % 4)=$1 AND (assets_complete IS DISTINCT FROM true OR (policy_locked IS DISTINCT FROM true AND COALESCE(catalog_cursor_slot,0)+200000 < COALESCE((SELECT slot FROM block_cursors WHERE chain='cardano'),0))) AND ($2 OR COALESCE(catalog_gap_parked,false)=false) ORDER BY COALESCE(last_synced_at,''),policy_id LIMIT 1`, shard, e.historyEnabled()).Scan(&next)
+			err = tx.QueryRow(ctx, `SELECT policy_id FROM collections WHERE chain='cardano' AND (('x'||left(policy_id,2))::bit(8)::int % 4)=$1 AND (assets_complete IS DISTINCT FROM true OR (`+store.CollectionPolicyLockedSQL("body", "policy_locked")+` IS DISTINCT FROM true AND COALESCE(catalog_cursor_slot,0)+200000 < COALESCE((SELECT slot FROM block_cursors WHERE chain='cardano'),0))) AND ($2 OR COALESCE(catalog_gap_parked,false)=false) ORDER BY COALESCE(last_synced_at,''),policy_id LIMIT 1`, shard, e.historyEnabled()).Scan(&next)
 			if errors.Is(err, pgx.ErrNoRows) {
 				continue
 			}

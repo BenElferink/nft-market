@@ -250,8 +250,12 @@ even when no mint occurs. Missing, nonunique or unsupported reference data remai
 incomplete. An active
 signed resync stays busy until both catalog and market work complete; ordinary
 incomplete discovery does not prevent the first signed resync. Optional bounded
-native-policy script evidence refreshes the public lock flag without supplying
-catalog quantities or history coverage.
+native-policy script evidence refreshes the public lock flag and finite expiry
+without supplying catalog quantities or history coverage. Native witness scripts
+flow directly through ingestion, with original-byte hash verification using Blink
+gOuroboros. Existing collections use the independent bounded policy-status refresh
+described in [indexer pipelines](indexer-pipelines.md); unsupported or missing
+evidence remains unknown, and no history cursor is rewound for this display repair.
 Only a caught-up prefix can prune retained older provider assets or mark a catalog
 complete. Signed market resync still targets the stable node tip and waits until
 the local history covers that target.

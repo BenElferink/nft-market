@@ -12,8 +12,8 @@ import (
 	"github.com/benelferink/nft-market/backend/internal/store"
 )
 
-func TestPolicyCanMintMalformedNativeScriptIsUnknown(t *testing.T) {
-	for _, raw := range []string{`{"type":"after"}`, `{"type":"after","slot":"1"}`, `{"type":"before","slot":-1}`, `{"type":"before","slot":1.5}`, `{"type":"after","slot":9223372036854775808}`, `{"type":"atLeast","scripts":[{"type":"sig"}]}`, `{"type":"atLeast","required":"1","scripts":[{"type":"sig"}]}`, `{"type":"atLeast","required":-1,"scripts":[{"type":"sig"}]}`, `{"type":"atLeast","required":0.5,"scripts":[{"type":"sig"}]}`, `{"type":"atLeast","required":2,"scripts":[{"type":"sig"}]}`} {
+func TestMalformedNativePolicyJSONIsUnknown(t *testing.T) {
+	for _, raw := range []string{`{"type":"after"}`, `{"type":"after","slot":"1"}`, `{"type":"before","slot":-1}`, `{"type":"before","slot":1.5}`, `{"type":"after","slot":9223372036854775808}`, `{"type":"atLeast","scripts":[{"type":"sig"}]}`, `{"type":"atLeast","required":"1","scripts":[{"type":"sig"}]}`, `{"type":"atLeast","required":-1,"scripts":[{"type":"sig"}]}`, `{"type":"atLeast","required":0.5,"scripts":[{"type":"sig"}]}`, `{"type":"sig","keyHash":"bad"}`} {
 		t.Run(raw, func(t *testing.T) {
 			var value any
 			d := json.NewDecoder(strings.NewReader(raw))
@@ -21,8 +21,9 @@ func TestPolicyCanMintMalformedNativeScriptIsUnknown(t *testing.T) {
 			if err := d.Decode(&value); err != nil {
 				t.Fatal(err)
 			}
-			if got := PolicyCanMint(value, 10000); got != nil {
-				t.Fatalf("malformed native script reported known mint state: %v", *got)
+			budget := 512
+			if _, err := koiosPolicyCBOR(value, 0, &budget); err == nil {
+				t.Fatal("accepted malformed script JSON")
 			}
 		})
 	}
@@ -38,7 +39,7 @@ func TestStableTipFinalizationUpdatesOnlyKnownPolicyLock(t *testing.T) {
 				failure       bool
 			}{
 				{name: "expired", script: store.Document{"type": "before", "slot": 9999}, want: true},
-				{name: "open", script: store.Document{"type": "sig"}, initial: true, want: false},
+				{name: "open", script: store.Document{"type": "sig", "keyHash": strings.Repeat("1", 56)}, initial: true, want: false},
 				{name: "at-boundary", script: store.Document{"type": "before", "slot": 10000}, want: true},
 				{name: "after-boundary", script: store.Document{"type": "after", "slot": 10000}, initial: true, want: false},
 				{name: "missing-slot", script: store.Document{"type": "after"}, initial: true, want: true},
@@ -50,6 +51,12 @@ func TestStableTipFinalizationUpdatesOnlyKnownPolicyLock(t *testing.T) {
 					e := integrationEngine(t)
 					ctx := context.Background()
 					p := strings.Repeat("a", 56)
+					if tc.script != nil {
+						budget := 512
+						if value, err := koiosPolicyCBOR(tc.script, 0, &budget); err == nil {
+							p, _ = policyFixture(t, value)
+						}
+					}
 					seedCollection(t, e, p, 1, 10000-StabilitySlots)
 					e.Provider.Config.HistorySource = source
 					if source == "ogmios" {

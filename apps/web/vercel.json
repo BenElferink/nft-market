@@ -3,6 +3,7 @@
   "git": {
     "deploymentEnabled": {
       "main": false,
+      "codex/collection-policy-status": false,
       "codex/nft-362-retire-redemptions": false,
       "codex/nft-353-qualification-backup": false,
       "codex/nft-203-owner-stage-cleanup": false,

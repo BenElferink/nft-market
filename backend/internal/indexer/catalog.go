@@ -63,7 +63,7 @@ func (e *Engine) policyWindow(ctx context.Context, j *queue.Job, w Work) error {
 		if err != nil {
 			return err
 		}
-		lock := e.nativePolicyLock(ctx, w.Policy, tip)
+		status := e.nativePolicyStatus(ctx, w.Policy)
 		return e.Queue.Commit(ctx, j, func(tx pgx.Tx) error {
 			current, err := policySnapshotCurrent(ctx, tx, w.Policy, epoch, snapshotCursor)
 			if err != nil {
@@ -75,8 +75,8 @@ func (e *Engine) policyWindow(ctx context.Context, j *queue.Job, w Work) error {
 			if _, err := tx.Exec(ctx, `DELETE FROM assets WHERE chain='cardano' AND policy_id=$1 AND NOT(unit=ANY($2::text[]))`, w.Policy, live); err != nil {
 				return err
 			}
-			if lock != nil {
-				if _, err := tx.Exec(ctx, `UPDATE collections SET policy_locked=$2,body=body||jsonb_build_object('policyLocked',$2::boolean) WHERE chain='cardano' AND policy_id=$1`, w.Policy, *lock); err != nil {
+			if status != nil {
+				if err := savePolicyStatus(ctx, tx, w.Policy, status); err != nil {
 					return err
 				}
 			}
@@ -391,25 +391,4 @@ func (e *Engine) livePolicyUnits(ctx context.Context, policy string, point provi
 		out = append(out, unit)
 	}
 	return out, nil
-}
-
-// Optional display evidence only: unavailable or unsupported native scripts
-// retain their previous/unknown state and cannot affect history coverage.
-func (e *Engine) nativePolicyLock(ctx context.Context, policy string, tip int64) *bool {
-	if e.Provider.Config.KoiosURL == "" {
-		return nil
-	}
-	var scripts []store.Document
-	if err := e.Provider.Request(ctx, "POST", strings.TrimRight(e.Provider.Config.KoiosURL, "/")+"/script_info", "", store.Document{"_script_hashes": []string{policy}}, &scripts, 2000000); err != nil {
-		return nil
-	}
-	for _, row := range scripts {
-		if strings.EqualFold(store.String(row, "script_hash"), policy) {
-			if canMint := PolicyCanMint(row["value"], tip); canMint != nil {
-				locked := !*canMint
-				return &locked
-			}
-		}
-	}
-	return nil
 }

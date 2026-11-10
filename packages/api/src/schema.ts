@@ -1112,12 +1112,23 @@ export interface components {
             syncStatus?: "queued" | "processing";
             catalogEtag?: string;
             catalogCursorSlot?: number;
+            /** @description Whether the verified native policy is permanently unable to mint. Absent when unknown. Open does not imply possession of signing keys or that all other conditions are currently met. */
             policyLocked?: boolean;
             volumeLovelace?: string;
             catalogRetryableErrors?: number;
             catalogGapParked?: boolean;
             revision?: number;
             latestMintImage?: string;
+            /**
+             * Format: date-time
+             * @description UTC instant when the verified native policy becomes permanently unable to mint, if it has a finite expiry.
+             */
+            policyExpiresAt?: string;
+            /**
+             * Format: date-time
+             * @description UTC time of the latest native-policy evidence check. A timestamp alone does not imply the policy was classified.
+             */
+            policyCheckedAt?: string;
         };
         Sale: {
             id: string;

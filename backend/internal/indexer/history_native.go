@@ -114,7 +114,7 @@ func DecodeOriginalBlock(original provider.OriginalBlock, network string) (Block
 }
 
 func nativeHistoryTransaction(tx common.Transaction, body []byte) (store.Document, error) {
-	d := store.Document{"id": tx.Hash().String(), "spends": "inputs", "inputs": nativeHistoryRefs(tx.Inputs()), "references": nativeHistoryRefs(tx.ReferenceInputs()), "requiredExtraSignatories": []any{}, "outputs": []any{}, "datums": store.Document{}, "redeemers": []any{}, "mint": store.Document{}, "validityInterval": store.Document{}}
+	d := store.Document{"id": tx.Hash().String(), "spends": "inputs", "inputs": nativeHistoryRefs(tx.Inputs()), "references": nativeHistoryRefs(tx.ReferenceInputs()), "requiredExtraSignatories": []any{}, "outputs": []any{}, "datums": store.Document{}, "scripts": store.Document{}, "redeemers": []any{}, "mint": store.Document{}, "validityInterval": store.Document{}}
 	// All body fields are available from the original block. An absent signer
 	// set is provably empty, unlike an absent field in historical provider JSON.
 	signers := append([]common.Blake2b224{}, tx.RequiredSigners()...)
@@ -168,6 +168,9 @@ func nativeHistoryTransaction(tx common.Transaction, body []byte) (store.Documen
 		}
 	}
 	if w := tx.Witnesses(); w != nil {
+		for _, script := range w.NativeScripts() {
+			d["scripts"].(store.Document)[script.Hash().String()] = store.Document{"language": "native", "cbor": hex.EncodeToString(script.RawScriptBytes())}
+		}
 		for _, datum := range w.PlutusData() {
 			if len(datum.Cbor()) == 0 {
 				return nil, errors.New("original witness datum unavailable")

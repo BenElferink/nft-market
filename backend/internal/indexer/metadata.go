@@ -505,57 +505,6 @@ func MergeMetadata(current, incoming store.Document) store.Document {
 	}
 	return out
 }
-func PolicyCanMint(v any, slot int64) *bool {
-	d := mapOf(v)
-	var result bool
-	switch store.String(d, "type") {
-	case "sig":
-		result = true
-	case "before":
-		n, ok := nativeSlot(d["slot"])
-		if !ok {
-			return nil
-		}
-		result = slot < n
-	case "after":
-		n, ok := nativeSlot(d["slot"])
-		if !ok {
-			return nil
-		}
-		result = slot >= n
-	case "all", "any", "atLeast":
-		rows, ok := d["scripts"].([]any)
-		if !ok || len(rows) == 0 {
-			return nil
-		}
-		count := 0
-		for _, v := range rows {
-			r := PolicyCanMint(v, slot)
-			if r == nil {
-				return nil
-			}
-			if *r {
-				count++
-			}
-		}
-		switch store.String(d, "type") {
-		case "all":
-			result = count == len(rows)
-		case "any":
-			result = count > 0
-		case "atLeast":
-			required, valid := nativeSlot(d["required"])
-			if !valid || required > int64(len(rows)) {
-				return nil
-			}
-			result = int64(count) >= required
-		}
-	default:
-		return nil
-	}
-	return &result
-}
-
 func nativeSlot(value any) (int64, bool) {
 	switch n := value.(type) {
 	case int:

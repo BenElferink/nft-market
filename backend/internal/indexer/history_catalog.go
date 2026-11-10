@@ -25,7 +25,7 @@ func (e *Engine) historyPolicyWindow(ctx context.Context, j *queue.Job, w Work) 
 	if err != nil {
 		return err
 	}
-	lock := e.nativePolicyLock(ctx, w.Policy, tip)
+	status := e.nativePolicyStatus(ctx, w.Policy)
 	return e.Queue.Commit(ctx, j, func(tx pgx.Tx) error {
 		// Match discovery and metadata repair before taking cursor/collection
 		// locks, so metadata and its completeness gate cannot straddle repair.
@@ -97,8 +97,8 @@ func (e *Engine) historyPolicyWindow(ctx context.Context, j *queue.Job, w Work) 
 		if err = tx.QueryRow(ctx, `SELECT $2::boolean AND NOT EXISTS(SELECT FROM chain_metadata_repair WHERE state<>'complete') AND NOT EXISTS(SELECT FROM assets WHERE chain='cardano' AND policy_id=$1 AND complete IS DISTINCT FROM true) AND NOT EXISTS(SELECT FROM index_sync_failures WHERE chain='cardano' AND policy_id=$1 AND retryable AND resolved_at IS NULL) AND NOT EXISTS(SELECT FROM work_windows WHERE pipeline='chain' AND entity_key=$1 AND epoch=$3 AND completed_at IS NULL)`, w.Policy, caughtUp, epoch).Scan(&complete); err != nil {
 			return err
 		}
-		if lock != nil {
-			if _, err = tx.Exec(ctx, `UPDATE collections SET policy_locked=$2,body=body||jsonb_build_object('policyLocked',$2::boolean) WHERE chain='cardano' AND policy_id=$1`, w.Policy, *lock); err != nil {
+		if status != nil {
+			if err = savePolicyStatus(ctx, tx, w.Policy, status); err != nil {
 				return err
 			}
 		}

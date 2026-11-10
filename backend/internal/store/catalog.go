@@ -13,13 +13,13 @@ import (
 const nftSQL = `quantity='1' AND left(lower(asset_name),8) NOT IN ('000643b0','0014df10','001bc280')`
 
 func (db *DB) Collection(ctx context.Context, policy string) (Document, error) {
-	return db.Document(ctx, `SELECT body FROM collections WHERE chain='cardano' AND policy_id=$1`, policy)
+	return db.Document(ctx, `SELECT `+collectionBodySQL("body", "policy_locked")+` FROM collections WHERE chain='cardano' AND policy_id=$1`, policy)
 }
 func (db *DB) Collections(ctx context.Context, limit int, after string) ([]Document, error) {
-	return db.Documents(ctx, `SELECT body - ARRAY['catalogWindow','catalogEtag'] FROM collections WHERE chain='cardano' AND policy_id>$1 AND COALESCE(nft_count,0)>0 ORDER BY policy_id LIMIT $2`, after, limit)
+	return db.Documents(ctx, `SELECT `+collectionBodySQL("body", "policy_locked")+` - ARRAY['catalogWindow','catalogEtag'] FROM collections WHERE chain='cardano' AND policy_id>$1 AND COALESCE(nft_count,0)>0 ORDER BY policy_id LIMIT $2`, after, limit)
 }
 func (db *DB) CollectionBatch(ctx context.Context, ids []string) ([]Document, error) {
-	return db.Documents(ctx, `SELECT body - ARRAY['catalogWindow','catalogEtag'] FROM collections WHERE chain='cardano' AND policy_id=ANY($1::text[]) AND COALESCE(nft_count,0)>0 ORDER BY policy_id`, ids)
+	return db.Documents(ctx, `SELECT `+collectionBodySQL("body", "policy_locked")+` - ARRAY['catalogWindow','catalogEtag'] FROM collections WHERE chain='cardano' AND policy_id=ANY($1::text[]) AND COALESCE(nft_count,0)>0 ORDER BY policy_id`, ids)
 }
 func (db *DB) RecentListings(ctx context.Context, limit int) ([]Document, error) {
 	return db.Documents(ctx, `SELECT f.body || jsonb_strip_nulls(jsonb_build_object('name',a.body->>'name','image',a.body->>'image','files',a.body->'files','description',a.body->>'description','traits',a.body->'traits')) || CASE WHEN a.body ? 'metadata' THEN jsonb_build_object('metadata',a.body->'metadata') ELSE '{}'::jsonb END || CASE WHEN f.body ? 'marketOrder' THEN '{}'::jsonb ELSE jsonb_build_object('asset',(f.body->'asset')||jsonb_build_object('quantity',COALESCE(a.quantity,f.body->'asset'->>'quantity'))) END FROM market_listing_cards f LEFT JOIN assets a ON a.chain=f.chain AND a.unit=f.unit WHERE f.chain='cardano' AND `+catalogueCardNFTSQL+` ORDER BY f.listed_at_ms DESC,f.id LIMIT $1`, limit)
@@ -236,6 +236,7 @@ func (db *DB) Home(ctx context.Context) (Document, error) {
 	if home["collections"] == nil {
 		home["collections"] = []Document{}
 	}
+	refreshHomePolicyLocks(map[string]any(home), time.Now())
 	return home, nil
 }
 func (db *DB) Search(ctx context.Context, query string) ([]Document, error) {
@@ -256,7 +257,7 @@ func (db *DB) Search(ctx context.Context, query string) ([]Document, error) {
 		id = "!invalid-identifier!"
 	}
 	like := "%" + strings.NewReplacer("\\", "\\\\", "%", "\\%", "_", "\\_").Replace(q) + "%"
-	collections, e := db.Documents(ctx, `SELECT body FROM collections WHERE chain='cardano' AND COALESCE(nft_count,0)>0 AND (policy_id=$1 OR policy_id LIKE $2 OR title ILIKE $3 ESCAPE '\') ORDER BY (policy_id=$1) DESC,title,policy_id LIMIT 12`, id, id+"%", like)
+	collections, e := db.Documents(ctx, `SELECT `+collectionBodySQL("body", "policy_locked")+` FROM collections WHERE chain='cardano' AND COALESCE(nft_count,0)>0 AND (policy_id=$1 OR policy_id LIKE $2 OR title ILIKE $3 ESCAPE '\') ORDER BY (policy_id=$1) DESC,title,policy_id LIMIT 12`, id, id+"%", like)
 	if e != nil {
 		return nil, e
 	}
@@ -442,7 +443,7 @@ func (db *DB) RefreshHome(ctx context.Context) error {
 				return e
 			}
 			sold[key] = rows
-			rows, e = Documents(ctx, tx, `SELECT jsonb_build_object('collection',c.body,'volumeLovelace',s.volume::text,'salesCount',s.count) FROM collections c JOIN(SELECT collection_policy_id,sum(price_lovelace::numeric) volume,count(*) count FROM sales WHERE chain='cardano' AND sold_at_ms>EXTRACT(EPOCH FROM now()-make_interval(days=>$1))*1000 GROUP BY collection_policy_id) s ON s.collection_policy_id=c.policy_id WHERE c.chain='cardano' AND c.nft_count>0 ORDER BY s.volume DESC,c.policy_id LIMIT 100`, days)
+			rows, e = Documents(ctx, tx, `SELECT jsonb_build_object('collection',`+collectionBodySQL("c.body", "c.policy_locked")+`,'volumeLovelace',s.volume::text,'salesCount',s.count) FROM collections c JOIN(SELECT collection_policy_id,sum(price_lovelace::numeric) volume,count(*) count FROM sales WHERE chain='cardano' AND sold_at_ms>EXTRACT(EPOCH FROM now()-make_interval(days=>$1))*1000 GROUP BY collection_policy_id) s ON s.collection_policy_id=c.policy_id WHERE c.chain='cardano' AND c.nft_count>0 ORDER BY s.volume DESC,c.policy_id LIMIT 100`, days)
 			if e != nil {
 				return e
 			}
