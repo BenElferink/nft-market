@@ -5,19 +5,57 @@ import { UsdHint } from "@/components/ada-usd";
 import { LockGlyph, UnlockGlyph } from "@/components/brand-marks";
 import { CollectionSyncStatus } from "@/components/collection-sync-status";
 
-function PolicyLockStatus({ locked }: { locked?: boolean }) {
-  if (locked == null) return "-";
+function policyExpiry(value?: string): Date | undefined {
+  if (
+    !value ||
+    !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/.test(value)
+  ) {
+    return undefined;
+  }
+  const date = new Date(value);
+  return Number.isFinite(date.getTime()) &&
+    date.toISOString().slice(0, 19) === value.slice(0, 19)
+    ? date
+    : undefined;
+}
+
+function PolicyLockStatus({ collection }: { collection: CollectionRecord }) {
+  const locked = collection.policyLocked;
+  const expiresAt = policyExpiry(collection.policyExpiresAt);
+  if (locked == null || (collection.policyExpiresAt != null && !expiresAt)) {
+    return <span className="text-muted">Unknown</span>;
+  }
+  // The API evaluates expiry against its clock. Use that persisted result so
+  // server rendering and hydration cannot disagree at the expiry boundary.
+  const scheduled = !locked && expiresAt != null;
   const Icon = locked ? LockGlyph : UnlockGlyph;
-  const label = locked ? "Locked" : "Open";
+  const label = locked ? "Locked" : scheduled ? "Locks" : "Open";
+  const timestamp = expiresAt?.toISOString();
+  const explanation = locked
+    ? "Minting is permanently closed by the native policy."
+    : "Not permanently expired; signing keys may no longer be available.";
   return (
     <span
       data-testid="policy-lock"
       data-locked={locked ? "true" : "false"}
-      title={label}
-      className={`inline-flex min-w-0 items-center gap-1.5 overflow-hidden whitespace-nowrap ${locked ? "text-up" : "text-down"}`}
+      title={explanation}
+      className={`inline-flex min-w-0 max-w-full flex-col ${scheduled ? "whitespace-normal" : "overflow-hidden whitespace-nowrap"} ${locked ? "text-up" : "text-down"}`}
     >
-      <Icon className="h-3.5 w-3.5 shrink-0" />
-      <span className="truncate">{label}</span>
+      <span className="inline-flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5">
+        <Icon className="h-3.5 w-3.5 shrink-0" />
+        <span>{label}</span>{" "}
+        {scheduled && timestamp ? (
+          <time dateTime={timestamp} aria-label={timestamp} className="text-sm">
+            {timestamp.slice(0, 10)}
+          </time>
+        ) : null}
+      </span>
+      {scheduled && timestamp ? (
+        <span className="text-[11px] text-muted">
+          {timestamp.slice(11, 19)} UTC
+        </span>
+      ) : null}
+      <span className="sr-only">{explanation}</span>
     </span>
   );
 }
@@ -121,12 +159,6 @@ export function CollectionQuotes({
   const assetsText = assetsHint
     ? `${compactNumber(nfts)} • ${assetsHint}`
     : compactNumber(nfts);
-  const policyText =
-    collection.policyLocked == null
-      ? "-"
-      : collection.policyLocked
-        ? "Locked"
-        : "Open";
   const floorQuote = showFloor ? (
     <div className={market ? "market-quote" : box} data-quote="floor">
       <p className={label}>Floor</p>
@@ -203,8 +235,8 @@ export function CollectionQuotes({
           </div>
           <div className={box} data-quote="policy">
             <p className={label}>Policy</p>
-            <QuoteLine title={policyText} className={value}>
-              <PolicyLockStatus locked={collection.policyLocked} />
+            <QuoteLine allowWrap title="Minting policy status" className={value}>
+              <PolicyLockStatus collection={collection} />
             </QuoteLine>
           </div>
           <div className={box} data-quote="sync">

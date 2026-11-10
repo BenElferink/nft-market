@@ -23,6 +23,7 @@ const stake = catalog.collections[0].ownerStakeKey;
 // the captured asks. Every asset in the captured market is currently listed.
 const holding = { unit: `${catalog.collections[0].policyId}48656c64`, policyId: catalog.collections[0].policyId, assetName: "48656c64", quantity: "1" };
 let failures = [];
+let policyMode = "captured";
 let largeCatalog = false;
 let activityMode = "captured";
 let mediaEnabled = false;
@@ -241,6 +242,14 @@ const server = createServer(async (req, res) => {
       assetCardStressEnabled = (await body(req)).enabled === true;
       return send(res, 200, { enabled: assetCardStressEnabled });
     }
+    if (path === "/__fixture/policy" && req.method === "POST") {
+      const input = await body(req);
+      if (!["captured", "locked", "open", "scheduled", "unknown"].includes(input.mode)) {
+        return send(res, 400, { error: "Invalid fixture policy mode." });
+      }
+      policyMode = input.mode;
+      return send(res, 200, { mode: policyMode });
+    }
     if (path === "/__fixture/failures" && req.method === "POST") {
       const input = await body(req);
       failures = Array.isArray(input.paths) ? input.paths.filter(item => typeof item === "string" && item.startsWith("/")).slice(0, 20) : [];
@@ -312,8 +321,16 @@ const server = createServer(async (req, res) => {
       return send(res, 200, { collections: catalog.collections.filter(row => input.policyIds?.includes(row.policyId)) });
     }
     if (parts[0] === "collections" && parts[1] === "cardano" && req.method === "GET") {
-      const collection = parts[2] === scrollCollection.policyId ? scrollCollection : parts[2] === traitPolicy ? traitCollection : catalog.collections.find(row => row.policyId === parts[2]);
+      let collection = parts[2] === scrollCollection.policyId ? scrollCollection : parts[2] === traitPolicy ? traitCollection : catalog.collections.find(row => row.policyId === parts[2]);
       if (!collection) return send(res, 200, parts[3] === "desk" ? { collection: null, listings: [], offers: [], sales: [], latestMintImage: "", hasMore: false } : { policyId: parts[2], chain: "cardano", title: "", description: "", logo: "", banner: "", socials: {}, ownerAddress: "", nftCount: 0, royaltyBps: 0, revision: 0 });
+      // Only the captured Heroes header changes; catalog defaults reset between tests.
+      if (collection.policyId === catalog.collections[0].policyId && policyMode !== "captured") {
+        collection = {
+          ...collection,
+          policyLocked: policyMode === "unknown" ? undefined : policyMode === "locked",
+          policyExpiresAt: policyMode === "scheduled" ? "2099-07-18T14:23:45Z" : undefined,
+        };
+      }
       if (parts[3] === "mint-image") return send(res, 200, { image: "" });
       if (parts[3] === "desk") {
         const allRows = (parts[2] === scrollCollection.policyId ? scrollListings : parts[2] === traitPolicy ? traitListings : catalog.listings.filter(row => row.collectionPolicyId === parts[2])).filter(nft);
