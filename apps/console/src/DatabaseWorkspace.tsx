@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { useSearchParams } from "react-router";
+import { useViewState } from "./ViewState";
 import {
   ArrowUpRight,
   Database,
@@ -152,8 +152,8 @@ export function DatabaseWorkspace({
   observation: unknown;
   filter: string;
 }) {
-  const [params, setParams] = useSearchParams();
-  const rawTab = params.get("tab") ?? "overview";
+  const [view, setView] = useViewState();
+  const rawTab = view.databaseTab;
   const tab = tabs.find((value) => value === rawTab) ?? "overview";
   const data = record(record(observation).data);
   const capabilities = record(data.capabilities);
@@ -161,16 +161,31 @@ export function DatabaseWorkspace({
   const durability = record(data.durability);
   const destinations = [
     { tab: "activity", metric: "Sampled sessions", value: data.connections },
-    { tab: "storage", metric: "Logical data", value: data.logicalBytes, field: "logicalBytes" },
     {
-      tab: "maintenance", metric: "Transaction-ID age",
-      value: maintenance.status === "unsupported" || maintenance.status === "unavailable" || capabilities.status === "unsupported"
-        ? null : maintenance.databaseXidAge,
+      tab: "storage",
+      metric: "Logical data",
+      value: data.logicalBytes,
+      field: "logicalBytes",
     },
     {
-      tab: "durability", metric: "Archive failures since statistics reset",
-      value: durability.status === "unsupported" || durability.status === "unavailable" || capabilities.status === "unsupported"
-        ? null : record(durability.archiver).failedCount,
+      tab: "maintenance",
+      metric: "Transaction-ID age",
+      value:
+        maintenance.status === "unsupported" ||
+        maintenance.status === "unavailable" ||
+        capabilities.status === "unsupported"
+          ? null
+          : maintenance.databaseXidAge,
+    },
+    {
+      tab: "durability",
+      metric: "Archive failures since statistics reset",
+      value:
+        durability.status === "unsupported" ||
+        durability.status === "unavailable" ||
+        capabilities.status === "unsupported"
+          ? null
+          : record(durability.archiver).failedCount,
     },
   ] as const;
   const activity = useQuery({
@@ -181,9 +196,7 @@ export function DatabaseWorkspace({
     refetchIntervalInBackground: false,
   });
   function setTab(value: string) {
-    const next = new URLSearchParams(params);
-    next.set("tab", value);
-    setParams(next);
+    setView((current) => ({ ...current, databaseTab: value }));
     requestAnimationFrame(() => {
       const selectedTab = document.getElementById(`db-tab-${value}`);
       selectedTab?.focus();
@@ -236,7 +249,9 @@ export function DatabaseWorkspace({
           >
             <span className="database-tab-copy">
               <span>{label(value)}</span>
-              <small className="database-tab-purpose">{tabPurposes[value]}</small>
+              <small className="database-tab-purpose">
+                {tabPurposes[value]}
+              </small>
             </span>
           </button>
         ))}
@@ -284,9 +299,16 @@ export function DatabaseWorkspace({
                     {label(destination.tab)}
                     <ArrowUpRight size={16} aria-hidden="true" />
                   </span>
-                  <span className="database-destination-purpose">{tabPurposes[destination.tab]}</span>
+                  <span className="database-destination-purpose">
+                    {tabPurposes[destination.tab]}
+                  </span>
                   <span className="database-destination-metric">
-                    <strong>{format(destination.value, "field" in destination ? destination.field : "")}</strong>
+                    <strong>
+                      {format(
+                        destination.value,
+                        "field" in destination ? destination.field : "",
+                      )}
+                    </strong>
                     <small>{destination.metric}</small>
                   </span>
                 </button>
@@ -342,20 +364,12 @@ export function DatabaseWorkspace({
             <Activity observation={activity.data} filter={filter} />
           )
         ) : null}
-        {tab === "storage" ? (
-          <Storage
-            data={data}
-            filter={filter}
-          />
-        ) : null}
+        {tab === "storage" ? <Storage data={data} filter={filter} /> : null}
         {tab === "maintenance" ? (
           <Maintenance data={data} filter={filter} />
         ) : null}
         {tab === "durability" ? (
-          <Durability
-            data={data}
-            filter={filter}
-          />
+          <Durability data={data} filter={filter} />
         ) : null}
       </section>
     </div>
@@ -368,11 +382,11 @@ function Activity({
   observation: unknown;
   filter: string;
 }) {
-  const [params, setParams] = useSearchParams();
+  const [view, setView] = useViewState();
   const data = record(record(observation).data);
   const summary = record(data.summary);
   const capability = record(data.capability);
-  const selectedKey = params.get("dbSession") ?? "";
+  const selectedKey = view.databaseSession;
   const sessions = rows(data.sessions);
   const selected = sessions.find((row) => row.key === selectedKey);
   const available =
@@ -382,14 +396,10 @@ function Activity({
     close: closeInspector,
     onKeyDown: inspectorKeyDown,
   } = useInspector(selectedKey, "#db-tab-activity", () => {
-    const next = new URLSearchParams(params);
-    next.delete("dbSession");
-    setParams(next);
+    setView((current) => ({ ...current, databaseSession: "" }));
   });
   function select(row: RecordData) {
-    const next = new URLSearchParams(params);
-    next.set("dbSession", String(row.key));
-    setParams(next);
+    setView((current) => ({ ...current, databaseSession: String(row.key) }));
   }
   function backend(pid: unknown, start: unknown) {
     return sessions.find(
@@ -565,18 +575,12 @@ function Activity({
     </>
   );
 }
-function Storage({
-  data,
-  filter,
-}: {
-  data: RecordData;
-  filter: string;
-}) {
-  const [params, setParams] = useSearchParams();
+function Storage({ data, filter }: { data: RecordData; filter: string }) {
+  const [view, setView] = useViewState();
   const storage = record(data.storage);
   const coverage = record(storage.coverage);
   const capabilities = record(data.capabilities);
-  const key = params.get("dbRelation") ?? "";
+  const key = view.databaseRelation;
   const tables = rows(storage.tables ?? data.tables);
   const indexes = rows(storage.indexes);
   const selected = [...tables, ...indexes].find((row) => row.key === key);
@@ -585,14 +589,10 @@ function Storage({
     close: closeInspector,
     onKeyDown: inspectorKeyDown,
   } = useInspector(key, "#db-tab-storage", () => {
-    const next = new URLSearchParams(params);
-    next.delete("dbRelation");
-    setParams(next);
+    setView((current) => ({ ...current, databaseRelation: "" }));
   });
   function select(row: RecordData) {
-    const next = new URLSearchParams(params);
-    next.set("dbRelation", String(row.key));
-    setParams(next);
+    setView((current) => ({ ...current, databaseRelation: String(row.key) }));
   }
   return (
     <>
@@ -601,7 +601,10 @@ function Storage({
         fallback={capabilities.status}
         name="Storage"
       />
-      <Notice>Native disk capacity and usage are not observed by this SQL-only console. PostgreSQL logical size is shown separately.</Notice>
+      <Notice>
+        Native disk capacity and usage are not observed by this SQL-only
+        console. PostgreSQL logical size is shown separately.
+      </Notice>
       <RankedRelations data={storage.topRelations} />
       <div className="storage-coverage">
         <span>
@@ -663,7 +666,8 @@ function Storage({
                 <h3>Related indexes</h3>
                 <DataTable
                   data={indexes.filter(
-                    (index) => index.tableKey === (selected.tableKey ?? selected.key),
+                    (index) =>
+                      index.tableKey === (selected.tableKey ?? selected.key),
                   )}
                   name="Indexes for selected relation"
                 />
@@ -845,13 +849,7 @@ function Maintenance({ data, filter }: { data: RecordData; filter: string }) {
     </>
   );
 }
-function Durability({
-  data,
-  filter,
-}: {
-  data: RecordData;
-  filter: string;
-}) {
+function Durability({ data, filter }: { data: RecordData; filter: string }) {
   const durability = record(data.durability);
   const capabilities = record(data.capabilities);
   const available =
@@ -923,9 +921,11 @@ function Durability({
           </Panel>
         </>
       ) : null}
-      <div className="database-grid">
-      </div>
-      <Notice>Native backups and PITR configuration require independent verification. SQL WAL counters do not prove a usable backup or successful restore.</Notice>
+      <div className="database-grid"></div>
+      <Notice>
+        Native backups and PITR configuration require independent verification.
+        SQL WAL counters do not prove a usable backup or successful restore.
+      </Notice>
       {durability.truncated ? (
         <Notice>
           Durability diagnostics were truncated at the collection bound.

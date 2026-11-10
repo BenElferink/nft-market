@@ -6,9 +6,10 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { MemoryRouter, useLocation, useNavigate } from "react-router";
+import { MemoryRouter, useLocation } from "react-router";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { App } from "./App";
+import { ViewStateProvider, type ViewState } from "./ViewState";
 import { queryClient } from "./api";
 import { Screen } from "./screens";
 import { Pipeline } from "./Pipeline";
@@ -260,23 +261,20 @@ function fetcher(input: string) {
 }
 function Location() {
   const location = useLocation();
-  const navigate = useNavigate();
   return (
     <>
       <output aria-label="Current URL">
         {location.pathname}
         {location.search}
       </output>
-      <button onClick={() => void navigate(-1)}>Browser back</button>
-      <button onClick={() => void navigate(1)}>Browser forward</button>
     </>
   );
 }
-function wrap(element: React.ReactNode, url: string) {
+function wrap(element: React.ReactNode, url: string, initial: Partial<ViewState> = {}) {
   return render(
     <QueryClientProvider client={queryClient}>
       <MemoryRouter initialEntries={[url]}>
-        {element}
+        <ViewStateProvider initial={initial}>{element}</ViewStateProvider>
         <Location />
       </MemoryRouter>
     </QueryClientProvider>,
@@ -310,7 +308,7 @@ describe("console navigation", () => {
         return Promise.resolve(json({ items: [enriched], nextCursor: null }));
       return fetcher(input);
     }));
-    wrap(<Screen name="indexers" />, `/indexers?stage=stage%3Acatalog&node=${policy.id}&open=stage%3Acatalog&open=${shard.id}`);
+    wrap(<Screen name="indexers" />, "/indexers", { pipelineOpen: true, pipelineStage: "stage:catalog", pipelineNode: policy.id, pipelineExpanded: ["stage:catalog", shard.id] });
     const inspector = await screen.findByRole("complementary", { name: "Pipeline node inspector" });
     const assets = await within(inspector).findByRole("region", { name: "Policy assets" });
     expect(within(assets).getByText("Catalog assets").nextElementSibling).toHaveTextContent(expected);
@@ -347,9 +345,9 @@ describe("console navigation", () => {
       within(fixers).getByRole("button", { name: "Open Repair branch" }),
     );
     expect(screen.getByLabelText("Current URL")).toHaveTextContent(
-      "stage=stage%3Arepair",
+      "/indexers",
     );
-    await waitFor(() => expect(screen.getByRole("heading", { name: "Repair / work hierarchy" })).toHaveFocus());
+    await waitFor(() => expect(screen.getByRole("heading", { name: "Work hierarchy" })).toHaveFocus());
     expect(screen.getByRole("list", { name: "Hierarchy levels" })).toHaveTextContent("Repair cursorRepair jobs");
     fireEvent.click(screen.getByText("Read dependency edges (", { exact: false }));
     expect(
@@ -358,17 +356,20 @@ describe("console navigation", () => {
   });
 
   it.each(["/", "/overview"])(
-    "preserves legacy pipeline selections from %s",
+    "cleans legacy selection URLs without restoring stale views from %s",
     async (path) => {
       wrap(<App />, `${path}?stage=stage%3Acatalog&node=${job.id}`);
       expect(
         await screen.findByRole("heading", { name: "Pipeline" }),
       ).toBeInTheDocument();
       expect(screen.getByLabelText("Current URL")).toHaveTextContent(
-        `/indexers?stage=stage%3Acatalog&node=${job.id}`,
+        "/indexers",
       );
       const navigation = screen.getByRole("navigation", { name: "Console sections" });
       expect(within(navigation).getAllByRole("link").map((link) => link.getAttribute("aria-label"))).toEqual(["Pipeline", "Providers", "Failures", "Database"]);
+      expect(within(navigation).getByText("Tools").closest("details")).not.toHaveAttribute("open");
+      expect(navigation.querySelectorAll(":scope > a")).toHaveLength(2);
+      expect(within(navigation).getByRole("link", { name: "Database" })).toBeInTheDocument();
       expect(
         screen.queryByRole("link", { name: "Overview" }),
       ).not.toBeInTheDocument();
@@ -382,7 +383,7 @@ describe("console navigation", () => {
     expect(tip.getByText("Explicit node observation reason")).toBeInTheDocument();
     expect(tip.getByText(status === "ok" ? "Observed live slot" : "Last observed slot")).toBeInTheDocument();
     if(status !== "unavailable") expect(tip.getByText("5,000")).toBeInTheDocument();
-    else expect(tip.getAllByText("Unknown")).toHaveLength(2);
+    else expect(tip.getAllByText("Unknown")).toHaveLength(3);
   });
   it("distinguishes observed empty queues from unavailable queue-state metrics", async () => {
     const zeroStages = stages.map((stage) => ({
@@ -405,15 +406,25 @@ describe("console navigation", () => {
           : fetcher(input),
       ),
     );
-    wrap(<Screen name="indexers" />, "/indexers?stage=stage%3Acatalog");
+    wrap(<Screen name="indexers" />, "/indexers", { pipelineOpen: true, pipelineStage: "stage:catalog", pipelineExpanded: ["stage:catalog"] });
     expect(
       (await screen.findAllByText(/No unfinished queue work/)).length,
     ).toBeGreaterThan(0);
-    expect(
-      screen.getAllByText(
-        /Known queue counts are zero; other states unavailable/,
-      ).length,
-    ).toBeGreaterThan(0);
+    fireEvent.click(screen.getByRole("button", { name: "History" }));
+    expect(screen.getAllByText(/Known queue counts are zero; other states unavailable/).length).toBeGreaterThan(0);
+  });
+  it("shows each cursor once and does not describe known zero datum counts as gaps", async () => {
+    const compactStages = stages.map(stage => ({ ...stage, metrics: { ...stage.metrics, coveredSlot: 190, acceptedUnavailable: 0, dormantJobs: 0 } }));
+    vi.stubGlobal("fetch", vi.fn(async (input: string) => input.includes("indexers")
+      ? json(observation({ ...pipeline, topology: { ...pipeline.topology, stages: compactStages } })) : fetcher(input)));
+    wrap(<Screen name="indexers" />, "/indexers");
+    const tip = within(await screen.findByRole("region", { name: "Chain tip" }));
+    expect(await tip.findByText("190", { exact: true })).toBeInTheDocument();
+    expect(tip.getByText("210", { exact: true })).toBeInTheDocument();
+    expect(screen.getAllByText("190", { exact: true })).toHaveLength(1);
+    expect(screen.queryByText(/These remain unresolved data gaps/)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Open History branch" })).toHaveAttribute("aria-haspopup", "dialog");
+    expect(screen.getByText(/Accepted cursor 200/).closest("details")).not.toHaveAttribute("open");
   });
   it("shows dormant gaps separately and offers a dormant state filter", async () => {
     const dormantStages = stages.map((stage) => ({
@@ -428,9 +439,11 @@ describe("console navigation", () => {
         ? json(observation({ ...pipeline, topology: { ...pipeline.topology, stages: dormantStages } }))
         : fetcher(input),
     ));
-    wrap(<Screen name="indexers" />, "/indexers?stage=stage%3Adatum");
+    wrap(<Screen name="indexers" />, "/indexers", { pipelineOpen: true, pipelineStage: "stage:datum", pipelineExpanded: ["stage:datum"] });
     expect(await screen.findByText(/Accepted unavailable 3 · Dormant jobs 2/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Repair" }));
     expect(screen.getAllByText(/No runnable queue work/).length).toBeGreaterThan(0);
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Datum" }));
     const filter = screen.getByRole("combobox", { name: "Filter pipeline job state" });
     expect(within(filter).getByRole("option", { name: "Dormant" })).toBeInTheDocument();
     fireEvent.change(filter, { target: { value: "dormant" } });
@@ -517,14 +530,7 @@ describe("bounded persisted hierarchy", () => {
       });
     });
     vi.stubGlobal("fetch", fetch);
-    const params = new URLSearchParams({
-      stage: "stage:catalog",
-      state: "ready",
-    });
-    ["stage:catalog", unlinked.id, orphanWindow.id].forEach((id) =>
-      params.append("open", id),
-    );
-    wrap(<Screen name="indexers" />, `/indexers?${params}`);
+    wrap(<Screen name="indexers" />, "/indexers", { pipelineOpen: true, pipelineStage: "stage:catalog", pipelineJobState: "ready", pipelineExpanded: ["stage:catalog", unlinked.id, orphanWindow.id] });
     expect(
       await screen.findByRole("button", { name: "Job Nested ready job" }),
     ).toBeInTheDocument();
@@ -557,12 +563,12 @@ describe("bounded persisted hierarchy", () => {
         ?.searchParams.get("state"),
     ).toBe("ready");
   });
-  it("restores expanded ancestors and opaque selected-node evidence, retaining ancestors under job-state filters", async () => {
+  it("keeps expanded ancestors and opaque selected-node evidence in memory, retaining ancestors under job-state filters", async () => {
     const fetch = vi.fn(fetcher);
     vi.stubGlobal("fetch", fetch);
     wrap(
       <Screen name="indexers" />,
-      `/indexers?stage=stage%3Acatalog&open=stage%3Acatalog&open=${shard.id}&open=${policy.id}&open=${window.id}&node=${job.id}&state=ready`,
+      "/indexers", { pipelineOpen: true, pipelineStage: "stage:catalog", pipelineNode: job.id, pipelineJobState: "ready", pipelineExpanded: ["stage:catalog", shard.id, policy.id, window.id] },
     );
     await screen.findByRole("button", { name: "Open Catalog branch" });
     const inspector = await screen.findByRole("complementary", {
@@ -607,17 +613,13 @@ describe("bounded persisted hierarchy", () => {
       await within(inspector).findByText("Collector policy"),
     ).toBeInTheDocument();
     expect(screen.getByLabelText("Current URL")).toHaveTextContent(
-      `node=${policy.id}`,
+      "/indexers",
     );
-    fireEvent.click(screen.getByRole("button", { name: "Browser back" }));
-    expect(
-      await within(inspector).findByText("Catalog job"),
-    ).toBeInTheDocument();
   });
-  it("closes a deep-refreshed selected node with Escape and focuses its hierarchy", async () => {
+  it("closes an in-memory node selection with Escape and focuses its hierarchy", async () => {
     wrap(
       <Screen name="indexers" />,
-      `/indexers?stage=stage%3Acatalog&node=${job.id}`,
+      "/indexers", { pipelineOpen: true, pipelineStage: "stage:catalog", pipelineNode: job.id, pipelineExpanded: ["stage:catalog"] },
     );
     await screen.findByRole("button", { name: "Open Catalog branch" });
     const inspector = await screen.findByRole("complementary", {
@@ -637,14 +639,14 @@ describe("bounded persisted hierarchy", () => {
     );
     await waitFor(() =>
       expect(
-        screen.getByRole("heading", { name: "Catalog / work hierarchy" }),
+        screen.getByRole("heading", { name: "Work hierarchy" }),
       ).toHaveFocus(),
     );
   });
-  it("keeps branch pagination in the URL and restores it with browser back", async () => {
+  it("keeps branch pagination in memory with explicit first-page navigation", async () => {
     wrap(
       <Screen name="indexers" />,
-      "/indexers?stage=stage%3Acatalog&open=stage%3Acatalog",
+      "/indexers", { pipelineOpen: true, pipelineStage: "stage:catalog", pipelineExpanded: ["stage:catalog"] },
     );
     fireEvent.click(
       await screen.findByRole("button", { name: "Next page of Catalog" }),
@@ -653,9 +655,9 @@ describe("bounded persisted hierarchy", () => {
       await screen.findByText("Explicit unlinked work"),
     ).toBeInTheDocument();
     expect(screen.getByLabelText("Current URL")).toHaveTextContent(
-      "opaque-next",
+      "/indexers",
     );
-    fireEvent.click(screen.getByRole("button", { name: "Browser back" }));
+    fireEvent.click(screen.getByRole("button", { name: "First page of Catalog" }));
     expect(await screen.findByText("Shard 0")).toBeInTheDocument();
   });
 });
@@ -665,17 +667,17 @@ describe("database workspace", () => {
     vi.stubGlobal("fetch", fetch);
     wrap(
       <Screen name="database" />,
-      "/database?tab=storage&dbRelation=public.assets",
+      "/database", { databaseTab: "storage", databaseRelation: "public.assets" },
     );
     expect(
       await screen.findByRole("tab", { name: "Storage", selected: true }),
     ).toBeInTheDocument();
     expect(await screen.findByText(/Native disk capacity and usage are not observed/)).toBeInTheDocument();
     expect(
-      screen.getByRole("link", { name: "Browse all tables" }),
-    ).toHaveAttribute("href", expect.stringContaining("detail=tables"));
+      screen.getByRole("button", { name: "Browse all tables" }),
+    ).toBeInTheDocument();
     expect(
-      screen.getByRole("link", { name: "Browse all indexes" }),
+      screen.getByRole("button", { name: "Browse all indexes" }),
     ).toBeInTheDocument();
     expect(
       fetch.mock.calls.some(([input]) => input.includes("infrastructure")),
@@ -687,7 +689,7 @@ describe("database workspace", () => {
   it("identifies session selections by PID and backend start rather than PID alone", async () => {
     wrap(
       <Screen name="database" />,
-      "/database?tab=activity&dbSession=pid-10-start-a",
+      "/database", { databaseTab: "activity", databaseSession: "pid-10-start-a" },
     );
     const inspector = await screen.findByRole("complementary", {
       name: "Selected database session",
@@ -697,10 +699,10 @@ describe("database workspace", () => {
     fireEvent.click(screen.getByRole("button", { name: /PID 10\s*idle/i }));
     expect(await within(inspector).findByText("writer")).toBeInTheDocument();
   });
-  it("closes a deep-linked database session with Escape and restores the activity tab", async () => {
+  it("closes an in-memory database session with Escape and restores the activity tab", async () => {
     wrap(
       <Screen name="database" />,
-      "/database?tab=activity&dbSession=pid-10-start-a",
+      "/database", { databaseTab: "activity", databaseSession: "pid-10-start-a" },
     );
     const inspector = await screen.findByRole("complementary", {
       name: "Selected database session",
@@ -747,7 +749,7 @@ describe("database workspace", () => {
           : fetcher(input),
       ),
     );
-    wrap(<Screen name="database" />, "/database?tab=maintenance");
+    wrap(<Screen name="database" />, "/database", { databaseTab: "maintenance" });
     expect(
       await screen.findByText(/Maintenance diagnostics are unsupported/),
     ).toBeInTheDocument();
@@ -758,8 +760,8 @@ describe("database workspace", () => {
       screen.queryByRole("heading", { name: "Vacuum progress" }),
     ).not.toBeInTheDocument();
   });
-  it("supports keyboard tab selection and browser history", async () => {
-    wrap(<Screen name="database" />, "/database?tab=overview");
+  it("supports keyboard tab selection without changing the URL", async () => {
+    wrap(<Screen name="database" />, "/database");
     const overview = await screen.findByRole("tab", { name: "Overview" });
     fireEvent.keyDown(overview, { key: "ArrowRight" });
     expect(
@@ -768,10 +770,9 @@ describe("database workspace", () => {
     expect(
       await screen.findByRole("heading", { name: "Sessions" }),
     ).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Browser back" }));
-    expect(
-      await screen.findByRole("tab", { name: "Overview", selected: true }),
-    ).toBeInTheDocument();
+    expect(screen.getByLabelText("Current URL")).toHaveTextContent("/database");
+    fireEvent.click(screen.getByRole("tab", { name: "Overview" }));
+    expect(screen.getByRole("tab", { name: "Overview", selected: true })).toBeInTheDocument();
   });
 });
 describe("real retained history", () => {
@@ -814,7 +815,7 @@ describe("real retained history", () => {
         allowedEntities={["pipeline"]}
         stageId="stage:catalog"
       />,
-      "/indexers?metric=ready",
+      "/indexers", { historyMetric: "ready" },
     );
     expect(
       await screen.findByText(/No valid samples for this metric/),
@@ -841,7 +842,7 @@ describe("real retained history", () => {
         allowedEntities={["database"]}
         relationKey="public.assets"
       />,
-      "/database?tab=storage",
+      "/database", { databaseTab: "storage" },
     );
     expect(
       await screen.findByText(/No valid samples for this metric/),

@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { useSearchParams } from "react-router";
+import { useViewState } from "./ViewState";
 import { ArrowUpRight, Search, X } from "lucide-react";
 import { get, request, type ResponseFor } from "./api";
 import {
@@ -29,11 +29,10 @@ const definitions = {
 } as const;
 type ScreenName = keyof typeof definitions;
 export function Diagnostics({ name }: { name: ScreenName }) {
-  const [params, setParams] = useSearchParams();
-  const filter = params.get("q") ?? "";
+  const [view, setView] = useViewState();
+  const filter = view.diagnosticFilters[name];
   const path = `/api/v1/${name}` as const;
-  const failureCursor =
-    name === "failures" ? (params.get("failureCursor") ?? "") : "";
+  const failureCursor = name === "failures" ? view.failureCursor : "";
   const screenQuery = useQuery({
     queryKey: ["screen", name, failureCursor],
     queryFn: ({ signal }) =>
@@ -54,24 +53,24 @@ export function Diagnostics({ name }: { name: ScreenName }) {
   const page = definitions[name];
   const response = record(query.data);
   const showDetails =
-    params.has("detail") &&
+    view.detail !== null &&
     (name === "failures" ||
       (name === "database" &&
-        ["tables", "indexes", "sessions", "locks"].includes(
-          params.get("detail") ?? "",
-        )));
+        ["tables", "indexes", "sessions", "locks"].includes(view.detail.kind)));
   function setFilter(value: string) {
-    const next = new URLSearchParams(params);
-    if (value) next.set("q", value);
-    else next.delete("q");
-    setParams(next, { replace: true });
+    setView((current) => ({
+      ...current,
+      diagnosticFilters: { ...current.diagnosticFilters, [name]: value },
+    }));
   }
   return (
     <>
       <div className="page-heading">
         <div>
           <div className="eyebrow">{page.eyebrow}</div>
-          <h3 className="diagnostics-title">{page.title}</h3>
+          <h2 className="diagnostics-title" tabIndex={-1}>
+            {page.title}
+          </h2>
           <p>{page.description}</p>
         </div>
         <div className="page-fresh">
@@ -147,15 +146,12 @@ function Failures({
   observation: unknown;
   filter: string;
 }) {
-  const [params, setParams] = useSearchParams();
+  const [view, setView] = useViewState();
   const result = record(observation);
   const next = typeof result.nextCursor === "string" ? result.nextCursor : null;
-  const cursor = params.get("failureCursor") ?? "";
+  const cursor = view.failureCursor;
   function page(nextCursor: string | null) {
-    const updated = new URLSearchParams(params);
-    if (nextCursor) updated.set("failureCursor", nextCursor);
-    else updated.delete("failureCursor");
-    setParams(updated);
+    setView((current) => ({ ...current, failureCursor: nextCursor ?? "" }));
   }
   return (
     <>
@@ -231,10 +227,10 @@ const detailKinds = new Set([
   "locks",
 ]);
 function DetailPanel() {
-  const [params, setParams] = useSearchParams();
-  const kind = params.get("detail") ?? "";
-  const entity = params.get("entity") ?? "";
-  const cursor = params.get("cursor") ?? "";
+  const [view, setView] = useViewState();
+  const kind = view.detail?.kind ?? "";
+  const entity = view.detail?.entity ?? "";
+  const cursor = view.detail?.cursor ?? "";
   const title = useRef<HTMLHeadingElement>(null);
   const valid = detailKinds.has(kind);
   const previousFocus = useRef(
@@ -262,11 +258,7 @@ function DetailPanel() {
   const data = Array.isArray(payload.items) ? payload : body;
   const next = typeof data.nextCursor === "string" ? data.nextCursor : null;
   function close() {
-    const updated = new URLSearchParams(params);
-    updated.delete("detail");
-    updated.delete("entity");
-    updated.delete("cursor");
-    setParams(updated);
+    setView((current) => ({ ...current, detail: null }));
     requestAnimationFrame(() => {
       const target = previousFocus.current?.isConnected
         ? previousFocus.current
@@ -281,6 +273,7 @@ function DetailPanel() {
     <aside
       className="detail-panel panel"
       aria-label="Selected resource details"
+      data-inspector
       onKeyDown={(event) => {
         if (event.key === "Escape") {
           event.stopPropagation();
@@ -328,9 +321,14 @@ function DetailPanel() {
             {cursor ? (
               <button
                 onClick={() => {
-                  const updated = new URLSearchParams(params);
-                  updated.delete("cursor");
-                  setParams(updated);
+                  setView((current) =>
+                    current.detail
+                      ? {
+                          ...current,
+                          detail: { ...current.detail, cursor: "" },
+                        }
+                      : current,
+                  );
                 }}
               >
                 First page
@@ -339,9 +337,14 @@ function DetailPanel() {
             {next ? (
               <button
                 onClick={() => {
-                  const updated = new URLSearchParams(params);
-                  updated.set("cursor", next);
-                  setParams(updated);
+                  setView((current) =>
+                    current.detail
+                      ? {
+                          ...current,
+                          detail: { ...current.detail, cursor: next },
+                        }
+                      : current,
+                  );
                 }}
               >
                 Next page <ArrowUpRight size={12} />

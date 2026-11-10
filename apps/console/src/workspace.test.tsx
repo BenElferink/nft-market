@@ -13,6 +13,7 @@ import { ControlRoom } from "./ControlRoom";
 import { ProviderFocus } from "./ProviderFocus";
 import { ThemeToggle } from "./Theme";
 import { recent } from "./format";
+import { ViewStateProvider } from "./ViewState";
 
 function runtime(): ResponseFor<"/api/v1/runtime"> {
   const at = new Date().toISOString();
@@ -74,7 +75,7 @@ function runtime(): ResponseFor<"/api/v1/runtime"> {
 function wrap(element: React.ReactNode) {
   return render(
     <QueryClientProvider client={queryClient}>
-      <MemoryRouter>{element}</MemoryRouter>
+      <MemoryRouter><ViewStateProvider>{element}</ViewStateProvider></MemoryRouter>
     </QueryClientProvider>,
   );
 }
@@ -121,9 +122,7 @@ describe("visual provider summaries", () => {
       ),
     ).toBeInTheDocument();
     expect(
-      screen.getByText(data.sources.providerRecovery.reason, {
-        selector: ".recovery-source-reason",
-      }),
+      screen.getByText(data.sources.providerRecovery.reason),
     ).toBeInTheDocument();
     expect(
       screen.queryByText(
@@ -184,10 +183,10 @@ describe("visual provider summaries", () => {
       screen.getByRole("article", { name: "Ogmios admission" }),
     );
     expect(ogmios.getByText("Observed")).toBeInTheDocument();
-    expect(ogmios.getByText("9")).toBeInTheDocument();
+    expect(ogmios.getByText("1")).toBeInTheDocument();
     expect(
       screen.getByRole("article", { name: "Kupo admission" }),
-    ).toHaveTextContent("Unknownrequests admitted");
+    ).toHaveTextContent("No matching observation");
     expect(fetcher).not.toHaveBeenCalled();
   });
   it.each(["stale", "cached-error"])(
@@ -208,7 +207,7 @@ describe("visual provider summaries", () => {
         screen.getByRole("article", { name: "Ogmios admission" }),
       );
       expect(ogmios.getByText("Historical")).toBeInTheDocument();
-      expect(ogmios.getByText("20")).toBeInTheDocument();
+      expect(ogmios.getByText("2")).toBeInTheDocument();
       expect(ogmios.queryByText("Recovery pending")).not.toBeInTheDocument();
     },
   );
@@ -232,9 +231,7 @@ describe("unified workspace", () => {
     );
     vi.stubGlobal("fetch", fetcher);
     wrap(<ControlRoom focus="indexers" />);
-    expect(
-      await screen.findByRole("heading", { name: "Waiting on a dependency" }),
-    ).toBeInTheDocument();
+    expect(await screen.findByText("Startup pending")).toBeInTheDocument();
     expect(
       screen.getByRole("heading", { name: "Pipeline" }),
     ).toBeInTheDocument();

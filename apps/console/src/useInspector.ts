@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, type KeyboardEvent } from "react";
 
-// URL selection is the durable state. Focus follows explicit selections, not polls.
+// Focus follows explicit selections, not background observation refreshes.
 export function useInspector(
   selection: string,
   fallback: string,
@@ -23,9 +23,11 @@ export function useInspector(
   function close() {
     onClose();
     requestAnimationFrame(() => {
-      const target = origin.current?.isConnected
-        ? origin.current
-        : document.querySelector<HTMLElement>(fallback);
+      const target =
+        origin.current?.isConnected &&
+        !origin.current.closest("details:not([open]),[hidden]")
+          ? origin.current
+          : document.querySelector<HTMLElement>(fallback);
       if (target) {
         if (!target.matches("button,a,input,select,[tabindex]"))
           target.tabIndex = -1;

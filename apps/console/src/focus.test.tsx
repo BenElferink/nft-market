@@ -5,12 +5,13 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App";
 import { Screen } from "./screens";
 import { queryClient } from "./api";
+import { ViewStateProvider } from "./ViewState";
 
 function Location() {
   const location = useLocation();
   return (
     <output aria-label="Current URL">
-      {location.pathname + location.search}
+      {location.pathname + location.search + location.hash}
     </output>
   );
 }
@@ -59,15 +60,15 @@ function setup(url: string) {
 }
 describe("pipeline and provider focus", () => {
   it.each(["/", "/overview", "/infrastructure"])(
-    "opens Pipeline from %s and preserves links",
+    "opens a fresh Pipeline from %s and discards legacy selection queries",
     async (path) => {
-      const fetcher = setup(path + "?stage=stage%3Acatalog");
+      const fetcher = setup(path + "?stage=stage%3Acatalog&node=old-selection#pipeline");
       expect(
         await screen.findByRole("heading", { name: "Pipeline" }),
       ).toBeInTheDocument();
-      expect(screen.getByLabelText("Current URL")).toHaveTextContent(
-        "/indexers?stage=stage%3Acatalog",
-      );
+      expect(screen.getByLabelText("Current URL")).toHaveTextContent(/^\/indexers$/);
+      expect(fetcher.mock.calls.some(([url]) => url.startsWith("/api/v1/pipeline/") || url.includes("old-selection"))).toBe(false);
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
       expect(screen.getByRole("navigation").querySelectorAll("a")).toHaveLength(
         4,
       );
@@ -89,14 +90,20 @@ describe("pipeline and provider focus", () => {
     expect(
       await screen.findByRole("heading", { name: "Providers" }),
     ).toBeInTheDocument();
-    expect(screen.getByLabelText("Current URL")).toHaveTextContent(
-      "/providers",
-    );
+    expect(screen.getByLabelText("Current URL")).toHaveTextContent(/^\/providers$/);
     expect(
       await screen.findByRole("region", { name: "Provider admission" }),
     ).toHaveTextContent("Values remain unknown");
     expect(screen.queryByText("Render service layout")).not.toBeInTheDocument();
   });
+  it("discards database query selections instead of reopening old details", async () => {
+    setup("/database?tab=storage&dbRelation=old-relation&detail=tables#diagnostics");
+    expect(await screen.findByRole("tab", { name: "Overview" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByLabelText("Current URL")).toHaveTextContent(/^\/database$/);
+    expect(screen.queryByRole("complementary", { name: "Selected resource details" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("complementary", { name: "Selected database relation" })).not.toBeInTheDocument();
+  });
+
   it("discloses a truncated detail source without suggesting its final page is exhaustive", async () => {
     vi.stubGlobal(
       "fetch",
@@ -114,8 +121,11 @@ describe("pipeline and provider focus", () => {
     );
     render(
       <QueryClientProvider client={queryClient}>
-        <MemoryRouter initialEntries={["/database?detail=sessions"]}>
-          <Screen name="database" />
+        <MemoryRouter initialEntries={["/database"]}>
+          <ViewStateProvider initial={{ detail: { kind: "sessions", entity: "", cursor: "" } }}>
+            <Screen name="database" />
+          </ViewStateProvider>
+          <Location />
         </MemoryRouter>
       </QueryClientProvider>,
     );
@@ -125,5 +135,6 @@ describe("pipeline and provider focus", () => {
       ),
     ).toBeInTheDocument();
     expect(screen.getByText("End of this source sample")).toBeInTheDocument();
+    expect(screen.getByLabelText("Current URL")).toHaveTextContent(/^\/database$/);
   });
 });

@@ -62,6 +62,7 @@
       "codex/nft-203-recovery-lifecycle": false,
       "codex/nft-203-native-proof-budget": false,
       "codex/nft-363-console-redesign": false,
+      "codex/nft-365-console-simplify": false,
       "codex/repository-cleanup": false,
       "codex/nft-366-retire-broker-experiments": false
     }
