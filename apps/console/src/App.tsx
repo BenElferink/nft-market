@@ -10,6 +10,7 @@ import { useQuery } from "@tanstack/react-query";
 import { NavLink, Navigate, Route, Routes, useLocation } from "react-router";
 import {
   Database,
+  ChevronDown,
   LockKeyhole,
   LogOut,
   PlugZap,
@@ -271,6 +272,7 @@ function Shell({
   const [signingOut, setSigningOut] = useState(false);
   const location = useLocation();
   const main = useRef<HTMLElement>(null);
+  const tools = useRef<HTMLDetailsElement>(null);
   useEffect(() => {
     main.current?.focus({ preventScroll: true });
   }, [location.pathname]);
@@ -304,47 +306,38 @@ function Shell({
               <Brand />
             </NavLink>
             <nav aria-label="Console sections">
-              {screens.map(({ path, title, name, icon: Icon }) => (
-                <NavLink
-                  to={{
-                    pathname: path,
-                    search: location.search,
-                    hash:
-                      name === "indexers"
-                        ? "#pipeline"
-                        : name === "providers"
-                          ? "#providers"
-                          : "#diagnostics",
-                  }}
-                  aria-label={title}
-                  onClick={(event) => {
-                    if (
-                      event.button !== 0 ||
-                      event.metaKey ||
-                      event.ctrlKey ||
-                      event.shiftKey ||
-                      event.altKey
-                    )
-                      return;
-                    const section = document.getElementById(
-                      name === "indexers"
-                        ? "pipeline"
-                        : name === "providers"
-                          ? "providers"
-                          : "diagnostics",
-                    );
-                    section?.scrollIntoView?.({ block: "start" });
-                    section
-                      ?.querySelector<HTMLElement>("h2, h1")
-                      ?.focus({ preventScroll: true });
-                  }}
-                  key={path}
-                  className={({ isActive }) => (isActive ? "active" : "")}
-                >
-                  <Icon size={16} aria-hidden="true" />
-                  <span>{title}</span>
-                </NavLink>
+              {screens.slice(0, 2).map((screen) => (
+                <SectionLink key={screen.path} screen={screen} />
               ))}
+              <details
+                className={`tools-navigation ${["/database", "/failures"].includes(location.pathname) ? "active" : ""}`}
+                ref={tools}
+                onBlur={(event) => {
+                  if (!event.currentTarget.contains(event.relatedTarget))
+                    event.currentTarget.open = false;
+                }}
+                onKeyDown={(event) => {
+                  if (event.key === "Escape") {
+                    event.currentTarget.open = false;
+                    event.currentTarget.querySelector("summary")?.focus();
+                  }
+                }}
+              >
+                <summary>
+                  Tools <ChevronDown size={13} aria-hidden="true" />
+                </summary>
+                <div className="tools-links">
+                  {screens.slice(2).map((screen) => (
+                    <SectionLink
+                      key={screen.path}
+                      screen={screen}
+                      onNavigate={() => {
+                        if (tools.current) tools.current.open = false;
+                      }}
+                    />
+                  ))}
+                </div>
+              </details>
             </nav>
             <div className="console-actions">
               <ThemeToggle />
@@ -357,6 +350,7 @@ function Shell({
               <button
                 className="quiet"
                 disabled={signingOut}
+                aria-label="Sign out"
                 onClick={() => void signOut()}
               >
                 <LogOut size={15} aria-hidden="true" />
@@ -391,16 +385,51 @@ function Shell({
                 />
               </Routes>
             </Suspense>
-            <footer>
-              <span>
-                <LockKeyhole size={11} aria-hidden="true" /> Read only owner
-                console
-              </span>
-              <span>Stored observations · Read only</span>
-            </footer>
           </main>
         </div>
       </div>
     </>
+  );
+}
+
+function SectionLink({
+  screen: { path, name, title, icon: Icon },
+  onNavigate,
+}: {
+  screen: (typeof screens)[number];
+  onNavigate?: () => void;
+}) {
+  const location = useLocation();
+  const sectionId =
+    name === "indexers"
+      ? "pipeline"
+      : name === "providers"
+        ? "providers"
+        : "diagnostics";
+  return (
+    <NavLink
+      to={{ pathname: path, search: location.search, hash: `#${sectionId}` }}
+      aria-label={title}
+      onClick={(event) => {
+        if (
+          event.button !== 0 ||
+          event.metaKey ||
+          event.ctrlKey ||
+          event.shiftKey ||
+          event.altKey
+        )
+          return;
+        onNavigate?.();
+        const section = document.getElementById(sectionId);
+        section?.scrollIntoView?.({ block: "start" });
+        section
+          ?.querySelector<HTMLElement>("h2, h1")
+          ?.focus({ preventScroll: true });
+      }}
+      className={({ isActive }) => (isActive ? "active" : "")}
+    >
+      <Icon size={16} aria-hidden="true" />
+      <span>{title}</span>
+    </NavLink>
   );
 }

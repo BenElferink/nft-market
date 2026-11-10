@@ -19,21 +19,18 @@ const providers = [
     key: "ogmios",
     name: "Ogmios",
     purpose: "Node confirmation",
-    detail: "Network identity & chain proofs",
     icon: Radio,
   },
   {
     key: "utxorpc",
     name: "UTxORPC",
     purpose: "Chain stream",
-    detail: "Native block ingestion",
     icon: ArrowDownToLine,
   },
   {
     key: "kupo",
     name: "Kupo",
     purpose: "Indexed lookups",
-    detail: "Bounded ledger queries",
     icon: Cable,
   },
 ] as const;
@@ -122,7 +119,7 @@ export function ProviderFocus({
         </label>
       </div>
       <div className="provider-grid">
-        {providers.map(({ key, name, purpose, detail, icon: Icon }) => {
+        {providers.map(({ key, name, purpose, icon: Icon }) => {
           const row = items.find(
             (item) => item.provider === key && item.network === network,
           );
@@ -162,16 +159,21 @@ export function ProviderFocus({
               key={key}
               aria-label={`${name} admission`}
             >
-              <div className="provider-card-head">
+              <div className="provider-identity">
                 <span className="provider-icon">
-                  <Icon size={22} aria-hidden="true" />
+                  <Icon size={19} aria-hidden="true" />
                 </span>
-                <Badge status={stateText} />
+                <div>
+                  <h3>{name}</h3>
+                  <p>{purpose}</p>
+                </div>
               </div>
-              <h3>{name}</h3>
-              <span className="provider-purpose">{purpose}</span>
-              <p>{detail}</p>
-              {key !== "kupo" ? (
+              <Badge status={stateText} />
+              {!observed ? (
+                <p className="provider-empty">
+                  No matching observation; counts stay unknown.
+                </p>
+              ) : key !== "kupo" ? (
                 <div
                   className="connection-lanes"
                   aria-label={`${name} session counts`}
@@ -206,30 +208,8 @@ export function ProviderFocus({
                     {format(observed ? numeric(row.requests_admitted) : null)}
                   </strong>
                   <span>requests admitted</span>
-                  <small>Session counts do not apply to unary lookups.</small>
                 </div>
               )}
-              <div className="provider-totals">
-                <span>
-                  <strong>
-                    {format(observed ? numeric(row.protocol_calls) : null)}
-                  </strong>{" "}
-                  protocol calls
-                </span>
-                <span>
-                  <strong>
-                    {format(observed ? numeric(row.stream_events) : null)}
-                  </strong>{" "}
-                  stream events
-                </span>
-              </div>
-              <small className="admission-boundary">
-                {state === "unknown"
-                  ? "No matching observation; counts stay unknown."
-                  : state === "stale"
-                    ? "Historical counts; current admission is unknown."
-                    : "Admission evidence; provider health is unverified."}
-              </small>
             </article>
           );
         })}
@@ -267,30 +247,27 @@ export function ProviderFocus({
                       ? "Recovery is pending. Stored deadlines coordinate automatic retries."
                       : "No open episodes in this retained sample."}
             </p>
-            {recovery?.reason ? (
-              <p className="recovery-source-reason">{recovery.reason}</p>
-            ) : null}
             <small title={time(recovery?.sampledAt)}>
               Observed {age(recovery?.sampledAt)} · Counts cover retained
               episodes, not global provider health.
             </small>
           </div>
         </div>
-        <dl className="recovery-stats">
-          {[
-            { label: "Open", count: activeRecovery },
-            { label: "Retrying", count: recoveryCount("retrying") },
-            { label: "Escalated", count: escalated },
-            { label: "Resolved", count: recoveryCount("resolved") },
-          ].map((item) => (
-            <div key={item.label}>
-              <dt>{item.label}</dt>
-              <dd className={item.count === null ? "unknown-count" : ""}>
-                {format(item.count)}
-              </dd>
-            </div>
-          ))}
-        </dl>
+        {activeRecovery !== null ? (
+          <dl className="recovery-stats">
+            {[
+              { label: "Open", count: activeRecovery },
+              { label: "Escalated", count: escalated },
+            ].map((item) => (
+              <div key={item.label}>
+                <dt>{item.label}</dt>
+                <dd className={item.count === null ? "unknown-count" : ""}>
+                  {format(item.count)}
+                </dd>
+              </div>
+            ))}
+          </dl>
+        ) : null}
       </section>
       <details className="provider-details runtime-details">
         <summary>
@@ -300,8 +277,8 @@ export function ProviderFocus({
         <RuntimeEvidence data={data} view="providers" />
       </details>
       <p className="provider-boundary">
-        Calls, sessions and events are separate counters. These observations do
-        not establish billing, remaining quota or remote session closure.
+        Stored admission evidence; provider health, billing, quota and remote
+        session closure remain unverified.
       </p>
     </div>
   );

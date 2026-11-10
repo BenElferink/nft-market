@@ -71,7 +71,9 @@ export function Diagnostics({ name }: { name: ScreenName }) {
       <div className="page-heading">
         <div>
           <div className="eyebrow">{page.eyebrow}</div>
-          <h3 className="diagnostics-title">{page.title}</h3>
+          <h2 className="diagnostics-title" tabIndex={-1}>
+            {page.title}
+          </h2>
           <p>{page.description}</p>
         </div>
         <div className="page-fresh">

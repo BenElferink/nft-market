@@ -55,6 +55,18 @@ test("unified branded workspace, progressive detail and both themes across break
     "background-color",
     "rgb(21, 16, 29)",
   );
+  // Headline facts have a single main-view home, with full evidence on demand.
+  await expect(
+    page.locator(".chain-position").getByText("300", { exact: true }),
+  ).toHaveCount(1);
+  await expect(
+    page.locator(
+      ".pipeline-vitals, .room-hero, .diagnostic-launchers, .provider-totals",
+    ),
+  ).toHaveCount(0);
+  await expect(
+    page.getByRole("link", { name: "Database", exact: true }),
+  ).not.toBeVisible();
   const directory = process.env.CONSOLE_REVIEW_ARTIFACT_DIR;
   if (directory)
     await page.screenshot({
@@ -62,6 +74,20 @@ test("unified branded workspace, progressive detail and both themes across break
       fullPage: true,
       animations: "disabled",
     });
+  const tools = page.locator(".tools-navigation");
+  const toolsToggle = tools.locator("summary");
+  await toolsToggle.focus();
+  await page.keyboard.press("Enter");
+  await expect(tools).toHaveAttribute("open", "");
+  await expect(tools.getByRole("link", { name: "Database" })).toBeVisible();
+  if (directory)
+    await page.screenshot({
+      path: path.join(directory, "console-tools-dark.png"),
+      animations: "disabled",
+    });
+  await page.keyboard.press("Escape");
+  await expect(tools).not.toHaveAttribute("open");
+  await expect(toolsToggle).toBeFocused();
   await page.getByRole("button", { name: "Switch to light theme" }).click();
   expect(
     await page.evaluate(() =>
@@ -118,6 +144,7 @@ test("unified branded workspace, progressive detail and both themes across break
       fullPage: true,
       animations: "disabled",
     });
+  await page.getByText("Tools", { exact: true }).click();
   await page
     .getByRole("navigation", { name: "Console sections" })
     .getByRole("link", { name: "Database", exact: true })

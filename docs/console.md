@@ -104,18 +104,23 @@ See the [visual reference](images/console/README.md) for desktop, mobile and exp
 screenshots rendered against synthetic local fixtures.
 
 Pipeline (`/indexers`) opens the workspace at the top. The sticky section links
-focus Pipeline, Providers or the investigation tools without replacing the main
-pipeline/provider context. The old `/`, `/overview` and `/infrastructure` URLs
+focus Pipeline or Providers. A single Tools menu opens Failures or Database
+without replacing the main pipeline/provider context. The old `/`, `/overview`
+and `/infrastructure` URLs
 redirect to Pipeline; `/sources` redirects to Providers. Existing query state and
 node/database deep links are retained. Database and Failures expand an
 investigation area in the same workspace and fetch only when opened.
 
-The main view leads with observed worker readiness, original source clocks,
-chain cursors and queue trends. Pipeline cards connect the primary indexing flow
-and separate recovery paths. Selecting a stage opens the work explorer; the tree
+A compact header shows observed worker readiness. Chain coverage, stable target,
+node head and distance appear once in the chain summary; a separate queue total
+shows ready and parked work. Accepted cursor and stability calculation sit behind
+Cursor details. Compact stage cards separate primary indexing from recovery; one
+color key explains queue strips, while full state counts remain in the explorer.
+Selecting a stage opens the work explorer; the tree
 and selected-node reads remain on demand. Providers show per-network admission
-counts, unknown/historical states and recovery/escalation summaries. Full counters,
-episodes and attempts sit behind a disclosure. Counts do not imply remote health
+counts in compact rows, unknown/historical states and retained open/escalated
+recovery counts. Protocol counters and retry/resolution totals are shown only in
+the detailed evidence. Full counters, episodes and attempts sit behind a disclosure. Counts do not imply remote health
 or quota availability. Native Render service maps, activation placeholders and
 duplicated infrastructure panels are not part of the UI. Use Render's existing
 dashboard for native deployment, resource and billing information.
@@ -146,7 +151,8 @@ Shared pipeline/provider reads are made once per workspace and reuse the query
 cache. They refresh
 every fifteen seconds; Database reads its sixty-second sample and activity keeps
 its existing fifteen-second sample. Background tabs do not poll. Optional worker and
-archive diagnostics sit behind a disclosure in the investigation area. Every provider panel keeps
+archive diagnostics sit behind a disclosure below the main workspace. Every
+provider panel keeps
 its source clocks, and provider admission counters do not establish provider health,
 remote session closure, Free eligibility or spend. Database relation inspection shows
 indexes associated with the selected table or index's parent table; truncated detail

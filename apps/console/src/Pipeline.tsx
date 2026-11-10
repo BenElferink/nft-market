@@ -53,8 +53,7 @@ const stagePresentation: Record<string, { purpose: string; path: string[] }> = {
     path: ["Repair cursor", "Repair jobs"],
   },
   datum: {
-    purpose:
-      "Recover missing datum data; accepted unavailable entries stay dormant until verified bytes appear.",
+    purpose: "Recover missing datum preimages.",
     path: ["Waiting gates", "Repair jobs"],
   },
   resync: {
@@ -148,7 +147,13 @@ export function Sparkline({
     </svg>
   );
 }
-function StateBar({ metrics }: { metrics: unknown }) {
+function StateBar({
+  metrics,
+  compact = false,
+}: {
+  metrics: unknown;
+  compact?: boolean;
+}) {
   const data = record(metrics);
   const values = ["ready", "leased", "delayed", "exhausted"]
     .map((key) => ({ key, value: numeric(data[key]) }))
@@ -157,7 +162,7 @@ function StateBar({ metrics }: { metrics: unknown }) {
   const total = values.reduce((sum, item) => sum + (item.value ?? 0), 0);
   if (!values.length) return null;
   return (
-    <div className="state-strip">
+    <div className={`state-strip ${compact ? "compact" : ""}`}>
       <div className="state-bar" aria-hidden="true">
         {(total > 0 ? values : []).map((item) => (
           <span
@@ -167,7 +172,10 @@ function StateBar({ metrics }: { metrics: unknown }) {
           />
         ))}
       </div>
-      <span>
+      {compact && values.length < 4 ? (
+        <small className="queue-partial">Partial counts</small>
+      ) : null}
+      <span className={compact ? "sr-only" : undefined}>
         {total === 0
           ? values.length === 4
             ? dormant !== null && dormant > 0
@@ -326,86 +334,72 @@ export function Pipeline({
       return next;
     });
   }
-  const covered = numeric(data.historyCoveredSlot);
-  const historyLag = numeric(data.historyLagSlots);
   return (
     <div className="pipeline-workspace">
-      <Panel
-        title="Chain tip"
-        className="cursor-panel"
-        extra={<Badge status={data.tipStatus} />}
-      >
-        <div className="pipeline-tip">
-          <div>
-            <span className="eyebrow">
-              {data.tipStatus === "ok"
-                ? "Observed live slot"
-                : "Last observed slot"}
-            </span>
-            <strong>{format(data.tipSlot)}</strong>
+      <div className="pipeline-overview">
+        <Panel
+          title="Chain tip"
+          className="cursor-panel"
+          extra={<Badge status={data.tipStatus} />}
+        >
+          <div className="chain-position">
+            <div>
+              <span>Covered through</span>
+              <strong>{format(data.historyCoveredSlot)}</strong>
+              <Sparkline
+                points={points}
+                metric="historyCoveredSlot"
+                name="History covered slot"
+              />
+            </div>
+            <div>
+              <span>Stable target</span>
+              <strong>{format(data.stableTargetSlot)}</strong>
+            </div>
+            <div>
+              <span>
+                {data.tipStatus === "ok"
+                  ? "Observed live slot"
+                  : "Last observed slot"}
+              </span>
+              <strong>{format(data.tipSlot)}</strong>
+            </div>
+            <div className="chain-distance">
+              <span>Distance to target</span>
+              <strong>
+                {format(data.historyLagSlots)} <em>slots</em>
+              </strong>
+              <Sparkline
+                points={points}
+                metric="historyLagSlots"
+                name="History lag"
+              />
+            </div>
           </div>
-          <div className="cursor-step">
-            <span className="eyebrow">Covered through</span>
-            <strong>{format(data.historyCoveredSlot)}</strong>
-            <small>Verified history cursor</small>
+          <div className="chain-source">
+            <span>Node observed {age(data.tipObservedAt)}</span>
+            {data.tipReason ? <span>{format(data.tipReason)}</span> : null}
           </div>
-          <div className="cursor-step">
-            <span className="eyebrow">Stable target</span>
-            <strong>{format(data.stableTargetSlot)}</strong>
-            <small>Node head − {format(data.stabilitySlots)} slots</small>
-          </div>
-          <div>
-            <span className="eyebrow">Observed</span>
-            <span>{age(data.tipObservedAt)}</span>
-          </div>
-          <div>
-            <span className="eyebrow">Stability buffer</span>
-            <span>{format(data.stabilitySlots)} slots</span>
-          </div>
-        </div>
-        {data.tipReason ? (
-          <p className="note">{format(data.tipReason)}</p>
-        ) : null}
-      </Panel>
-      <div className="pipeline-vitals">
-        <article>
-          <span className="eyebrow">HISTORY / COVERED THROUGH</span>
-          <strong>{format(covered)}</strong>
-          <small>Accepted cursor {format(data.historyAcceptedSlot)}</small>
-          <Sparkline
-            points={points}
-            metric="historyCoveredSlot"
-            name="History covered slot"
-          />
-        </article>
-        <article>
-          <span className="eyebrow">DISTANCE / STABLE TARGET</span>
-          <strong>
-            {format(historyLag)} <em>slots</em>
-          </strong>
-          <small>Stable target {format(data.stableTargetSlot)}</small>
-          <Sparkline
-            points={points}
-            metric="historyLagSlots"
-            name="History lag"
-          />
-        </article>
-        <article>
-          <span className="eyebrow">QUEUES / READY WORK</span>
+          <details className="cursor-details">
+            <summary>Cursor details</summary>
+            <p>
+              Accepted cursor {format(data.historyAcceptedSlot)} · Stability
+              buffer {format(data.stabilitySlots)} slots. Stable target = node
+              head − buffer; distance = target − verified coverage, bounded at
+              zero. These are slot distances, not a completion percentage.
+            </p>
+          </details>
+        </Panel>
+        <Panel title="Queue" className="queue-overview">
+          <span>Ready work</span>
           <strong>{format(sum(data.queues, "ready"))}</strong>
           <small>
-            {format(sum(data.queues, "parkedFailures"))} parked queue failures
+            {format(sum(data.queues, "parkedFailures"))} parked failures
           </small>
           <Sparkline points={points} metric="ready" name="Ready backlog" />
-        </article>
+        </Panel>
       </div>
-      <Panel
-        title="Indexing & recovery"
-        extra={
-          <span className="chip">Normal indexing + independent fixers</span>
-        }
-        className="topology-panel"
-      >
+      <Panel title="Indexing & recovery" className="topology-panel">
         {loading && !stages.length ? (
           <Notice>Loading pipeline topology…</Notice>
         ) : !stages.length ? (
@@ -427,11 +421,6 @@ export function Pipeline({
                       <h3 id={`${group.id}-heading`}>{group.title}</h3>
                       <p>{group.description}</p>
                     </div>
-                    <span className="chip">
-                      {group.id === "indexing"
-                        ? "Primary flow"
-                        : "Recovery paths"}
-                    </span>
                   </header>
                   <div className="stage-grid">
                     {group.stages.map((key) => {
@@ -447,15 +436,6 @@ export function Pipeline({
                           aria-pressed={explorerOpen && node?.id === stageId}
                           onClick={() => node && chooseStage(node.id)}
                         >
-                          <span className="stage-tag">
-                            {group.id === "indexing"
-                              ? {
-                                  history: "CHAIN",
-                                  catalog: "ASSETS",
-                                  market: "MARKETS",
-                                }[key]
-                              : "FIX"}
-                          </span>
                           <span className="stage-title">
                             {node?.label ?? label(key)}
                           </span>
@@ -463,47 +443,42 @@ export function Pipeline({
                           <span className="stage-purpose">
                             {stagePresentation[key]?.purpose}
                           </span>
-                          {group.id === "indexing" && (
-                            <span className="stage-connection">
-                              <Network size={12} aria-hidden="true" />
-                              {key === "history"
-                                ? "Feeds catalog + market"
-                                : "From verified history"}
-                            </span>
-                          )}
-                          <div className="stage-primary-metric">
-                            <strong>
-                              {format(
-                                node?.metrics?.[
-                                  {
-                                    history: "coveredSlot",
-                                    catalog: "policies",
-                                    market: "ready",
-                                    repair: "slot",
-                                    datum: "waitingJobs",
-                                    resync: "incomplete",
-                                  }[key] ?? ""
-                                ],
-                              )}
-                            </strong>
-                            <small>
-                              {
+                          {!["history", "market"].includes(key) ? (
+                            <div className="stage-primary-metric">
+                              <strong>
+                                {format(
+                                  node?.metrics?.[
+                                    {
+                                      history: "coveredSlot",
+                                      catalog: "policies",
+                                      market: "ready",
+                                      repair: "slot",
+                                      datum: "waitingJobs",
+                                      resync: "incomplete",
+                                    }[key] ?? ""
+                                  ],
+                                )}
+                              </strong>
+                              <small>
                                 {
-                                  history: "verified slot",
-                                  catalog: "policies observed",
-                                  market: "jobs ready",
-                                  repair: "repair slot",
-                                  datum: "jobs waiting",
-                                  resync: "unfinished targets",
-                                }[key]
-                              }
-                            </small>
-                          </div>
-                          <StateBar metrics={node?.metrics} />
+                                  {
+                                    history: "verified slot",
+                                    catalog: "policies observed",
+                                    market: "jobs ready",
+                                    repair: "repair slot",
+                                    datum: "jobs waiting",
+                                    resync: "unfinished targets",
+                                  }[key]
+                                }
+                              </small>
+                            </div>
+                          ) : null}
+                          <StateBar metrics={node?.metrics} compact />
                           {node?.kind === "stage" &&
                           node?.id === "stage:datum" &&
-                          numeric(node?.metrics?.acceptedUnavailable) !==
-                            null ? (
+                          ((numeric(node?.metrics?.acceptedUnavailable) ?? 0) >
+                            0 ||
+                            (numeric(node?.metrics?.dormantJobs) ?? 0) > 0) ? (
                             <span className="stage-purpose">
                               Accepted unavailable{" "}
                               {format(node.metrics?.acceptedUnavailable)} ·
@@ -519,6 +494,14 @@ export function Pipeline({
                     })}
                   </div>
                 </section>
+              ))}
+            </div>
+            <div className="queue-key" aria-label="Queue state colors">
+              {["ready", "leased", "delayed", "exhausted"].map((state) => (
+                <span key={state}>
+                  <i className={`segment-${state}`} aria-hidden="true" />
+                  {label(state)}
+                </span>
               ))}
             </div>
             <details className="dependency-list">

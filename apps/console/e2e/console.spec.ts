@@ -21,6 +21,8 @@ for (const width of [320, 768, 1440])
     await signIn(page);
     await expect(page).toHaveURL(/\/indexers\?stage=/);
     for (const [link, title] of routes) {
+      if (["Database", "Failures"].includes(link))
+        await page.getByText("Tools", { exact: true }).click();
       await page
         .getByRole("navigation", { name: "Console sections" })
         .getByRole("link", { name: link, exact: true })
@@ -90,7 +92,9 @@ for (const width of [320, 768, 1440])
               fullPage: true,
             });
         }
-        await expect(page.getByRole("tab", { name: "Overview", exact: true })).toBeFocused();
+        await expect(
+          page.getByRole("tab", { name: "Overview", exact: true }),
+        ).toBeFocused();
         await page.getByRole("tab", { name: "Activity" }).focus();
         await page.keyboard.press("ArrowRight");
         await expect(page.getByRole("tab", { name: "Storage" })).toBeFocused();

@@ -61,7 +61,8 @@
       "codex/nft-360-broker-startup": false,
       "codex/nft-203-recovery-lifecycle": false,
       "codex/nft-203-native-proof-budget": false,
-      "codex/nft-363-console-redesign": false
+      "codex/nft-363-console-redesign": false,
+      "codex/nft-365-console-simplify": false
     }
   },
   "ignoreCommand": "node --test ../../scripts/vercel-source-only.test.mjs && node ../../scripts/vercel-source-only.mjs",

@@ -369,6 +369,9 @@ describe("console navigation", () => {
       );
       const navigation = screen.getByRole("navigation", { name: "Console sections" });
       expect(within(navigation).getAllByRole("link").map((link) => link.getAttribute("aria-label"))).toEqual(["Pipeline", "Providers", "Failures", "Database"]);
+      expect(within(navigation).getByText("Tools").closest("details")).not.toHaveAttribute("open");
+      expect(navigation.querySelectorAll(":scope > a")).toHaveLength(2);
+      expect(within(navigation).getByRole("link", { name: "Database" })).toBeInTheDocument();
       expect(
         screen.queryByRole("link", { name: "Overview" }),
       ).not.toBeInTheDocument();
@@ -382,7 +385,7 @@ describe("console navigation", () => {
     expect(tip.getByText("Explicit node observation reason")).toBeInTheDocument();
     expect(tip.getByText(status === "ok" ? "Observed live slot" : "Last observed slot")).toBeInTheDocument();
     if(status !== "unavailable") expect(tip.getByText("5,000")).toBeInTheDocument();
-    else expect(tip.getAllByText("Unknown")).toHaveLength(2);
+    else expect(tip.getAllByText("Unknown")).toHaveLength(3);
   });
   it("distinguishes observed empty queues from unavailable queue-state metrics", async () => {
     const zeroStages = stages.map((stage) => ({
@@ -414,6 +417,19 @@ describe("console navigation", () => {
         /Known queue counts are zero; other states unavailable/,
       ).length,
     ).toBeGreaterThan(0);
+  });
+  it("shows each cursor once and does not describe known zero datum counts as gaps", async () => {
+    const compactStages = stages.map(stage => ({ ...stage, metrics: { ...stage.metrics, coveredSlot: 190, acceptedUnavailable: 0, dormantJobs: 0 } }));
+    vi.stubGlobal("fetch", vi.fn(async (input: string) => input.includes("indexers")
+      ? json(observation({ ...pipeline, topology: { ...pipeline.topology, stages: compactStages } })) : fetcher(input)));
+    wrap(<Screen name="indexers" />, "/indexers");
+    const tip = within(await screen.findByRole("region", { name: "Chain tip" }));
+    expect(await tip.findByText("190", { exact: true })).toBeInTheDocument();
+    expect(tip.getByText("210", { exact: true })).toBeInTheDocument();
+    expect(screen.getAllByText("190", { exact: true })).toHaveLength(1);
+    expect(screen.queryByText(/These remain unresolved data gaps/)).not.toBeInTheDocument();
+    expect(screen.getAllByText("Partial counts").length).toBeGreaterThan(0);
+    expect(screen.getByText(/Accepted cursor 200/).closest("details")).not.toHaveAttribute("open");
   });
   it("shows dormant gaps separately and offers a dormant state filter", async () => {
     const dormantStages = stages.map((stage) => ({
