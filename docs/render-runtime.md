@@ -129,11 +129,6 @@ flags false and do not switch to `active` merely to repair owner display. After
 native read verification, record that evidence separately from ingestion or
 trading readiness.
 
-For a bounded experiment that leaves the persistent broker in standby, see
-[timed broker qualification](render-broker-qualification.md). Its GitHub-only
-one-off job uses the normal broker under a fixed process timeout and is shipped
-unarmed; it does not change trading activation or credential configuration.
-
 1. Run the relevant backend, fresh-PG18, console, compatibility and deployment
    checks and review the final change. All SQL fixtures use the fresh PG18
    baseline. Do not bypass required hosted
