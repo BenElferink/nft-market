@@ -13,13 +13,6 @@ on:
       - scripts/render-backup-qualification-admission.json
       - scripts/test_render_backup_qualification.py
       - .github/workflows/render-backup-qualification.yml
-      - scripts/render-broker-qualification.py
-      - scripts/test_render_broker_qualification.py
-      - scripts/test_render_broker_preflight_retry.py
-      - scripts/qualify-broker-sql.py
-      - scripts/render-broker-qualification-remote.sh
-      - scripts/render-broker-qualification-admission.json
-      - .github/workflows/render-broker-qualification.yml
       - scripts/render-provider-config.py
       - scripts/test_render_provider_config.py
       - .github/workflows/render-provider-config.yml
@@ -47,13 +40,6 @@ on:
       - scripts/render-backup-qualification-admission.json
       - scripts/test_render_backup_qualification.py
       - .github/workflows/render-backup-qualification.yml
-      - scripts/render-broker-qualification.py
-      - scripts/test_render_broker_qualification.py
-      - scripts/test_render_broker_preflight_retry.py
-      - scripts/qualify-broker-sql.py
-      - scripts/render-broker-qualification-remote.sh
-      - scripts/render-broker-qualification-admission.json
-      - .github/workflows/render-broker-qualification.yml
       - scripts/render-provider-config.py
       - scripts/test_render_provider_config.py
       - .github/workflows/render-provider-config.yml
@@ -87,5 +73,4 @@ jobs:
         run: |
           python3 -m unittest discover -s scripts -p 'test_render*.py'
           sh -n deploy/render/entrypoint.sh
-          sh -n scripts/render-broker-qualification-remote.sh
-          python3 -m py_compile scripts/qualify-render-baseline.py scripts/qualify-broker-sql.py
+          python3 -m py_compile scripts/qualify-render-baseline.py
