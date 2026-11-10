@@ -1,6 +1,8 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
+  // Keep repository guidance centralized at the workspace root.
+  agentRules: false,
   // Catalog media uses direct browser delivery with local stock-art fallback.
   // Keep the billed arbitrary-CID Next optimizer endpoint disabled.
   images: { unoptimized: true },

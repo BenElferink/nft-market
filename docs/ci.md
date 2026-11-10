@@ -47,7 +47,7 @@ commit or shallow checkout history. Exclusions are `apps/console/**`, its
 historical flat `backend/migrations/*.sql` paths and the policy helper/test
 themselves. That historical exclusion preserves the frozen tree fingerprint;
 the removed migration runtime is not supported. New `backend/baseline` SQL stays
-protected. `codex/render-backend-rebuild` has an explicit disabled deployment rule.
+protected. Existing disabled branch rules remain in force.
 Normalization removes only the exact reviewed command overrides and declared
 source-only branch entries; other Vercel configuration remains protected.
 

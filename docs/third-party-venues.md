@@ -948,10 +948,9 @@ required. Individual complete refunds stay separate, mint quantities retain the
 ledger's signed range, and no cancellation creates sale volume. Actual size and
 execution budgets can require fewer sources than the selection bound.
 
-The draft venue integration branch `codex/nft-159-third-party-venues` disables
-automatic Vercel Git deployments through `apps/web/vercel.json`. Source
-publication does not initiate a preview rollout for this branch. Release and
-operator activation still require their separate acceptance gates.
+Venue source publication, preview deployment and operator activation have
+separate acceptance gates. Follow the current [deployment workflow](deploy.md)
+and preserve the configured Vercel branch rules.
 
 Asset detail routes admit source-bound raw native order projections and requested
 fixed/wildcard Value-offer targets even when catalog supply is fungible. An order
