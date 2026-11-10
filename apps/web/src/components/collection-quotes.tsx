@@ -129,7 +129,7 @@ export function CollectionQuotes({
         ? "grid-cols-2"
         : "grid-cols-1";
   const box = header
-    ? "flex min-w-0 flex-col gap-2 overflow-hidden border-l border-border pl-3 first:border-l-0 first:pl-0"
+    ? "flex min-w-0 flex-col gap-2 overflow-hidden"
     : market
       ? "flex min-w-0 flex-col justify-center"
       : "flex min-w-0 flex-col overflow-hidden px-1.5 py-1.5";
@@ -186,10 +186,10 @@ export function CollectionQuotes({
     <div
       className={
         header
-          ? "grid w-full min-w-0 grid-cols-2 items-start gap-x-3 gap-y-3 sm:grid-cols-3 lg:grid-cols-6"
+          ? "collection-header-quotes grid w-full min-w-0 grid-cols-2 items-start gap-x-3 gap-y-3 sm:grid-cols-3 lg:grid-cols-6"
           : market
             ? `market-quotes grid w-full min-w-0 ${cols} items-center gap-0`
-            : `grid w-full min-w-0 ${cols} gap-1.5`
+            : `collection-card-quotes grid w-full min-w-0 ${cols} gap-1.5`
       }
       data-testid="collection-quotes"
     >

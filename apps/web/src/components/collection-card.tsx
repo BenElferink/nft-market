@@ -58,7 +58,7 @@ export function CollectionCard({
     <div ref={nodeRef} className="h-full">
       <Link
         href={collectionPath(collection.policyId, collection.chain)}
-        className="card-hover group glass market-card flex h-full flex-col overflow-hidden rounded-2xl"
+        className="collection-card card-hover group glass market-card flex h-full flex-col overflow-hidden rounded-2xl"
       >
         <MediaWell aspect="aspect-[16/10]">
           <NftMedia
@@ -76,7 +76,7 @@ export function CollectionCard({
         </MediaWell>
         <div className="px-3 py-2.5">
           <div className="flex items-center gap-2">
-            <div className="relative h-8 w-8 shrink-0 overflow-hidden rounded-lg border border-border">
+            <div className="collection-card-logo relative h-8 w-8 shrink-0 overflow-hidden rounded-lg border border-border">
               <NftMedia
                 seed={collection.policyId}
                 name={`${collection.title} logo`}

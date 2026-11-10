@@ -332,6 +332,65 @@ body {
   padding-inline-start: 0.55rem;
 }
 
+.collection-card {
+  container: collection-card / inline-size;
+}
+
+/* Two-column mobile grids leave too little room for three inline quotes. */
+@container collection-card (width < 14rem) {
+  .collection-card-logo {
+    display: none;
+  }
+
+  .collection-card-quotes {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.375rem;
+  }
+
+  .collection-card-quotes > [data-quote] {
+    flex-direction: row;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.5rem;
+    padding: 0;
+  }
+
+  .collection-card-quotes > [data-quote] > :first-child {
+    flex-shrink: 0;
+  }
+
+  .collection-card-quotes > [data-quote] > :last-child {
+    margin-top: 0;
+  }
+}
+
+.collection-header-quotes > [data-quote] {
+  border-inline-start: 1px solid var(--border);
+  padding-inline-start: 0.75rem;
+}
+
+/* Match the header's 2 / 3 / 6 columns: only divide cells within a row. */
+@media (width < 40rem) {
+  .collection-header-quotes > [data-quote]:nth-child(2n + 1) {
+    border-inline-start-width: 0;
+    padding-inline-start: 0;
+  }
+}
+
+@media (40rem <= width < 64rem) {
+  .collection-header-quotes > [data-quote]:nth-child(3n + 1) {
+    border-inline-start-width: 0;
+    padding-inline-start: 0;
+  }
+}
+
+@media (width >= 64rem) {
+  .collection-header-quotes > [data-quote]:first-child {
+    border-inline-start-width: 0;
+    padding-inline-start: 0;
+  }
+}
+
 .market-quote .market-quote-label {
   overflow: hidden;
   color: var(--muted);
