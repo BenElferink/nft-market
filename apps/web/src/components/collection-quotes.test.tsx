@@ -138,6 +138,68 @@ describe("CollectionQuotes", () => {
     expect(status.querySelector("svg")).toBeTruthy();
   });
 
+  it("shows a scheduled lock date and exact UTC time without hover", () => {
+    render(
+      <CollectionQuotes
+        size="header"
+        collection={collection({
+          policyLocked: false,
+          policyExpiresAt: "2099-07-18T14:23:45.000Z",
+        })}
+      />,
+    );
+    const status = screen.getByTestId("policy-lock");
+    expect(status).toHaveTextContent("Locks");
+    expect(status).toHaveTextContent("2099-07-18");
+    expect(status).toHaveTextContent("14:23:45 UTC");
+    expect(status).toHaveClass("text-down");
+    expect(status).toHaveAttribute("data-locked", "false");
+    expect(status.querySelector("time")).toHaveAttribute(
+      "datetime",
+      "2099-07-18T14:23:45.000Z",
+    );
+    expect(screen.getByLabelText("2099-07-18T14:23:45.000Z")).toBeVisible();
+    expect(status).toHaveTextContent("signing keys may no longer be available");
+  });
+
+  it("uses the API's expired result for a policy with an expiry", () => {
+    render(
+      <CollectionQuotes
+        size="header"
+        collection={collection({
+          policyLocked: true,
+          policyExpiresAt: "2020-07-18T14:23:45Z",
+        })}
+      />,
+    );
+    expect(screen.getByTestId("policy-lock")).toHaveTextContent("Locked");
+    expect(screen.queryByText("Locks")).not.toBeInTheDocument();
+  });
+
+  it.each(["not-a-date", "2099-02-30T12:00:00Z", "2099-07-18", ""])(
+    "shows Unknown for malformed policy expiry %s",
+    (policyExpiresAt) => {
+      render(
+        <CollectionQuotes
+          size="header"
+          collection={collection({ policyLocked: false, policyExpiresAt })}
+        />,
+      );
+      expect(screen.getByText("Unknown")).toBeVisible();
+      expect(screen.queryByTestId("policy-lock")).not.toBeInTheDocument();
+    },
+  );
+
+  it("does not infer closure from an expiry without policy evidence", () => {
+    render(
+      <CollectionQuotes
+        size="header"
+        collection={collection({ policyExpiresAt: "2020-07-18T14:23:45Z" })}
+      />,
+    );
+    expect(screen.getByText("Unknown")).toBeVisible();
+  });
+
   it("shows USD next to floor and volume on the collection header", () => {
     render(
       <AdaUsdProvider initialUsdPerAda={0.5}>
@@ -244,7 +306,7 @@ describe("CollectionQuotes", () => {
     expect(quotes).toHaveClass("grid-cols-3");
   });
 
-  it("renders an em dash when floor or policy lock is unknown", () => {
+  it("shows an unknown policy explicitly while leaving an empty floor as a dash", () => {
     render(
       <CollectionQuotes
         size="header"
@@ -257,7 +319,7 @@ describe("CollectionQuotes", () => {
     );
     const quotes = screen.getByTestId("collection-quotes");
     expect(quotes.querySelector("[data-quote=floor]")).toHaveTextContent("-");
-    expect(quotes.querySelector("[data-quote=policy]")).toHaveTextContent("-");
+    expect(quotes.querySelector("[data-quote=policy]")).toHaveTextContent("Unknown");
     expect(quotes.querySelector("[data-quote=volume]")).toHaveTextContent("₳0");
     expect(screen.queryByTestId("policy-lock")).not.toBeInTheDocument();
   });
