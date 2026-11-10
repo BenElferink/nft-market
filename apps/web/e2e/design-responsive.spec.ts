@@ -1,5 +1,79 @@
 import { test, expect } from "@playwright/test";
-import { openDesign } from "./design-lock";
+import { collectionPath, openDesign, POLICY_HERO } from "./design-lock";
+
+for (const theme of ["light", "dark"] as const) {
+  test(`collection header dividers follow each responsive row in ${theme} mode`, async ({ page }) => {
+    const errors: string[] = [];
+    page.on("pageerror", error => errors.push(error.message));
+    await openDesign(page, collectionPath(POLICY_HERO), theme);
+    const quotes = page.locator(".collection-profile").getByTestId("collection-quotes");
+    await expect(quotes.locator(":scope > [data-quote]")).toHaveCount(6);
+
+    for (const width of [320, 390, 639, 640, 768, 1023, 1024, 1440]) {
+      await page.setViewportSize({ width, height: 900 });
+      const columns = width < 640 ? 2 : width < 1024 ? 3 : 6;
+      const cells = await quotes.locator(":scope > [data-quote]").evaluateAll(nodes =>
+        nodes.map(node => {
+          const style = getComputedStyle(node);
+          const box = node.getBoundingClientRect();
+          return {
+            border: parseFloat(style.borderInlineStartWidth),
+            padding: parseFloat(style.paddingInlineStart),
+            x: box.x,
+            y: box.y,
+            fits: node.scrollWidth <= node.clientWidth,
+          };
+        }),
+      );
+      for (const [index, cell] of cells.entries()) {
+        const startsRow = index % columns === 0;
+        expect(cell.border, `${width}px cell ${index + 1} divider`).toBe(startsRow ? 0 : 1);
+        expect(cell.padding, `${width}px cell ${index + 1} padding`).toBe(startsRow ? 0 : 12);
+        expect(cell.fits, `${width}px cell ${index + 1} overflow`).toBe(true);
+        expect(cell.y).toBe(cells[Math.floor(index / columns) * columns].y);
+        if (startsRow) expect(cell.x).toBe(cells[0].x);
+      }
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+      if ([320, 640, 1024].includes(width)) {
+        await page.locator(".collection-profile").screenshot({
+          path: test.info().outputPath(`collection-header-${width}-${theme}.png`),
+        });
+      }
+    }
+    expect(errors).toEqual([]);
+  });
+
+  test(`collection cards keep statistics readable at mobile and grid breakpoints in ${theme} mode`, async ({ page }) => {
+    await openDesign(page, "/collections", theme);
+    const catalog = page.getByTestId("all-collections");
+    const card = catalog.locator(".collection-card").first();
+    for (const width of [320, 390, 432, 495, 496, 497, 639, 640, 733, 734, 735, 1023, 1024, 1440]) {
+      await page.setViewportSize({ width, height: 900 });
+      await card.scrollIntoViewIfNeeded();
+      const geometry = await card.evaluate(node => {
+        const quotes = node.querySelector('[data-testid="collection-quotes"]')!;
+        const title = node.querySelector("h2")!;
+        const style = getComputedStyle(node);
+        return {
+          width: node.getBoundingClientRect().width - parseFloat(style.borderLeftWidth) - parseFloat(style.borderRightWidth),
+          columns: getComputedStyle(quotes).gridTemplateColumns.split(" ").length,
+          titleFits: title.scrollWidth <= title.clientWidth,
+          statistics: [...quotes.querySelectorAll("[data-quote] > p")].map(line => ({
+            text: line.textContent,
+            fits: line.scrollWidth <= line.clientWidth,
+          })),
+        };
+      });
+      expect(geometry.columns, `${width}px quote columns`).toBe(geometry.width < 224 ? 1 : 3);
+      if (geometry.width < 224) expect(geometry.titleFits, `${width}px collection title`).toBe(true);
+      for (const line of geometry.statistics) {
+        expect(line.fits, `${width}px ${line.text} clipped`).toBe(true);
+      }
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+      if (width === 320) await card.screenshot({ path: test.info().outputPath(`collection-card-${theme}.png`) });
+    }
+  });
+}
 
 test.describe("responsive chrome", () => {
   test("320px keeps wallet and cart accessible and separates search from Menu", async ({ page }) => {

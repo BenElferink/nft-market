@@ -70,6 +70,11 @@ Compact content uses 12px mobile / 16px desktop padding, with 8–12px gaps.
 Page headings are 20px mobile / 24px desktop. Wallet and favorites catalogs use
 the shared 2/3/4-column pattern at the existing 640px and 1024px boundaries;
 virtualized rows keep measured heights when their actions wrap.
+Collection header statistics use two columns below 640px, three below 1024px,
+and six above. Dividers and their inset padding appear only between cells in
+the same row; every row starts flush with the header content.
+Collection cards narrower than 224px stack their statistic label/value pairs
+and omit the secondary logo so titles and prices remain readable in mobile grids.
 Purple branding is independent of the connected chain: chain colors are confined
 to identity marks and badges. Light surfaces are near-white and dark surfaces
 are warm charcoal/violet, rather than blue. Keep content surfaces opaque enough
