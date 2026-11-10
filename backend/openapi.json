@@ -5711,7 +5711,8 @@
             "type": "number"
           },
           "policyLocked": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Whether the verified native policy is permanently unable to mint. Absent when unknown. Open does not imply possession of signing keys or that all other conditions are currently met."
           },
           "volumeLovelace": {
             "type": "string"
@@ -5727,6 +5728,16 @@
           },
           "latestMintImage": {
             "type": "string"
+          },
+          "policyExpiresAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "UTC instant when the verified native policy becomes permanently unable to mint, if it has a finite expiry."
+          },
+          "policyCheckedAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "UTC time of the latest native-policy evidence check. A timestamp alone does not imply the policy was classified."
           }
         },
         "required": [

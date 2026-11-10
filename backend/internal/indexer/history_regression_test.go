@@ -75,7 +75,7 @@ func TestIndependentHistoryExpiredNativePolicyPublishesLockFlag(t *testing.T) {
 	e.Provider.Config.OgmiosURL = "https://ogmios.fixture"
 	e.Provider.Config.KoiosURL = "https://koios.fixture"
 	ctx := context.Background()
-	p := strings.Repeat("a", 56)
+	p, _ := policyFixture(t, []any{5, 4000})
 	seedCollection(t, e, p, 1, 0)
 	seedHistoryCursor(t, e, 5000)
 	e.Provider.HTTP = &http.Client{Transport: checkpointTransport(t, mockUpstreams(func(r *http.Request) (*http.Response, error) {

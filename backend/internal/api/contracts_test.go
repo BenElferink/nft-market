@@ -24,7 +24,7 @@ func TestResponseProjectionStripsPrivateFieldsIncludingNestedRecords(t *testing.
 	if strings.Contains(string(raw), "private-") {
 		t.Fatalf("private public-config fields leaked: %s", raw)
 	}
-	collection := store.Document{"policyId": strings.Repeat("a", 56), "title": "QA", "description": "", "logo": "", "banner": "", "socials": store.Document{"twitter": "qa", "databasePassword": "private-social-secret"}, "ownerAddress": "", "catalogWindow": store.Document{"pending": 2, "upstreamToken": "private-token"}, "body": store.Document{"apiKey": "private-key"}, "privateStorageKey": "private-object"}
+	collection := store.Document{"policyId": strings.Repeat("a", 56), "title": "QA", "description": "", "logo": "", "banner": "", "socials": store.Document{"twitter": "qa", "databasePassword": "private-social-secret"}, "ownerAddress": "", "catalogWindow": store.Document{"pending": 2, "upstreamToken": "private-token"}, "body": store.Document{"apiKey": "private-key"}, "privateStorageKey": "private-object", "policyLocked": false, "policyExpiresAt": "2099-07-18T14:23:45Z", "policyCheckedAt": "2026-11-10T00:00:00Z", "policyExpiryUnix": 4088067825}
 	projected, err = projectResponse("GET /collections/{chain}/{policy}", collection)
 	if err != nil {
 		t.Fatal(err)
@@ -33,8 +33,11 @@ func TestResponseProjectionStripsPrivateFieldsIncludingNestedRecords(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(raw), "private-") || strings.Contains(string(raw), "catalogWindow") {
+	if strings.Contains(string(raw), "private-") || strings.Contains(string(raw), "catalogWindow") || strings.Contains(string(raw), "policyExpiryUnix") {
 		t.Fatalf("private collection fields leaked: %s", raw)
+	}
+	if !strings.Contains(string(raw), `"policyExpiresAt":"2099-07-18T14:23:45Z"`) || !strings.Contains(string(raw), `"policyLocked":false`) {
+		t.Fatalf("public policy evidence dropped: %s", raw)
 	}
 }
 func TestMalformedDTOsFailClosedWithoutExposingRawData(t *testing.T) {

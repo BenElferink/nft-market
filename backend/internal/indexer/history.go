@@ -331,6 +331,25 @@ func (e *Engine) reduceHistoryBlock(ctx context.Context, tx pgx.Tx, plan decoded
 				return err
 			}
 		}
+		// Verify one immutable script per minted policy. Persist display facts in
+		// the same fenced commit, without retaining every mint transaction.
+		mintPolicies := make(map[string]bool)
+		for unit := range t.Mints {
+			mintPolicies[unit[:56]] = true
+		}
+		for policy, wire := range t.PolicyScripts {
+			if !mintPolicies[policy] {
+				continue
+			}
+			if status := policyStatus(policy, wire, e.Provider.Config.Public.Network, time.Now()); status != nil {
+				if err := store.EnsureCollection(ctx, tx, policy); err != nil {
+					return err
+				}
+				if err := savePolicyStatus(ctx, tx, policy, status); err != nil {
+					return err
+				}
+			}
+		}
 		units := []string{}
 		for unit := range t.Mints {
 			units = append(units, unit)
