@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Link, useLocation } from "react-router";
+import { Link } from "react-router";
 import { Layers3 } from "lucide-react";
 import { get } from "./api";
 import { Badge, Freshness, Notice } from "./components";
@@ -9,10 +9,12 @@ import { Pipeline } from "./Pipeline";
 import { ProviderFocus } from "./ProviderFocus";
 import { RuntimeEvidence } from "./RuntimeEvidence";
 import { Diagnostics } from "./Diagnostics";
+import { useViewState } from "./ViewState";
 import type { ScreenName } from "./screens";
 
 export function ControlRoom({ focus }: { focus: ScreenName }) {
-  const location = useLocation();
+  const [view] = useViewState();
+  const previousFocus = useRef("");
   const pipeline = useQuery({
     queryKey: ["screen", "indexers", ""],
     queryFn: ({ signal }) => get("/api/v1/indexers", signal),
@@ -41,32 +43,27 @@ export function ControlRoom({ focus }: { focus: ScreenName }) {
   const waiting = currentWorker && metrics.ready === false;
   const diagnostics =
     focus === "database" || focus === "failures" ? focus : null;
-  const focusedNavigation = useRef("");
+  const destinationInspector =
+    !!(
+      view.detail &&
+      (diagnostics === "failures" ||
+        (diagnostics === "database" &&
+          ["tables", "indexes", "sessions", "locks"].includes(
+            view.detail.kind,
+          )))
+    ) ||
+    (diagnostics === "database" &&
+      ((view.databaseTab === "activity" && !!view.databaseSession) ||
+        (view.databaseTab === "storage" && !!view.databaseRelation)));
   useEffect(() => {
-    const navigation = `${focus}:${location.hash}`;
-    const previous = focusedNavigation.current;
-    focusedNavigation.current = navigation;
-    // Search-param updates drop the URL fragment. Keep typing/tab focus in
-    // place; only an actual section navigation should move it.
-    if (
-      previous === navigation ||
-      (previous.startsWith(`${focus}:`) && !location.hash)
-    )
-      return;
-    const params = new URLSearchParams(location.search);
-    if (
-      (diagnostics &&
-        ["detail", "dbSession", "dbRelation"].some((key) => params.has(key))) ||
-      (focus === "indexers" && params.has("node"))
-    )
-      return;
+    if (previousFocus.current === focus) return;
+    previousFocus.current = focus;
+    if (destinationInspector) return;
     const id = diagnostics
       ? "diagnostics"
       : focus === "providers"
         ? "providers"
-        : location.hash === "#pipeline"
-          ? "pipeline"
-          : null;
+        : null;
     if (!id) return;
     const frame = requestAnimationFrame(() => {
       const section = document.getElementById(id);
@@ -76,7 +73,7 @@ export function ControlRoom({ focus }: { focus: ScreenName }) {
         ?.focus({ preventScroll: true });
     });
     return () => cancelAnimationFrame(frame);
-  }, [focus, diagnostics, location.hash, location.search]);
+  }, [focus, diagnostics, destinationInspector]);
 
   return (
     <div className="control-room">
@@ -159,10 +156,7 @@ export function ControlRoom({ focus }: { focus: ScreenName }) {
           className="room-section"
           aria-label="Investigation tools"
         >
-          <Link
-            className="text-link close-diagnostics"
-            to="/providers#providers"
-          >
+          <Link className="text-link close-diagnostics" to="/providers">
             Close diagnostics
           </Link>
           <Diagnostics name={diagnostics} />

@@ -1,6 +1,6 @@
 import { useId, type ReactNode } from "react";
 import { ArrowUpRight, Clock3, CircleAlert } from "lucide-react";
-import { Link, useSearchParams } from "react-router";
+import { useViewState } from "./ViewState";
 import {
   age,
   format,
@@ -115,17 +115,21 @@ export function DetailLink({
   entity?: string;
   children: ReactNode;
 }) {
-  const [params] = useSearchParams();
-  const next = new URLSearchParams(params);
-  next.set("detail", kind);
-  next.delete("cursor");
-  if (entity) next.set("entity", entity);
-  else next.delete("entity");
+  const [, setView] = useViewState();
   return (
-    <Link className="cell-link" to={`?${next}`}>
+    <button
+      type="button"
+      className="cell-link"
+      onClick={() =>
+        setView((current) => ({
+          ...current,
+          detail: { kind, entity: entity ?? "", cursor: "" },
+        }))
+      }
+    >
       {children}
       <ArrowUpRight size={12} aria-hidden="true" />
-    </Link>
+    </button>
   );
 }
 export function DataTable({
@@ -233,7 +237,9 @@ export function Value({
     );
   if (
     (/(?:At|Timestamp|Until|_at|_until)$/i.test(field) ||
-      /^(?:lastVacuum|lastAutovacuum|lastAnalyze|lastAutoanalyze)$/i.test(field)) &&
+      /^(?:lastVacuum|lastAutovacuum|lastAnalyze|lastAutoanalyze)$/i.test(
+        field,
+      )) &&
     (typeof value === "string" || typeof value === "number")
   ) {
     const milliseconds = typeof value === "number" ? value : Date.parse(value);

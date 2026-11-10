@@ -23,6 +23,7 @@ import { record, time } from "./format";
 import { Notice } from "./components";
 import { Brand } from "./Brand";
 import { ThemeToggle } from "./Theme";
+import { ViewStateProvider } from "./ViewState";
 const Screen = lazy(() =>
   import("./screens").then((module) => ({ default: module.Screen })),
 );
@@ -54,15 +55,10 @@ const screens = [
   },
 ] as const;
 function Redirect({ to = "/indexers" }: { to?: string }) {
-  const location = useLocation();
-  return (
-    <Navigate
-      to={{ pathname: to, search: location.search, hash: location.hash }}
-      replace
-    />
-  );
+  return <Navigate to={to} replace />;
 }
 export function App() {
+  const location = useLocation();
   const [expired, setExpired] = useState(false);
   const [showExpired, setShowExpired] = useState(false);
   const hadSession = useRef(false);
@@ -106,6 +102,8 @@ export function App() {
     );
     return () => clearTimeout(timer);
   }, [sessionData.authenticated, sessionData.expiresAt]);
+  if (location.search || location.hash)
+    return <Navigate to={location.pathname} replace />;
   if (!expired && session.isPending)
     return (
       <div className="auth-shell">
@@ -137,14 +135,16 @@ export function App() {
       />
     );
   return (
-    <Shell
-      expiresAt={sessionData.expiresAt}
-      onSignOut={() => {
-        hadSession.current = false;
-        setShowExpired(false);
-        setExpired(true);
-      }}
-    />
+    <ViewStateProvider>
+      <Shell
+        expiresAt={sessionData.expiresAt}
+        onSignOut={() => {
+          hadSession.current = false;
+          setShowExpired(false);
+          setExpired(true);
+        }}
+      />
+    </ViewStateProvider>
   );
 }
 function Login({
@@ -274,7 +274,14 @@ function Shell({
   const main = useRef<HTMLElement>(null);
   const tools = useRef<HTMLDetailsElement>(null);
   useEffect(() => {
-    main.current?.focus({ preventScroll: true });
+    // A restored inspector owns focus when returning to its section.
+    if (
+      !(
+        document.activeElement instanceof HTMLElement &&
+        document.activeElement.closest("[data-inspector]")
+      )
+    )
+      main.current?.focus({ preventScroll: true });
   }, [location.pathname]);
   async function signOut() {
     setSigningOut(true);
@@ -292,7 +299,14 @@ function Shell({
   }
   return (
     <>
-      <a className="skip-link" href="#main">
+      <a
+        className="skip-link"
+        href="#main"
+        onClick={(event) => {
+          event.preventDefault();
+          main.current?.focus();
+        }}
+      >
         Skip to content
       </a>
       <div className="app-shell">
@@ -399,7 +413,6 @@ function SectionLink({
   screen: (typeof screens)[number];
   onNavigate?: () => void;
 }) {
-  const location = useLocation();
   const sectionId =
     name === "indexers"
       ? "pipeline"
@@ -408,7 +421,7 @@ function SectionLink({
         : "diagnostics";
   return (
     <NavLink
-      to={{ pathname: path, search: location.search, hash: `#${sectionId}` }}
+      to={path}
       aria-label={title}
       onClick={(event) => {
         if (

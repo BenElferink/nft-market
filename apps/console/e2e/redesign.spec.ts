@@ -118,19 +118,39 @@ test("unified branded workspace, progressive detail and both themes across break
     .getByRole("button", { name: "Open Catalog projection branch" })
     .click();
   await expect(
-    page.getByRole("heading", { name: "Catalog projection / work hierarchy" }),
+    page.getByRole("heading", { name: "Work hierarchy" }),
   ).toBeFocused();
   await expect(
     page.getByRole("button", { name: "Expand Catalog shard 0", exact: true }),
   ).toBeVisible();
-  await page.evaluate(() => scrollTo(0, 0));
   if (directory)
     await page.screenshot({
       path: path.join(directory, "console-explorer-light.png"),
-      fullPage: true,
+      fullPage: false,
       animations: "disabled",
     });
-  await page.getByRole("button", { name: "Hide explorer" }).click();
+  const workbench = page.getByRole("dialog", {
+    name: "Catalog projection",
+    exact: true,
+  });
+  await expect(workbench.getByRole("complementary")).toHaveCount(0);
+  expect(new URL(page.url()).search).toBe("");
+  for (const width of [320, 360, 699, 700, 701, 768, 1099, 1100, 1101, 1440]) {
+    await page.setViewportSize({ width, height: 1000 });
+    await expect
+      .poll(() =>
+        workbench.evaluate(
+          (element) => element.scrollWidth <= element.clientWidth,
+        ),
+      )
+      .toBe(true);
+    if (width === 320 && directory)
+      await page.screenshot({
+        path: path.join(directory, "console-workbench-mobile-light.png"),
+        animations: "disabled",
+      });
+  }
+  await page.getByRole("button", { name: "Close pipeline workbench" }).click();
   await page.getByRole("button", { name: "Switch to dark theme" }).click();
   await expect(page.locator(".stage-card").first()).toHaveCSS(
     "background-color",
@@ -157,6 +177,8 @@ test("unified branded workspace, progressive detail and both themes across break
   });
   await filter.fill("catalog");
   await expect(filter).toBeFocused();
+  expect(new URL(page.url()).search).toBe("");
+  expect(new URL(page.url()).hash).toBe("");
   await expect
     .poll(() =>
       page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
@@ -170,5 +192,14 @@ test("unified branded workspace, progressive detail and both themes across break
   expect(requests.every((url) => new URL(url).hostname === "127.0.0.1")).toBe(
     true,
   );
+  const history = page.locator(".history-disclosure");
+  await history.locator("summary").first().click();
+  await history.getByLabel("Range").selectOption("24h");
+  expect(new URL(page.url()).search).toBe("");
+  await page.reload();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(history).not.toHaveAttribute("open");
+  await history.locator("summary").first().click();
+  await expect(history.getByLabel("Range")).toHaveValue("1h");
   await page.getByRole("button", { name: "Sign out" }).click();
 });

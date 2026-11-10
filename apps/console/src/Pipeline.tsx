@@ -1,6 +1,12 @@
-import { useEffect, useId, type KeyboardEvent } from "react";
+import {
+  useEffect,
+  useId,
+  useRef,
+  type KeyboardEvent,
+  type ReactNode,
+} from "react";
 import { useQuery } from "@tanstack/react-query";
-import { useSearchParams } from "react-router";
+import { useViewState } from "./ViewState";
 import {
   ArrowDownRight,
   ArrowUpRight,
@@ -9,6 +15,10 @@ import {
   CircleDot,
   Link2,
   Network,
+  Database,
+  Layers3,
+  Store,
+  Wrench,
   X,
 } from "lucide-react";
 import type { components } from "./schema";
@@ -66,8 +76,7 @@ function focusHierarchy() {
     const heading = document.querySelector<HTMLElement>(".hierarchy-panel h2");
     if (heading) {
       heading.tabIndex = -1;
-      heading.focus();
-      heading.scrollIntoView?.({ block: "start" });
+      heading.focus({ preventScroll: true });
     }
   });
 }
@@ -147,13 +156,7 @@ export function Sparkline({
     </svg>
   );
 }
-function StateBar({
-  metrics,
-  compact = false,
-}: {
-  metrics: unknown;
-  compact?: boolean;
-}) {
+function StateBar({ metrics }: { metrics: unknown }) {
   const data = record(metrics);
   const values = ["ready", "leased", "delayed", "exhausted"]
     .map((key) => ({ key, value: numeric(data[key]) }))
@@ -162,7 +165,7 @@ function StateBar({
   const total = values.reduce((sum, item) => sum + (item.value ?? 0), 0);
   if (!values.length) return null;
   return (
-    <div className={`state-strip ${compact ? "compact" : ""}`}>
+    <div className="state-strip">
       <div className="state-bar" aria-hidden="true">
         {(total > 0 ? values : []).map((item) => (
           <span
@@ -172,10 +175,7 @@ function StateBar({
           />
         ))}
       </div>
-      {compact && values.length < 4 ? (
-        <small className="queue-partial">Partial counts</small>
-      ) : null}
-      <span className={compact ? "sr-only" : undefined}>
+      <span>
         {total === 0
           ? values.length === 4
             ? dormant !== null && dormant > 0
@@ -255,28 +255,22 @@ export function Pipeline({
   observation: unknown;
   loading?: boolean;
 }) {
-  const [params, setParams] = useSearchParams();
+  const [view, setView] = useViewState();
   const data = record(record(observation).data);
   const topology = record(data.topology);
   const stages = nodes(topology.stages);
-  const wantedStage = params.get("stage") ?? "stage:history";
-  const stage = stages.find((node) => node.id === wantedStage) ?? stages[0];
-  const stageId = stage?.id ?? "stage:history";
-  const open = new Set(
-    params
-      .getAll("open")
-      .filter((value) => value.length > 0 && value.length <= 4096)
-      .slice(0, 30),
+  const orderedStages = stageGroups.flatMap((group) =>
+    group.stages.flatMap((key) =>
+      stages.filter((node) => node.id === `stage:${key}`),
+    ),
   );
-  if (!params.has("open")) open.add(stageId);
-  const selectedId = params.get("node") ?? stageId;
-  const explorerOpen =
-    params.get("explore") === "1" || params.has("stage") || params.has("node");
-  useEffect(() => {
-    if (explorerOpen && selectedId === stageId) focusHierarchy();
-  }, [explorerOpen, selectedId, stageId]);
-  const q = params.get("q") ?? "";
-  const state = params.get("state") ?? "";
+  const stage =
+    stages.find((node) => node.id === view.pipelineStage) ?? stages[0];
+  const stageId = stage?.id ?? "stage:history";
+  const open = new Set(view.pipelineExpanded);
+  const selectedId = view.pipelineNode;
+  const explorerOpen = view.pipelineOpen;
+  const state = view.pipelineJobState;
   const history = useQuery({
     queryKey: ["history", "pipeline", "1h"],
     queryFn: ({ signal }) =>
@@ -290,49 +284,45 @@ export function Pipeline({
   });
   const points = record(history.data).points;
   function chooseStage(id: string) {
-    setParams((current) => {
-      const next = new URLSearchParams(current);
-      next.set("stage", id);
-      next.set("node", id);
-      if (!next.getAll("open").includes(id)) next.append("open", id);
-      return next;
-    });
+    setView((current) => ({
+      ...current,
+      pipelineOpen: true,
+      pipelineStage: id,
+      pipelineNode: "",
+      pipelineExpanded: [id],
+      pipelinePages: {},
+      pipelineJobState: "",
+    }));
     focusHierarchy();
   }
+  function closeWorkbench() {
+    setView((current) => ({
+      ...current,
+      pipelineOpen: false,
+      pipelineNode: "",
+      pipelineExpanded: [current.pipelineStage],
+      pipelinePages: {},
+      pipelineJobState: "",
+    }));
+  }
   function select(id: string) {
-    setParams((current) => {
-      const next = new URLSearchParams(current);
-      next.set("node", id);
-      if (stages.some((stage) => stage.id === id)) {
-        next.set("stage", id);
-        if (!next.getAll("open").includes(id)) next.append("open", id);
-      }
-      return next;
-    });
+    if (stages.some((stage) => stage.id === id)) chooseStage(id);
+    else setView((current) => ({ ...current, pipelineNode: id }));
   }
   function toggle(id: string) {
-    setParams((current) => {
-      const next = new URLSearchParams(current);
-      const values = new Set(current.getAll("open").filter(Boolean));
-      if (!current.has("open")) values.add(stageId);
-      if (values.has(id)) values.delete(id);
-      else values.add(id);
-      next.delete("open");
-      if (!values.size) next.append("open", "");
-      else
-        [...values].slice(0, 30).forEach((value) => next.append("open", value));
-      return next;
-    });
+    setView((current) => ({
+      ...current,
+      pipelineExpanded: current.pipelineExpanded.includes(id)
+        ? current.pipelineExpanded.filter((value) => value !== id)
+        : [...current.pipelineExpanded, id].slice(-30),
+    }));
   }
   function setState(value: string) {
-    setParams((current) => {
-      const next = new URLSearchParams(current);
-      if (value) next.set("state", value);
-      else next.delete("state");
-      for (const key of [...next.keys()])
-        if (key.startsWith("page.")) next.delete(key);
-      return next;
-    });
+    setView((current) => ({
+      ...current,
+      pipelineJobState: value,
+      pipelinePages: {},
+    }));
   }
   return (
     <div className="pipeline-workspace">
@@ -433,9 +423,20 @@ export function Pipeline({
                           className={`stage-card ${explorerOpen && node?.id === stageId ? "selected" : ""}`}
                           disabled={!node}
                           aria-label={`Open ${node?.label ?? label(key)} branch`}
-                          aria-pressed={explorerOpen && node?.id === stageId}
+                          aria-haspopup="dialog"
                           onClick={() => node && chooseStage(node.id)}
                         >
+                          <span className="stage-symbol" aria-hidden="true">
+                            {key === "history" ? (
+                              <Database size={18} />
+                            ) : key === "catalog" ? (
+                              <Layers3 size={18} />
+                            ) : key === "market" ? (
+                              <Store size={18} />
+                            ) : (
+                              <Wrench size={18} />
+                            )}
+                          </span>
                           <span className="stage-title">
                             {node?.label ?? label(key)}
                           </span>
@@ -473,7 +474,6 @@ export function Pipeline({
                               </small>
                             </div>
                           ) : null}
-                          <StateBar metrics={node?.metrics} compact />
                           {node?.kind === "stage" &&
                           node?.id === "stage:datum" &&
                           ((numeric(node?.metrics?.acceptedUnavailable) ?? 0) >
@@ -486,22 +486,15 @@ export function Pipeline({
                               These remain unresolved data gaps.
                             </span>
                           ) : null}
-                          <span className="stage-corner">
-                            <ArrowDownRight size={15} aria-hidden="true" />
+                          <span className="stage-action">
+                            Browse work{" "}
+                            <ArrowUpRight size={13} aria-hidden="true" />
                           </span>
                         </button>
                       );
                     })}
                   </div>
                 </section>
-              ))}
-            </div>
-            <div className="queue-key" aria-label="Queue state colors">
-              {["ready", "leased", "delayed", "exhausted"].map((state) => (
-                <span key={state}>
-                  <i className={`segment-${state}`} aria-hidden="true" />
-                  {label(state)}
-                </span>
               ))}
             </div>
             <details className="dependency-list">
@@ -540,103 +533,115 @@ export function Pipeline({
           id="pipeline-explorer-toggle"
           aria-expanded={explorerOpen}
           aria-controls="pipeline-explorer"
-          onClick={() => {
-            setParams((current) => {
-              const next = new URLSearchParams(current);
-              if (explorerOpen) {
-                for (const key of [...next.keys()])
-                  if (
-                    ["stage", "node", "open", "explore", "state"].includes(
-                      key,
-                    ) ||
-                    key.startsWith("page.")
-                  )
-                    next.delete(key);
-              } else next.set("explore", "1");
-              return next;
-            });
-            if (!explorerOpen) focusHierarchy();
-          }}
+          aria-haspopup="dialog"
+          onClick={() => chooseStage(stageId)}
         >
-          {explorerOpen ? "Hide explorer" : "Explore pipeline"}
+          Explore pipeline
           <ArrowDownRight size={15} aria-hidden="true" />
         </button>
       </div>
       {stage && explorerOpen ? (
-        <div id="pipeline-explorer" className="pipeline-detail-layout">
-          <Panel
-            title={`${stage.label} / work hierarchy`}
-            extra={<Badge status={stage.state} />}
-            className="hierarchy-panel"
+        <WorkbenchDialog title={stage.label} onClose={closeWorkbench}>
+          <div
+            className="workbench-stages"
+            role="group"
+            aria-label="Choose pipeline"
           >
-            <div className="branch-context">
-              <p>{stagePresentation[stageId.replace("stage:", "")]?.purpose}</p>
-              <ol aria-label="Hierarchy levels">
-                {(
-                  stagePresentation[stageId.replace("stage:", "")]?.path ?? []
-                ).map((level) => (
-                  <li key={level}>{level}</li>
-                ))}
-              </ol>
-            </div>
-            <div className="hierarchy-toolbar">
-              <label>
-                Job state
-                <select
-                  aria-label="Filter pipeline job state"
-                  value={state}
-                  onChange={(event) => setState(event.target.value)}
-                >
-                  <option value="">All states</option>
-                  {[
-                    "ready",
-                    "leased",
-                    "delayed",
-                    "exhausted",
-                    "dormant",
-                    "retryable",
-                    "parked",
-                    "complete",
-                    "unknown",
-                  ].map((value) => (
-                    <option key={value} value={value}>
-                      {label(value)}
-                    </option>
+            {orderedStages.map((item) => (
+              <button
+                key={item.id}
+                aria-pressed={item.id === stageId}
+                onClick={() => chooseStage(item.id)}
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
+          <div
+            id="pipeline-explorer"
+            className={`pipeline-detail-layout ${selectedId ? "with-selection" : ""}`}
+          >
+            <Panel
+              title="Work hierarchy"
+              extra={<Badge status={stage.state} />}
+              className="hierarchy-panel"
+            >
+              <div className="branch-context">
+                <p>
+                  {stagePresentation[stageId.replace("stage:", "")]?.purpose}
+                </p>
+                <details className="stage-evidence">
+                  <summary>Stage evidence</summary>
+                  <MetricPairs metrics={stage.metrics} />
+                  <StateBar metrics={stage.metrics} />
+                  <DataContent
+                    data={stage.details}
+                    title="Stage source evidence"
+                  />
+                </details>
+                <ol aria-label="Hierarchy levels">
+                  {(
+                    stagePresentation[stageId.replace("stage:", "")]?.path ?? []
+                  ).map((level) => (
+                    <li key={level}>{level}</li>
                   ))}
-                </select>
-              </label>
-              <span>
-                Expand a row to see its work. Select its name for details.
-              </span>
-            </div>
-            <ul className="pipeline-tree" aria-label="Pipeline work hierarchy">
-              <Branch
-                node={stage}
-                depth={0}
-                open={open}
+                </ol>
+              </div>
+              <div className="hierarchy-toolbar">
+                <label>
+                  Job state
+                  <select
+                    aria-label="Filter pipeline job state"
+                    value={state}
+                    onChange={(event) => setState(event.target.value)}
+                  >
+                    <option value="">All states</option>
+                    {[
+                      "ready",
+                      "leased",
+                      "delayed",
+                      "exhausted",
+                      "dormant",
+                      "retryable",
+                      "parked",
+                      "complete",
+                      "unknown",
+                    ].map((value) => (
+                      <option key={value} value={value}>
+                        {label(value)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <span>
+                  Expand a row to see its work. Select its name for details.
+                </span>
+              </div>
+              <ul
+                className="pipeline-tree"
+                aria-label="Pipeline work hierarchy"
+              >
+                <Branch
+                  node={stage}
+                  depth={0}
+                  open={open}
+                  selectedId={selectedId}
+                  state={state}
+                  select={select}
+                  toggle={toggle}
+                />
+              </ul>
+            </Panel>
+            {selectedId ? (
+              <NodeInspector
+                stages={stages}
                 selectedId={selectedId}
-                q={q}
-                state={state}
+                observation={observation}
                 select={select}
-                toggle={toggle}
               />
-            </ul>
-          </Panel>
-          <NodeInspector
-            stages={stages}
-            selectedId={selectedId}
-            observation={observation}
-            select={select}
-          />
-        </div>
-      ) : null}
-      {!stage && explorerOpen && params.has("node") ? (
-        <NodeInspector
-          stages={stages}
-          selectedId={selectedId}
-          observation={observation}
-          select={select}
-        />
+            ) : null}
+          </div>
+        </WorkbenchDialog>
       ) : null}
       <details className="history-disclosure">
         <summary>Historical pipeline evidence</summary>
@@ -655,7 +660,6 @@ function Branch({
   depth,
   open,
   selectedId,
-  q,
   state,
   select,
   toggle,
@@ -664,16 +668,14 @@ function Branch({
   depth: number;
   open: Set<string>;
   selectedId: string;
-  q: string;
   state: string;
   select: (id: string) => void;
   toggle: (id: string) => void;
 }) {
-  const [params, setParams] = useSearchParams();
+  const [view, setView] = useViewState();
   const expanded = open.has(node.id);
   const id = useId();
-  const pageKey = `page.${node.id}`;
-  const cursor = params.get(pageKey) ?? "";
+  const cursor = view.pipelinePages[node.id] ?? "";
   const jobOnlyParent = ["window", "datum", "history", "repair"].includes(
     node.kind,
   );
@@ -697,19 +699,13 @@ function Branch({
   });
   const items = nodes(children.data?.items);
   const visible = items.filter(
-    (item) =>
-      (item.kind !== "job" || !state || item.state === state) &&
-      (!q ||
-        item.label.toLowerCase().includes(q.toLowerCase()) ||
-        open.has(item.id)),
+    (item) => item.kind !== "job" || !state || item.state === state,
   );
   function page(after: string | null) {
-    setParams((current) => {
-      const next = new URLSearchParams(current);
-      if (after) next.set(pageKey, after);
-      else next.delete(pageKey);
-      return next;
-    });
+    setView((current) => ({
+      ...current,
+      pipelinePages: { ...current.pipelinePages, [node.id]: after ?? "" },
+    }));
   }
   function keys(event: KeyboardEvent<HTMLButtonElement>) {
     if (event.key === "ArrowRight" && node.hasChildren && !expanded) {
@@ -811,7 +807,6 @@ function Branch({
                     depth={depth + 1}
                     open={open}
                     selectedId={selectedId}
-                    q={q}
                     state={state}
                     select={select}
                     toggle={toggle}
@@ -819,11 +814,7 @@ function Branch({
                 ))}
               </ul>
               {!visible.length ? (
-                <p className="empty">
-                  {q
-                    ? "No loaded labels match this filter."
-                    : "No child work returned for this state."}
-                </p>
+                <p className="empty">No child work returned for this state.</p>
               ) : null}
               <div className="pagination">
                 {cursor ? (
@@ -857,7 +848,7 @@ function NodeInspector({
   observation: unknown;
   select: (id: string) => void;
 }) {
-  const [params, setParams] = useSearchParams();
+  const [view, setView] = useViewState();
   const stage = stages.find((node) => node.id === selectedId);
   const detail = useQuery({
     queryKey: ["pipeline-node", selectedId],
@@ -872,7 +863,7 @@ function NodeInspector({
     refetchIntervalInBackground: false,
   });
   const node = stage ?? detail.data;
-  const explicitSelection = params.has("node");
+  const explicitSelection = !!selectedId;
   const {
     heading: inspectorHeading,
     close: closeInspector,
@@ -880,13 +871,7 @@ function NodeInspector({
   } = useInspector(
     explicitSelection ? selectedId : "",
     ".hierarchy-panel h2",
-    () => {
-      setParams((current) => {
-        const next = new URLSearchParams(current);
-        next.delete("node");
-        return next;
-      });
-    },
+    () => setView((current) => ({ ...current, pipelineNode: "" })),
     !stage,
   );
   return (
@@ -904,7 +889,7 @@ function NodeInspector({
         <h2 ref={inspectorHeading} tabIndex={-1}>
           Selected evidence
         </h2>
-        {params.has("node") ? (
+        {explicitSelection ? (
           <button
             className="quiet"
             aria-label="Close selected pipeline node"
@@ -932,7 +917,7 @@ function NodeInspector({
               <button
                 className="text-link"
                 onClick={() => {
-                  select(params.get("stage") ?? "stage:history");
+                  select(view.pipelineStage);
                   focusHierarchy();
                 }}
               >
@@ -1000,5 +985,109 @@ function NodeInspector({
         </p>
       )}
     </aside>
+  );
+}
+
+function WorkbenchDialog({
+  title,
+  onClose,
+  children,
+}: {
+  title: string;
+  onClose: () => void;
+  children: ReactNode;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const titleId = useId();
+  useEffect(() => {
+    const element = dialog.current;
+    if (!element) return;
+    const previous =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
+    const overflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    element.showModal();
+    requestAnimationFrame(() => {
+      const heading =
+        element.querySelector<HTMLElement>("[data-inspector] h2") ??
+        element.querySelector<HTMLElement>(".hierarchy-panel h2");
+      heading?.focus({ preventScroll: true });
+    });
+    return () => {
+      element.close();
+      document.body.style.overflow = overflow;
+      const target =
+        previous?.isConnected && !element.contains(previous)
+          ? previous
+          : document.getElementById("pipeline-explorer-toggle");
+      target?.focus({ preventScroll: true });
+    };
+  }, []);
+  return (
+    <dialog
+      ref={dialog}
+      className="pipeline-workbench"
+      aria-labelledby={titleId}
+      onCancel={(event) => {
+        event.preventDefault();
+        onClose();
+      }}
+      onKeyDown={(event) => {
+        if (event.key !== "Tab") return;
+        const controls = [
+          ...event.currentTarget.querySelectorAll<HTMLElement>(
+            "button:not([disabled]),a[href],input:not([disabled]),select:not([disabled]),textarea:not([disabled]),summary,[tabindex]:not([tabindex='-1'])",
+          ),
+        ].filter((element) => element.getClientRects().length > 0);
+        const first = controls[0],
+          last = controls.at(-1);
+        if (!first || !last) {
+          event.preventDefault();
+          return;
+        }
+        const active = document.activeElement;
+        if (
+          event.shiftKey &&
+          (active === first || !controls.some((element) => element === active))
+        ) {
+          event.preventDefault();
+          last.focus();
+        } else if (
+          !event.shiftKey &&
+          (active === last || !controls.some((element) => element === active))
+        ) {
+          event.preventDefault();
+          first.focus();
+        }
+      }}
+      onClick={(event) => {
+        if (event.target !== event.currentTarget) return;
+        const rect = event.currentTarget.getBoundingClientRect();
+        if (
+          event.clientX < rect.left ||
+          event.clientX > rect.right ||
+          event.clientY < rect.top ||
+          event.clientY > rect.bottom
+        )
+          onClose();
+      }}
+    >
+      <header className="workbench-heading">
+        <div>
+          <span className="eyebrow">PIPELINE WORKBENCH</span>
+          <h2 id={titleId}>{title}</h2>
+        </div>
+        <button
+          className="quiet"
+          aria-label="Close pipeline workbench"
+          onClick={onClose}
+        >
+          <X size={16} aria-hidden="true" /> Close
+        </button>
+      </header>
+      <div className="workbench-body">{children}</div>
+    </dialog>
   );
 }

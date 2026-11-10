@@ -106,22 +106,28 @@ screenshots rendered against synthetic local fixtures.
 Pipeline (`/indexers`) opens the workspace at the top. The sticky section links
 focus Pipeline or Providers. A single Tools menu opens Failures or Database
 without replacing the main pipeline/provider context. The old `/`, `/overview`
-and `/infrastructure` URLs
-redirect to Pipeline; `/sources` redirects to Providers. Existing query state and
-node/database deep links are retained. Database and Failures expand an
+and `/infrastructure` URLs redirect to Pipeline; `/sources` redirects to Providers.
+View selections, filters, expanded branches, paging, database tabs and history
+controls live only in temporary React state. Navigation uses clean section paths;
+legacy selection queries and fragments are discarded. Refresh and sign-out reset
+the view instead of reopening old work or restoring filters. No view selections
+are saved to local or session storage. Database and Failures expand an
 investigation area in the same workspace and fetch only when opened.
 
 A compact header shows observed worker readiness. Chain coverage, stable target,
 node head and distance appear once in the chain summary; a separate queue total
 shows ready and parked work. Accepted cursor and stability calculation sit behind
-Cursor details. Compact stage cards separate primary indexing from recovery; one
-color key explains queue strips, while full state counts remain in the explorer.
-Selecting a stage opens the work explorer; the tree
+Cursor details. Compact stage cards separate primary indexing from recovery;
+clear Browse work actions open a focused workbench. The workbench keeps the
+selected pipeline, hierarchy, optional stage evidence and item details together.
+A stage initially opens only its hierarchy; item evidence appears after explicit
+selection. Escape closes the selected item first, then the workbench, and returns
+focus to the originating control. The background keeps its scroll position. Tree
 and selected-node reads remain on demand. Providers show per-network admission
 counts in compact rows, unknown/historical states and retained open/escalated
 recovery counts. Protocol counters and retry/resolution totals are shown only in
-the detailed evidence. Full counters, episodes and attempts sit behind a disclosure. Counts do not imply remote health
-or quota availability. Native Render service maps, activation placeholders and
+the detailed evidence. Full counters, episodes and attempts sit behind a
+disclosure. Counts do not imply remote health or quota availability. Native Render service maps, activation placeholders and
 duplicated infrastructure panels are not part of the UI. Use Render's existing
 dashboard for native deployment, resource and billing information.
 
@@ -160,7 +166,7 @@ samples remain explicitly bounded rather than implying complete coverage.
 
 The stage map visually separates normal indexing (ledger history, catalog projection
 and market discovery) from fixers (metadata repair, datum repair and policy resync),
-while retaining their dependency links and shared drill-down behavior. It
+while retaining their dependency links and shared workbench behavior. It
 distinguishes history acceptance from verified coverage, metadata
 repair, catalog shards/policies/assets, market venues/created-spent streams,
 datum dependencies and resync work. Hierarchy children are loaded in keyset pages
@@ -182,7 +188,7 @@ pending disposition; no completeness or successful listing is inferred. Safe
 owner-rights views preserve the console roles' read-only business-table boundary.
 
 `GET /api/v1/pipeline/children` accepts a parent ID, optional cursor/state and
-bounded limit. `GET /api/v1/pipeline/node` resolves an exact node for deep links.
+bounded limit. `GET /api/v1/pipeline/node` resolves an exact selected work item.
 Hierarchy reads keep the three-second statement deadline and use transaction-local
 custom plans so repeated prepared requests retain parent-specific selectivity. This
 setting does not change PostgreSQL defaults or other service transactions.

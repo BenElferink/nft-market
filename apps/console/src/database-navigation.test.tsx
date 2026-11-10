@@ -3,19 +3,20 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, useLocation } from "react-router";
 import { DatabaseWorkspace } from "./DatabaseWorkspace";
+import { ViewStateProvider } from "./ViewState";
 
 vi.mock("./history", () => ({ History: () => null }));
 vi.mock("./api", () => ({ get: vi.fn(async () => ({})) }));
 
 function Location() {
   const location = useLocation();
-  return <output data-testid="location">{location.search}</output>;
+  return <output data-testid="location">{location.pathname + location.search + location.hash}</output>;
 }
 function workspace(data: Record<string, unknown> = {}) {
   return render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-      <MemoryRouter initialEntries={["/database?q=keep&selected=relation"]}>
-        <DatabaseWorkspace observation={{ data }} filter="" />
+      <MemoryRouter initialEntries={["/database"]}>
+        <ViewStateProvider><DatabaseWorkspace observation={{ data }} filter="" /></ViewStateProvider>
         <Location />
       </MemoryRouter>
     </QueryClientProvider>,
@@ -33,6 +34,7 @@ describe("database destinations", () => {
     const related=within(screen.getByRole("table", { name: "Indexes for selected relation" }));
     expect(related.getByText("assets_pkey")).toBeInTheDocument();
     expect(related.getByText("assets_policy")).toBeInTheDocument();
+    expect(screen.getByTestId("location")).toHaveTextContent(/^\/database$/);
   });
   it("labels PostgreSQL 18 vacuum memory as bytes and item identifiers", () => {
     workspace({ capabilities: { status: "partial" }, maintenance: { status: "partial", reason: "Native progress visibility is incomplete", progressVersion: 18, vacuumProgress: [{ pid: 42, phase: "scanning heap", deadTupleBytes: 1024, maxDeadTupleBytes: 8192, deadItemIds: 64 }] } });
@@ -45,15 +47,22 @@ describe("database destinations", () => {
     expect(screen.getByText(/Native progress visibility is incomplete/)).toBeInTheDocument();
   });
 
-  it.each(["Activity", "Storage", "Maintenance", "Durability"])("opens %s and preserves URL context", async (destination) => {
+  it.each(["Activity", "Storage", "Maintenance", "Durability"])("opens %s in memory and keeps the URL clean", async (destination) => {
     workspace();
     fireEvent.click(screen.getByRole("button", { name: `Open ${destination}` }));
     expect(screen.getByRole("tab", { name: destination })).toHaveAttribute("aria-selected", "true");
-    const params = new URLSearchParams(screen.getByTestId("location").textContent ?? "");
-    expect(params.get("tab")).toBe(destination.toLowerCase());
-    expect(params.get("q")).toBe("keep");
-    expect(params.get("selected")).toBe("relation");
+    expect(screen.getByTestId("location")).toHaveTextContent(/^\/database$/);
     await waitFor(() => expect(screen.getByRole("tab", { name: destination })).toHaveFocus());
+  });
+
+  it("starts fresh when the workspace is mounted again", () => {
+    const first = workspace();
+    fireEvent.click(screen.getByRole("button", { name: "Open Storage" }));
+    expect(screen.getByRole("tab", { name: "Storage" })).toHaveAttribute("aria-selected", "true");
+    first.unmount();
+    workspace();
+    expect(screen.getByRole("tab", { name: "Overview" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByTestId("location")).toHaveTextContent(/^\/database$/);
   });
 
   it("preserves zeroes and unavailable evidence in destination metrics", () => {
@@ -79,5 +88,6 @@ describe("database destinations", () => {
     expect(overview).toHaveFocus();
     expect(overview).toHaveAttribute("aria-selected", "true");
     expect(within(screen.getByRole("tab", { name: "Storage" })).getByText("Tables & indexes")).toBeInTheDocument();
+    expect(screen.getByTestId("location")).toHaveTextContent(/^\/database$/);
   });
 });

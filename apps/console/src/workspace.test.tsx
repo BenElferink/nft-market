@@ -13,6 +13,7 @@ import { ControlRoom } from "./ControlRoom";
 import { ProviderFocus } from "./ProviderFocus";
 import { ThemeToggle } from "./Theme";
 import { recent } from "./format";
+import { ViewStateProvider } from "./ViewState";
 
 function runtime(): ResponseFor<"/api/v1/runtime"> {
   const at = new Date().toISOString();
@@ -74,7 +75,7 @@ function runtime(): ResponseFor<"/api/v1/runtime"> {
 function wrap(element: React.ReactNode) {
   return render(
     <QueryClientProvider client={queryClient}>
-      <MemoryRouter>{element}</MemoryRouter>
+      <MemoryRouter><ViewStateProvider>{element}</ViewStateProvider></MemoryRouter>
     </QueryClientProvider>,
   );
 }

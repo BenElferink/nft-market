@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { useSearchParams } from "react-router";
+import { useViewState } from "./ViewState";
 import {
   CartesianGrid,
   Line,
@@ -124,13 +124,15 @@ export function chartPoints(
     const at = Date.parse(String(sample.sampledAt));
     const sampleData = record(sample.data);
     const value = numeric(sampleData[metric]);
-    const reset = (metric === "walWrites" || metric === "walSyncs") && "walIoStatsResetAt" in sampleData
-      ? sampleData.walIoStatsResetAt
-      : metric.startsWith("wal")
-      ? (sampleData.walStatsResetAt ?? sampleData.statsResetAt)
-      : metric.startsWith("archive")
-        ? (sampleData.archiverStatsResetAt ?? sampleData.statsResetAt)
-        : sampleData.statsResetAt;
+    const reset =
+      (metric === "walWrites" || metric === "walSyncs") &&
+      "walIoStatsResetAt" in sampleData
+        ? sampleData.walIoStatsResetAt
+        : metric.startsWith("wal")
+          ? (sampleData.walStatsResetAt ?? sampleData.statsResetAt)
+          : metric.startsWith("archive")
+            ? (sampleData.archiverStatsResetAt ?? sampleData.statsResetAt)
+            : sampleData.statsResetAt;
     if (
       previousAt !== null &&
       at - previousAt > Math.max(45_000, cadence * 2.5)
@@ -178,14 +180,14 @@ export function History({
   stageId?: string;
   relationKey?: string;
 }) {
-  const [params, setParams] = useSearchParams();
-  const requestedEntity = params.get("historyEntity") ?? defaultEntity;
+  const [view, setView] = useViewState();
+  const requestedEntity = view.historyEntity || defaultEntity;
   const entity =
     Object.hasOwn(metrics, requestedEntity) &&
     allowedEntities.includes(requestedEntity)
       ? requestedEntity
       : defaultEntity;
-  const rawRange = params.get("range") ?? "1h";
+  const rawRange = view.historyRange || "1h";
   const range = ["1h", "24h", "7d"].includes(rawRange) ? rawRange : "1h";
   const query = useQuery({
     queryKey: ["history", entity, range],
@@ -235,7 +237,15 @@ export function History({
       "queueParked",
       "dormant",
     ],
-    "stage:datum": ["gates", "waitingJobs", "acceptedUnavailable", "dormantJobs", "leased", "delayed", "outage"],
+    "stage:datum": [
+      "gates",
+      "waitingJobs",
+      "acceptedUnavailable",
+      "dormantJobs",
+      "leased",
+      "delayed",
+      "outage",
+    ],
     "stage:resync": ["targets", "complete", "incomplete"],
   };
   const options = relationKey
@@ -256,7 +266,7 @@ export function History({
           ]),
         ]
       : metrics[entity];
-  const requestedMetric = params.get("metric") ?? options[0] ?? "value";
+  const requestedMetric = view.historyMetric || options[0] || "value";
   const metric = options.includes(requestedMetric)
     ? requestedMetric
     : (options[0] ?? "value");
@@ -283,11 +293,13 @@ export function History({
     newest.value >= previous.value
       ? (newest.value - previous.value) / elapsed
       : null;
-  function update(key: string, value: string) {
-    const next = new URLSearchParams(params);
-    next.set(key, value);
-    if (key === "historyEntity") next.delete("metric");
-    setParams(next);
+  function update(key: "historyEntity" | "metric" | "range", value: string) {
+    setView((current) => {
+      if (key === "historyEntity")
+        return { ...current, historyEntity: value, historyMetric: "" };
+      if (key === "metric") return { ...current, historyMetric: value };
+      return { ...current, historyRange: value };
+    });
   }
   return (
     <Panel

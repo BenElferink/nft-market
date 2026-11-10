@@ -1,6 +1,6 @@
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen } from "@testing-library/react";
-import { MemoryRouter } from "react-router";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { MemoryRouter, useLocation } from "react-router";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { App } from "./App";
 import { queryClient, request } from "./api";
@@ -8,11 +8,16 @@ import { DataContent, Metric, Observation, Value } from "./components";
 import { chartPoints, History } from "./history";
 import { format } from "./format";
 import { Screen } from "./screens";
+import { ViewStateProvider, type ViewState } from "./ViewState";
 
-function wrap(element: React.ReactNode, url = "/overview") {
+function Location() {
+  const location = useLocation();
+  return <output aria-label="Current URL">{location.pathname + location.search + location.hash}</output>;
+}
+function wrap(element: React.ReactNode, url = "/overview", initial?: Partial<ViewState>) {
   return render(
     <QueryClientProvider client={queryClient}>
-      <MemoryRouter initialEntries={[url]}>{element}</MemoryRouter>
+      <MemoryRouter initialEntries={[url]}><ViewStateProvider initial={initial}>{element}</ViewStateProvider><Location /></MemoryRouter>
     </QueryClientProvider>,
   );
 }
@@ -105,7 +110,8 @@ describe("bounded history", () => {
       vi.stubGlobal("fetch", fetcher);
       wrap(
         <History defaultEntity="pipeline" />,
-        `/overview?historyEntity=${encodeURIComponent(entity)}`,
+        "/overview",
+        { historyEntity: entity },
       );
       expect(screen.getByRole("combobox", { name: "Source" })).toHaveValue(
         "pipeline",
@@ -120,6 +126,7 @@ describe("bounded history", () => {
         expect.stringContaining("entity=pipeline"),
         expect.anything(),
       );
+      expect(screen.getByLabelText("Current URL")).toHaveTextContent(/^\/overview$/);
     },
   );
 
@@ -176,7 +183,26 @@ describe("navigation and source screens", () => {
       "https://github.com/BenElferink/nft-market/blob/main/docs/operator-capabilities.md",
     );
   });
-  it("paginates the main failure table through the URL and shows queue parked state", async () => {
+  it("opens resource evidence with a button and restores focus without changing the URL", async () => {
+    const fetcher = vi.fn(async (input: string) => input.startsWith("/api/v1/details/")
+      ? json({ items: [{ reason: "bounded failure evidence" }], nextCursor: null })
+      : json({ items: [], status: "ok", data: {} }));
+    vi.stubGlobal("fetch", fetcher);
+    wrap(<Screen name="failures" />, "/failures");
+    const trigger = await screen.findByRole("button", { name: "Browse selected failure evidence" });
+    trigger.focus();
+    fireEvent.click(trigger);
+    expect(await screen.findByText("bounded failure evidence")).toBeInTheDocument();
+    expect(screen.getByRole("complementary", { name: "Selected resource details" })).toHaveTextContent("bounded failure evidence");
+    expect(screen.getByLabelText("Current URL")).toHaveTextContent(/^\/failures$/);
+    expect(fetcher).toHaveBeenCalledWith("/api/v1/details/failures?limit=50", expect.anything());
+    fireEvent.keyDown(screen.getByRole("complementary", { name: "Selected resource details" }), { key: "Escape" });
+    expect(screen.queryByRole("complementary", { name: "Selected resource details" })).not.toBeInTheDocument();
+    await waitFor(() => expect(trigger).toHaveFocus());
+    expect(screen.getByLabelText("Current URL")).toHaveTextContent(/^\/failures$/);
+  });
+
+  it("paginates the main failure table in memory and shows queue parked state", async () => {
     const fetcher = vi.fn(async (input: string) =>
       input.includes("infrastructure")
         ? json(observation({ events: [], eventsOmitted: 0 }))
@@ -209,11 +235,13 @@ describe("navigation and source screens", () => {
     ).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Next failure page" }));
     expect(await screen.findByText("queue_retryable")).toBeInTheDocument();
+    expect(screen.getByLabelText("Current URL")).toHaveTextContent(/^\/failures$/);
     expect(
       fetcher.mock.calls.some(([url]) => url.includes("cursor=bmV4dA")),
     ).toBe(true);
     fireEvent.click(screen.getByRole("button", { name: "First failure page" }));
     expect(await screen.findByText("queue_parked")).toBeInTheDocument();
+    expect(screen.getByLabelText("Current URL")).toHaveTextContent(/^\/failures$/);
   });
 
 });
