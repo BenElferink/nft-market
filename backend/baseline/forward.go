@@ -111,19 +111,22 @@ func VerifyForwardUpgrade(ctx context.Context, q Querier) error {
 // the immutable base identity.
 func forwardPrelude(ctx context.Context, tx pgx.Tx) error {
 	if err := verifyOwner(ctx, tx); err != nil {
-		return err
+		return &Refusal{"owner-required"}
 	}
 	if _, err := tx.Exec(ctx, `SET LOCAL lock_timeout='5s'; SET LOCAL statement_timeout='20s'`); err != nil {
-		return err
+		return refusalOf(err)
 	}
 	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", lockKey); err != nil {
-		return err
+		return refusalOf(err)
 	}
 	var idle bool
 	if err := tx.QueryRow(ctx, `SELECT pg_try_advisory_xact_lock(1095191378) AND kind='' FROM operations.platform_change_fence WHERE singleton`).Scan(&idle); err != nil || !idle {
-		return errors.New("platform fence busy")
+		return &Refusal{"fence-busy"}
 	}
-	return VerifyIdentity(ctx, tx)
+	if err := VerifyIdentity(ctx, tx); err != nil {
+		return &Refusal{"identity-mismatch"}
+	}
+	return nil
 }
 
 func rollbackQuietly(tx pgx.Tx) {

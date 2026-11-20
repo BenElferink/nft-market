@@ -148,7 +148,7 @@ func applyTx(ctx context.Context, tx pgx.Tx) (bool, error) {
 	if occupied {
 		return false, errors.New("fresh Render baseline refuses populated or legacy database")
 	}
-	if err = ensureConsoleGroup(ctx, tx); err != nil {
+	if _, err = ensureConsoleGroup(ctx, tx); err != nil {
 		return false, err
 	}
 	for _, name := range []string{"schema.sql", "grants.sql"} {

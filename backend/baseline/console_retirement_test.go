@@ -2,6 +2,7 @@ package baseline_test
 
 import (
 	"context"
+	"errors"
 	"net/url"
 	"os"
 	osexec "os/exec"
@@ -37,18 +38,59 @@ func aclDigest(t *testing.T, c *pgx.Conn, withoutConsoleGrantee bool) string {
 	return out
 }
 
-func catalogFacts(t *testing.T, c *pgx.Conn) string {
+// catalogFacts is every catalog fact the retirement must leave identical to a
+// fresh install: ACLs (relation, column, function, schema), roles and their
+// settings, memberships, default ACLs, function definitions, relations,
+// constraints, indexes and (optionally) the database ACL.
+func catalogFacts(t *testing.T, c *pgx.Conn, withDatabaseACL bool) string {
 	t.Helper()
-	acl := aclDigest(t, c, false)
-	var roles, defaults, db string
-	err := c.QueryRow(context.Background(), `SELECT
- (SELECT coalesce(string_agg(r.rolname||'|'||g.rolname||'|'||m.admin_option||m.inherit_option||m.set_option,E'\n' ORDER BY r.rolname,g.rolname),'') FROM pg_auth_members m JOIN pg_roles r ON r.oid=m.member JOIN pg_roles g ON g.oid=m.roleid WHERE g.rolname LIKE 'aggro\_render\_%' OR r.rolname LIKE 'aggro\_render\_%'),
- (SELECT coalesce(string_agg(coalesce(n.nspname,'')||'|'||d.defaclobjtype::text||'|'||d.defaclacl::text,E'\n' ORDER BY coalesce(n.nspname,''),d.defaclobjtype::text,d.defaclacl::text),'') FROM pg_default_acl d LEFT JOIN pg_namespace n ON n.oid=d.defaclnamespace),
- (SELECT coalesce(string_agg(rolname,',' ORDER BY rolname),'') FROM pg_roles WHERE rolname LIKE 'aggro\_render\_%')`).Scan(&roles, &defaults, &db)
-	if err != nil {
-		t.Fatal(err)
+	const user = `n.nspname NOT LIKE 'pg\_%' AND n.nspname NOT IN ('information_schema','public','console_auth','console_observe')`
+	sections := []struct{ name, sql string }{
+		{"membership", `SELECT r.rolname||'|'||g.rolname||'|'||m.admin_option||m.inherit_option||m.set_option FROM pg_auth_members m JOIN pg_roles r ON r.oid=m.member JOIN pg_roles g ON g.oid=m.roleid WHERE g.rolname LIKE 'aggro\_render\_%' OR r.rolname LIKE 'aggro\_render\_%'`},
+		{"defaultacl", `SELECT coalesce(n.nspname,'')||'|'||d.defaclobjtype::text||'|'||d.defaclacl::text FROM pg_default_acl d LEFT JOIN pg_namespace n ON n.oid=d.defaclnamespace`},
+		{"role", `SELECT rolname||'|'||rolcanlogin||rolinherit||rolsuper||rolcreatedb||rolcreaterole||rolreplication||rolbypassrls||rolconnlimit FROM pg_roles WHERE rolname LIKE 'aggro\_render\_%'`},
+		{"rolesetting", `SELECT r.rolname||'|'||coalesce(d.datname,'')||'|'||array_to_string(s.setconfig,',') FROM pg_db_role_setting s JOIN pg_roles r ON r.oid=s.setrole LEFT JOIN pg_database d ON d.oid=s.setdatabase WHERE r.rolname LIKE 'aggro\_render\_%'`},
+		{"function", `SELECT n.nspname||'.'||p.proname||'('||pg_get_function_identity_arguments(p.oid)||')|'||md5(pg_get_functiondef(p.oid))||'|'||pg_get_userbyid(p.proowner)||'|'||p.prosecdef FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE ` + user},
+		{"relation", `SELECT n.nspname||'.'||c.relname||'|'||c.relkind::text||'|'||pg_get_userbyid(c.relowner)||'|'||c.relrowsecurity||'|'||coalesce(c.reloptions::text,'')||'|'||CASE WHEN c.relkind IN ('v','m') THEN md5(pg_get_viewdef(c.oid)) ELSE '' END FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE ` + user},
+		{"constraint", `SELECT n.nspname||'.'||c.relname||'|'||x.conname||'|'||pg_get_constraintdef(x.oid) FROM pg_constraint x JOIN pg_class c ON c.oid=x.conrelid JOIN pg_namespace n ON n.oid=c.relnamespace WHERE ` + user},
+		{"index", `SELECT n.nspname||'.'||pg_get_indexdef(i.indexrelid) FROM pg_index i JOIN pg_class c ON c.oid=i.indrelid JOIN pg_namespace n ON n.oid=c.relnamespace WHERE ` + user},
 	}
-	return acl + "\n--\n" + roles + "\n--\n" + defaults + "\n--\n" + db
+	if withDatabaseACL {
+		sections = append(sections, struct{ name, sql string }{"databaseacl", `SELECT CASE WHEN a.grantee=0 THEN 'PUBLIC' ELSE pg_get_userbyid(a.grantee) END||'|'||a.privilege_type||'|'||a.is_grantable FROM pg_database d CROSS JOIN LATERAL aclexplode(coalesce(d.datacl,acldefault('d',d.datdba))) a WHERE d.datname=current_database()`})
+	}
+	out := []string{aclDigest(t, c, false)}
+	for _, section := range sections {
+		rows, err := c.Query(context.Background(), section.sql)
+		if err != nil {
+			t.Fatal(section.name, err)
+		}
+		var lines []string
+		for rows.Next() {
+			var line string
+			if err := rows.Scan(&line); err != nil {
+				t.Fatal(section.name, err)
+			}
+			lines = append(lines, section.name+"|"+line)
+		}
+		if rows.Err() != nil {
+			t.Fatal(section.name, rows.Err())
+		}
+		sort.Strings(lines)
+		out = append(out, lines...)
+	}
+	return strings.Join(out, "\n")
+}
+
+// dumpNormalized drops parentheses from constraint and index lines: pg_dump
+// re-parses expressions, so equivalent text may differ only in grouping.
+func dumpNormalized(facts string) string {
+	lines := strings.Split(facts, "\n")
+	for i, l := range lines {
+		if strings.HasPrefix(l, "constraint|") || strings.HasPrefix(l, "index|") {
+			lines[i] = strings.NewReplacer("(", "", ")", "").Replace(l)
+		}
+	}
+	return strings.Join(lines, "\n")
 }
 
 // factsDiff names the lines present in only one of two catalogFacts values.
@@ -90,20 +132,38 @@ func assertPreState(t *testing.T, c *pgx.Conn) {
 	}
 }
 
+// productionPre is the live pre-state: base and recovery, the console group's
+// SELECT on the receipt table, and a console login provisioned through the
+// reviewed provision_runtime_login function with a synthetic verifier.
+func productionPre(t *testing.T, c *pgx.Conn) {
+	t.Helper()
+	applyPre(t, c)
+	exec(t, c, "GRANT SELECT ON operations.forward_upgrades TO aggro_render_console")
+	const verifier = "SCRAM-SHA-256$32768:AAAAAAAAAAAAAAAAAAAAAA==$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+	exec(t, c, "SELECT operations.provision_runtime_login('aggro_render_console_login','aggro_render_console',4,$1)", verifier)
+}
+
+func wantRefusal(t *testing.T, err error, code string) {
+	t.Helper()
+	var refusal *baseline.Refusal
+	if !errors.As(err, &refusal) || refusal.Code != code {
+		t.Fatalf("wanted refusal %q, got %v", code, err)
+	}
+}
+
 func retire(c *pgx.Conn) (bool, error) {
 	return baseline.ApplyConsoleRetirement(context.Background(), c, true)
 }
 
 func TestConsoleRetirementAppliesOnceAndKeepsBase(t *testing.T) {
 	c := fixture(t)
-	applyPre(t, c)
+	productionPre(t, c)
 	ctx := context.Background()
 	var before, after string
 	if err := c.QueryRow(ctx, "SELECT sha256 FROM operations.database_identity").Scan(&before); err != nil {
 		t.Fatal(err)
 	}
 	// A pre-state runtime must still be admitted, including the live console grant.
-	exec(t, c, "GRANT SELECT ON operations.forward_upgrades TO aggro_render_console")
 	if err := baseline.VerifyForwardUpgrade(ctx, c); err != nil {
 		t.Fatal("pre-state runtime refused", err)
 	}
@@ -151,7 +211,7 @@ func TestConsoleRetirementAppliesOnceAndKeepsBase(t *testing.T) {
 
 func TestConsoleRetirementDryRunRollsBack(t *testing.T) {
 	c := fixture(t)
-	applyPre(t, c)
+	productionPre(t, c)
 	would, err := baseline.ApplyConsoleRetirement(context.Background(), c, false)
 	if err != nil || !would {
 		t.Fatal(would, err)
@@ -168,14 +228,14 @@ func TestConsoleRetirementDryRunRollsBack(t *testing.T) {
 func TestConsoleRetirementFreshInstallEqualsRetiredUpgrade(t *testing.T) {
 	c := fixture(t)
 	apply(t, c)
-	fresh := catalogFacts(t, c)
+	fresh := catalogFacts(t, c, true)
 	freshReceipts := strings.Count(receipts(t, c), "\n")
 	c = fixture(t)
-	applyPre(t, c)
+	productionPre(t, c)
 	if applied, err := retire(c); err != nil || !applied {
 		t.Fatal(applied, err)
 	}
-	if got := catalogFacts(t, c); got != fresh {
+	if got := catalogFacts(t, c, true); got != fresh {
 		t.Fatalf("catalogs differ:\n%s", factsDiff(fresh, got))
 	}
 	if strings.Count(receipts(t, c), "\n") != freshReceipts {
@@ -185,7 +245,7 @@ func TestConsoleRetirementFreshInstallEqualsRetiredUpgrade(t *testing.T) {
 
 func TestConsoleRetirementConcurrentInstallsOnce(t *testing.T) {
 	c := fixture(t)
-	applyPre(t, c)
+	productionPre(t, c)
 	other, err := pgx.Connect(context.Background(), os.Getenv("BASELINE_TEST_DATABASE_URL"))
 	if err != nil {
 		t.Fatal(err)
@@ -220,32 +280,46 @@ func TestConsoleRetirementRefusesAndLeavesNoChange(t *testing.T) {
 	other := "aggro_retire_other"
 	cases := []struct {
 		name  string
+		code  string
 		setup func(t *testing.T, c *pgx.Conn)
 	}{
-		{"extra console table", func(t *testing.T, c *pgx.Conn) { exec(t, c, "CREATE TABLE console_observe.extra(id int)") }},
-		{"extra console function", func(t *testing.T, c *pgx.Conn) {
+		{"extra console table", "inventory-mismatch", func(t *testing.T, c *pgx.Conn) { exec(t, c, "CREATE TABLE console_observe.extra(id int)") }},
+		{"extra console function", "inventory-mismatch", func(t *testing.T, c *pgx.Conn) {
 			exec(t, c, "CREATE FUNCTION console_auth.extra() RETURNS int LANGUAGE sql AS 'SELECT 1'")
 		}},
-		{"outside view on console data", func(t *testing.T, c *pgx.Conn) {
+		{"outside view on console data", "external-dependency", func(t *testing.T, c *pgx.Conn) {
 			exec(t, c, "CREATE VIEW operations.depends_on_console AS SELECT * FROM console_observe.history")
 		}},
-		{"login in the api group", func(t *testing.T, c *pgx.Conn) {
+		{"login in the api group", "membership-unexpected", func(t *testing.T, c *pgx.Conn) {
 			exec(t, c, "CREATE ROLE "+login+" LOGIN; GRANT aggro_render_console TO "+login+"; GRANT aggro_render_api TO "+login)
 		}},
-		{"group inside the api group", func(t *testing.T, c *pgx.Conn) { exec(t, c, "GRANT aggro_render_api TO aggro_render_console") }},
-		{"connect on a second database", func(t *testing.T, c *pgx.Conn) {
+		{"group inside the api group", "membership-unexpected", func(t *testing.T, c *pgx.Conn) { exec(t, c, "GRANT aggro_render_api TO aggro_render_console") }},
+		{"connect on a second database", "external-privileges", func(t *testing.T, c *pgx.Conn) {
 			exec(t, c, "DROP DATABASE IF EXISTS "+other)
 			exec(t, c, "CREATE DATABASE "+other)
 			t.Cleanup(func() { c.Exec(context.Background(), "DROP DATABASE IF EXISTS "+other+" WITH (FORCE)") })
 			exec(t, c, "CREATE ROLE "+login+" LOGIN; GRANT aggro_render_console TO "+login+"; GRANT CONNECT ON DATABASE "+other+" TO "+login)
 		}},
-		{"console default privileges", func(t *testing.T, c *pgx.Conn) {
+		{"column of a console type", "external-dependency", func(t *testing.T, c *pgx.Conn) {
+			exec(t, c, "CREATE TABLE operations.dep_t(id int, c console_observe.history)")
+		}},
+		{"default calling a console function", "external-dependency", func(t *testing.T, c *pgx.Conn) {
+			exec(t, c, "CREATE TABLE operations.dep_t(id int, d jsonb DEFAULT console_observe.runtime_archive_pending())")
+		}},
+		{"restrictive policy on console data", "external-dependency", func(t *testing.T, c *pgx.Conn) {
+			exec(t, c, `CREATE TABLE operations.dep_t(id int); ALTER TABLE operations.dep_t ENABLE ROW LEVEL SECURITY;
+ CREATE POLICY dep_p ON operations.dep_t AS RESTRICTIVE USING (EXISTS(SELECT 1 FROM console_observe.sql_observer))`)
+		}},
+		{"non-view rule on console data", "external-dependency", func(t *testing.T, c *pgx.Conn) {
+			exec(t, c, "CREATE TABLE operations.dep_t(id int); CREATE RULE dep_r AS ON UPDATE TO operations.dep_t DO ALSO DELETE FROM console_observe.history")
+		}},
+		{"console default privileges", "external-privileges", func(t *testing.T, c *pgx.Conn) {
 			exec(t, c, "ALTER DEFAULT PRIVILEGES FOR ROLE aggro_render_console IN SCHEMA public GRANT SELECT ON TABLES TO aggro_render_api")
 		}},
-		{"busy fence", func(t *testing.T, c *pgx.Conn) {
+		{"busy fence", "fence-busy", func(t *testing.T, c *pgx.Conn) {
 			exec(t, c, "UPDATE operations.platform_change_fence SET kind='repair',owner='test',token=token+1,started_at=clock_timestamp()")
 		}},
-		{"event trigger fails the drop", func(t *testing.T, c *pgx.Conn) {
+		{"event trigger fails the drop", "sqlstate-P0001", func(t *testing.T, c *pgx.Conn) {
 			exec(t, c, `CREATE FUNCTION public.deny_drop() RETURNS event_trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'drop denied'; END $$;
  CREATE EVENT TRIGGER deny_console_drop ON sql_drop EXECUTE FUNCTION public.deny_drop()`)
 			t.Cleanup(func() {
@@ -258,13 +332,22 @@ func TestConsoleRetirementRefusesAndLeavesNoChange(t *testing.T) {
 			c := fixture(t)
 			applyPre(t, c)
 			tc.setup(t, c)
-			if applied, err := retire(c); err == nil || applied {
+			applied, err := retire(c)
+			if err == nil || applied {
 				t.Fatal("unsafe retirement accepted", applied, err)
 			}
+			wantRefusal(t, err, tc.code)
 			if tc.name == "busy fence" {
 				exec(t, c, "UPDATE operations.platform_change_fence SET kind='',owner='',started_at=NULL")
 			}
 			assertPreState(t, c)
+			// Dependent objects survive untouched.
+			var dep bool
+			if strings.HasPrefix(tc.code, "external-dependency") && tc.name != "outside view on console data" {
+				if err := c.QueryRow(context.Background(), "SELECT to_regclass('operations.dep_t') IS NOT NULL").Scan(&dep); err != nil || !dep {
+					t.Fatal("dependent table lost", err)
+				}
+			}
 		})
 	}
 
@@ -277,6 +360,7 @@ func TestConsoleRetirementRefusesAndLeavesNoChange(t *testing.T) {
 		if err == nil || applied {
 			t.Fatal("runtime role retired the console", applied, err)
 		}
+		wantRefusal(t, err, "owner-required")
 		assertPreState(t, c)
 	})
 	t.Run("cancelled context", func(t *testing.T) {
@@ -286,6 +370,8 @@ func TestConsoleRetirementRefusesAndLeavesNoChange(t *testing.T) {
 		cancel()
 		if applied, err := baseline.ApplyConsoleRetirement(ctx, c, true); err == nil || applied {
 			t.Fatal("cancelled retirement accepted")
+		} else {
+			wantRefusal(t, err, "context-ended")
 		}
 		fresh, err := pgx.Connect(context.Background(), os.Getenv("BASELINE_TEST_DATABASE_URL"))
 		if err != nil {
@@ -301,6 +387,8 @@ func TestConsoleRetirementRefusesAndLeavesNoChange(t *testing.T) {
 		}
 		if applied, err := retire(c); err == nil || applied {
 			t.Fatal("retirement ran before the recovery upgrade")
+		} else {
+			wantRefusal(t, err, "receipt-mismatch")
 		}
 	})
 	t.Run("live console session", func(t *testing.T) {
@@ -317,6 +405,8 @@ func TestConsoleRetirementRefusesAndLeavesNoChange(t *testing.T) {
 		defer session.Close(context.Background())
 		if applied, err := retire(c); err == nil || applied {
 			t.Fatal("retired while a console session was live")
+		} else {
+			wantRefusal(t, err, "console-sessions-present")
 		}
 		assertPreState(t, c)
 		session.Close(context.Background())
@@ -368,8 +458,11 @@ func TestConsoleRetirementPostStateTamperingFailsVerification(t *testing.T) {
 func TestConsoleRetirementRestoredGroupIsTemporary(t *testing.T) {
 	c := fixture(t)
 	apply(t, c)
-	if err := baseline.ProvisionRetiredConsoleGroup(context.Background(), c); err != nil {
-		t.Fatal(err)
+	if created, err := baseline.ProvisionRetiredConsoleGroup(context.Background(), c); err != nil || !created {
+		t.Fatal(created, err)
+	}
+	if created, err := baseline.ProvisionRetiredConsoleGroup(context.Background(), c); err != nil || created {
+		t.Fatal("not idempotent", created, err)
 	}
 	// With the group present again, verification must refuse until it is dropped.
 	if err := baseline.VerifyForwardUpgrade(context.Background(), c); err == nil {
@@ -421,9 +514,9 @@ func TestConsoleRetirementRestoresOlderDump(t *testing.T) {
 	}
 	c := fixture(t)
 	apply(t, c)
-	fresh := catalogFacts(t, c)
+	fresh := catalogFacts(t, c, false)
 	c = fixture(t)
-	applyPre(t, c)
+	productionPre(t, c)
 	raw := os.Getenv("BASELINE_TEST_DATABASE_URL")
 	u, _ := url.Parse(raw)
 	env := []string{"PGHOST=127.0.0.1", "PGPORT=" + u.Port(), "PGUSER=" + u.User.Username(), "PGSSLMODE=disable", "PGGSSENCMODE=disable", "PGPASSFILE=/dev/null"}
@@ -463,15 +556,15 @@ func TestConsoleRetirementRestoresOlderDump(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer target.Close(context.Background())
-	if err = baseline.ProvisionRetiredConsoleGroup(context.Background(), target); err != nil {
+	if _, err = baseline.ProvisionRetiredConsoleGroup(context.Background(), target); err != nil {
 		t.Fatal(err)
 	}
 	run("pg_restore", "--exit-on-error", "--no-owner", "--dbname=aggro_retire_restore", dump)
 	if applied, err := retire(target); err != nil || !applied {
 		t.Fatal("retire restored dump", applied, err)
 	}
-	if got := catalogFacts(t, target); got != fresh {
-		t.Fatalf("restored catalog differs from fresh:\n%s", factsDiff(fresh, got))
+	if got := dumpNormalized(catalogFacts(t, target, false)); got != dumpNormalized(fresh) {
+		t.Fatalf("restored catalog differs from fresh:\n%s", factsDiff(dumpNormalized(fresh), got))
 	}
 	if err := baseline.VerifyForwardUpgrade(context.Background(), target); err != nil {
 		t.Fatal(err)

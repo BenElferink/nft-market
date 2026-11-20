@@ -133,9 +133,21 @@ repairs, and never terminates sessions or uses `DROP OWNED`:
   default privileges, or privileges in another database (for example `CONNECT`
   on a second database);
 - any console schema content other than the reviewed inventory (5 tables,
-  42 views, 5 functions), and any dependent object outside the two schemas (a
-  digest of every other relation, function, type, constraint, trigger and ACL is
-  compared before and after `DROP SCHEMA ... CASCADE`).
+  42 views, 5 functions);
+- any normal or auto `pg_depend` dependency from an object outside the two
+  schemas on an object inside them (a column of a console type, a default calling
+  a console function, a policy, rule, constraint, trigger or view on a console
+  relation). `DROP SCHEMA ... CASCADE` would silently drop these, so they refuse
+  up front. As a second guard, a digest of every other relation, column (type and
+  dropped flag), default, policy, rule, function, type, constraint, trigger and
+  ACL is compared before and after the drop; any change raises and rolls back.
+
+A refusal reports a stable reason code only, never catalog text: for example
+`console-sessions-present`, `inventory-mismatch`, `external-dependency`,
+`external-privileges`, `digest-changed`, `fence-busy`, `receipt-mismatch`,
+`missing-admin-option` (SQLSTATE 42501, usually no ADMIN on the console roles),
+`lock-timeout` and `sqlstate-<code>` for anything else. The operator prints
+`fixed owner upgrade refused: <code>`.
 
 It revokes the console grants, drops the two schemas, then the login and group
 roles, and the Go wrapper inserts the receipt and verifies the post-state. The
@@ -155,6 +167,11 @@ the same owner inputs as the recovery upgrade:
 Output fields are `upgrade`, `artifactSHA256`, `applied` or `wouldApply`,
 `committed`, `baseIdentity` and `tradingEnabled:false`.
 
+`/app/entrypoint operator provision-retired-console-group-v1` (no arguments, same
+owner inputs) prepares an older dump restore: it idempotently creates only the
+NOLOGIN NOINHERIT `aggro_render_console` group, refuses an unsafe existing one and
+prints `group`, `created` and `tradingEnabled:false`.
+
 Runtime verification accepts exactly two states: receipts `{recovery}`, or
 `{recovery, console-retirement}` with the console schemas and roles absent and
 the receipt table readable by exactly the four groups. Roles are compared by name,
@@ -164,7 +181,10 @@ later change.
 Runbook (operator; agents never run it against production):
 
 1. Wait until the four-role delivery is live.
-2. Delete `nft-market-console`, the `console.aggro.pro` DNS record, `CONSOLE_ORIGIN`
+2. Delete `nft-market-console` (this is the real session guard: the upgrade's
+   `REVOKE CONNECT` only takes effect at commit, so a console session opened
+   during the transaction could still connect until then; the upgrade refuses on
+   any live session it sees and never terminates one), the `console.aggro.pro` DNS record, `CONSOLE_ORIGIN`
    and `CONSOLE_PASSWORD_HASH`.
 3. Confirm a backup receipt dated after step 2.
 4. Merge and deploy this change; confirm the runtime accepts the pre-state.
@@ -192,7 +212,7 @@ skipped and runtime logins cannot create them.
 Login caps are API 4, broker 10, authorizer 4 and backup 2. These
 include two deployment revisions (broker main pool 4 per revision).
 The backup runs one snapshot SQL session plus one pg_dump connection. Provisioning
-requires at least 30 usable server connections: 24 runtime slots plus 6 operator
+requires at least 26 usable server connections: 20 runtime slots plus 6 operator
 slots, after PostgreSQL's reserved slots.
 
 PostgreSQL capabilities do not grant AWS KMS/S3 or Render management authority.
