@@ -33,23 +33,24 @@ key and opaque object version identity.
 
    The zero-argument operator command uses
    `baseline.BootstrapFromFiles(ctx, conn)`: actual database ownership is required;
-   it validates all five `BASELINE_{API,BROKER,AUTHORIZER,CONSOLE,BACKUP}_PASSWORD_FILE`
-   variables, then provisions groups, applies the immutable schema and required forward upgrade,
-   and provisions logins.
+   it validates all four `BASELINE_{API,BROKER,AUTHORIZER,BACKUP}_PASSWORD_FILE`
+   variables, then provisions groups, runs `baseline.Install` (the immutable schema,
+   the provider recovery upgrade and the console retirement in one transaction on an
+   empty database; recovery only on an existing one) and provisions logins.
    Files must be absolute, regular, and not group/other writable. Generic paths
-   reject final symlinks. Only with `RUNTIME_PLATFORM=render`, the five exact
-   `/etc/secrets/baseline-{api,broker,authorizer,console,backup}.password` paths
+   reject final symlinks. Only with `RUNTIME_PLATFORM=render`, the four exact
+   `/etc/secrets/baseline-{api,broker,authorizer,backup}.password` paths
    permit Render's relative projected-secret symlinks. Resolution is confined
    to an opened `/etc/secrets` root; absolute links and links escaping the mount
    are refused. The resolved file still receives the same size, permissions and
    password-format checks. The immutable image reads root-owned group-1000
    projected files as UID 65532, GID 1000.
-   Extra role variables are refused. Passwords never belong in CLI arguments,
+   Extra role variables, including `BASELINE_CONSOLE_PASSWORD_FILE`, are refused. Passwords never belong in CLI arguments,
    logs or repository files. Partial bootstrap is safely retryable and does not
    activate any service.
 4. Every connection must call `baseline.Verify(ctx, querier, expectedGroup)` and
    set `baseline.SearchPath` to
-   `pg_catalog,catalogue,application,operations,authorizer,console_auth,console_observe,pg_temp`.
+   `pg_catalog,catalogue,application,operations,authorizer,pg_temp`.
    Verification binds PostgreSQL18, baseline identity/checksum, the required forward receipt/function, and the workload's
    exact capability. It rejects schema owners, privileged roles, cross-workload
    membership and database/schema creation authority. The trusted path contains
@@ -118,35 +119,118 @@ restoring an older base-only dump, apply this reviewed upgrade before starting a
 new runtime. A base checksum or an older recovery proof alone cannot establish
 that the forward upgrade was installed or exercised in a native restore.
 
+## Console retirement forward upgrade
+
+`upgrades/console-retirement-v1.sql` is a second forward artifact, recorded as a
+second `operations.forward_upgrades` receipt (`console-retirement-v1`). The immutable
+`schema.sql`, `grants.sql`, `Identity` and checksum are unchanged. The artifact
+runs as the database owner in one transaction (5 second lock and 20 second
+statement timeouts, the baseline advisory lock, an idle maintenance fence,
+`VerifyIdentity` and an exact `{recovery}` receipt set). It refuses, never
+repairs, and never terminates sessions or uses `DROP OWNED`:
+
+- a live session of either console role, an unexpected membership, owned objects,
+  default privileges, or privileges in another database (for example `CONNECT`
+  on a second database);
+- any console schema content other than the reviewed inventory (5 tables,
+  42 views, 5 functions);
+- any normal or auto `pg_depend` dependency from an object outside the two
+  schemas on an object inside them (a column of a console type, a default calling
+  a console function, a policy, rule, constraint, trigger or view on a console
+  relation). `DROP SCHEMA ... CASCADE` would silently drop these, so they refuse
+  up front. As a second guard, a digest of every other relation, column (type and
+  dropped flag), default, policy, rule, function, type, constraint, trigger and
+  ACL is compared before and after the drop; any change raises and rolls back.
+
+A refusal reports a stable reason code only, never catalog text: for example
+`console-sessions-present`, `inventory-mismatch`, `external-dependency`,
+`external-privileges`, `digest-changed`, `fence-busy`, `receipt-mismatch`,
+`insufficient-privilege` (SQLSTATE 42501; the likely cause is a missing ADMIN option on the console roles),
+`lock-timeout` and `sqlstate-<code>` for anything else. The operator prints
+`fixed owner upgrade refused: <code>`.
+
+It revokes the console grants, drops the two schemas, then the login and group
+roles, and the Go wrapper inserts the receipt and verifies the post-state. The
+data holds only hashes, expiry times, derived samples and a lease; nothing needs
+keeping. Take a backup after decommissioning the service.
+
+A fresh `baseline.Install` runs base, recovery and retirement in one transaction,
+so no console role is ever committed. Existing databases are never retired
+implicitly; only the operator commands do it, both taking no arguments and using
+the same owner inputs as the recovery upgrade:
+
+- `/app/entrypoint operator check-retire-console-v1` runs the whole transaction and
+  rolls back (`wouldApply`, `committed:false`);
+- `/app/entrypoint operator upgrade-retire-console-v1` commits (`applied`,
+  `committed`). A repeat verifies and returns `applied:false`.
+
+Output fields are `upgrade`, `artifactSHA256`, `applied` or `wouldApply`,
+`committed`, `baseIdentity` and `tradingEnabled:false`.
+
+`/app/entrypoint operator provision-retired-console-group-v1` (no arguments, same
+owner inputs) prepares an older dump restore: it idempotently creates only the
+NOLOGIN NOINHERIT `aggro_render_console` group, refuses an unsafe existing one and
+prints `group`, `created` and `tradingEnabled:false`. It connects with the
+owner and PostgreSQL 18 checks only, so it also works on an empty restore target with
+no baseline identity yet; every other command still requires the identity. It
+refuses with `already-retired` once the retirement receipt exists.
+
+Runtime verification accepts exactly two states: receipts `{recovery}`, or
+`{recovery, console-retirement}` with the console schemas and roles absent and
+the receipt table readable by exactly the four groups. Roles are compared by name,
+so a dropped role never breaks the check. Requiring the retirement receipt is a
+later change.
+
+Runbook (operator; agents never run it against production):
+
+1. Wait until the four-role delivery is live.
+2. Delete `nft-market-console` (this is the real session guard: the upgrade's
+   `REVOKE CONNECT` only takes effect at commit, so a console session opened
+   during the transaction could still connect until then; the upgrade refuses on
+   any live session it sees and never terminates one), the `console.aggro.pro` DNS record, `CONSOLE_ORIGIN`
+   and `CONSOLE_PASSWORD_HASH`.
+3. Confirm a backup receipt dated after step 2.
+4. Merge and deploy this change; confirm the runtime accepts the pre-state.
+5. Start the temporary owner workload with the recovery upgrade's inputs.
+6. Run `check-retire-console-v1`, then `upgrade-retire-console-v1`, then the upgrade
+   again and expect `applied:false`.
+7. Read back both receipts and that the roles and schemas are gone; restart a runtime.
+8. Remove owner access and delete `baseline-console.password` and
+   `BASELINE_CONSOLE_PASSWORD_FILE`.
+
+The owner needs ADMIN on the console roles (the dry run shows this). A database
+that grants the console login elsewhere is refused. The 49 functions that still
+name the console schemas in `SET search_path` are unaffected: missing schemas are
+skipped and runtime logins cannot create them.
+
 ## Role capabilities
 
 | Capability group | Scope |
 | --- | --- |
 | `aggro_render_api` | Catalogue reads, authenticated collection CMS columns, media/rate-limit/write-receipt state; fail-closed loyalty suspension. Signed resync can insert only the four required job columns and read idempotency/completion fields; it cannot claim or update jobs. No provider admission, private authorization state or signing authority. |
-| `aggro_render_broker` | Catalogue projections, jobs/checkpoints/leases/schedules, provider admission and recovery, archive outbox and unused `console_observe` write grants. Restricted loyalty confirmation fields. No private authorization envelopes, activation, operator repair authority or backup/restore evidence fabrication. |
+| `aggro_render_broker` | Catalogue projections, jobs/checkpoints/leases/schedules, provider admission and recovery, archive outbox. Restricted loyalty confirmation fields. No private authorization envelopes, activation, operator repair authority or backup/restore evidence fabrication. |
 | `aggro_render_authorizer` | Private wallet authentication, quote/candidate/authorization state and required read evidence. No program activation or general operational writes. |
-| `aggro_render_console` | Unused. The operator console was removed; the role, its grants and password file remain in the baseline until NFT-382 drops them through a forward upgrade. |
 | `aggro_render_backup` | Whole-database SELECT, including private state required for recovery; writes only backup receipts and retained object-version references. No operational mutation or signing authority. |
 
-Login caps are API 4, broker 10, authorizer 4, console 4 (unused) and backup 2. These
+Login caps are API 4, broker 10, authorizer 4 and backup 2. These
 include two deployment revisions (broker main pool 4 per revision).
 The backup runs one snapshot SQL session plus one pg_dump connection. Provisioning
-requires at least 30 usable server connections: 24 runtime slots plus 6 operator
+requires at least 26 usable server connections: 20 runtime slots plus 6 operator
 slots, after PostgreSQL's reserved slots.
 
 PostgreSQL capabilities do not grant AWS KMS/S3 or Render management authority.
 Those identities remain separately bound to the correct workload. Backup dumps
 contain private state and require independently scoped private object storage.
 
-The retained `console_observe.database_diagnostics()` and `database_activity()`
-functions are owned by the database owner and expose only their safe projections.
-Nothing in the backend calls them; they remain until NFT-382.
+The console schemas, role and their diagnostic functions are retired by the
+console retirement forward upgrade below. The tools
+`operations.provider_admission_metrics()` and
+`operations.provider_session_recovery_metrics()` remain.
 
 ## Object mapping and preserved semantics
 
 `backend/baseline/object-map.json` maps every retained former-public table,
-sequence and function to its new schema. Existing `console_auth` and
-`console_observe` names remain (unused; see NFT-382). Most unqualified domain statements can use the
+sequence and function to its new schema. Most unqualified domain statements can use the
 trusted path above; explicit `public.<object>` references and schema-filtering
 queries must be changed to the map. Do not rewrite arbitrary caller SQL at
 runtime. Namespace qualification and role admission belong in the reviewed
@@ -162,10 +246,9 @@ source and pool setup.
   authentication itself remains available while activation is off.
 - `operations`: jobs, work windows, queue failures, discovery/checkpoint state,
   leases, provider quotas/recovery, evidence outbox/retention and operator fences.
-- `console_auth` and `console_observe`: unused objects of the removed operator console.
-  They remain in the baseline, and runtime verification still checks them, until
-  NFT-382 drops them through a forward upgrade. Google capacity-controller views
-  are absent.
+- `console_auth` and `console_observe` exist only in the immutable base files and
+  in databases not yet retired; the console retirement upgrade drops them. Google
+  capacity-controller views are absent.
 
 The final baseline preserves the previously reviewed market member triggers,
 price-scope classification, exact fee bounds, original CBOR strings, nullable

@@ -116,10 +116,7 @@ func open(t testing.TB, environment, name string, reset bool) *pgxpool.Pool {
 	if err = baseline.ProvisionGroups(ctx, conn.Conn()); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = baseline.Apply(ctx, conn.Conn()); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := baseline.ApplyProviderRecoveryUpgrade(ctx, conn.Conn()); err != nil {
+	if _, err := baseline.Install(ctx, conn.Conn()); err != nil {
 		t.Fatal(err)
 	}
 	return pool

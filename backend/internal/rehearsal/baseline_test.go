@@ -23,9 +23,6 @@ func TestFreshBaselinePreservesEconomicRecoveryAndOriginalBytes(t *testing.T) {
 	if err := Seed(ctx, p); err != nil {
 		t.Fatal(err)
 	}
-	if err := seedSQLObserver(ctx, p); err != nil {
-		t.Fatal(err)
-	}
 	if err := seedProviderRecovery(ctx, p); err != nil {
 		t.Fatal(err)
 	}

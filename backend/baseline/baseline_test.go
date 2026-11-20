@@ -41,6 +41,17 @@ func fixture(t *testing.T) *pgx.Conn {
 	if _, err = c.Exec(ctx, `DROP EXTENSION IF EXISTS pg_trgm CASCADE; DROP SCHEMA IF EXISTS catalogue,application,operations,authorizer,console_auth,console_observe CASCADE; DROP SCHEMA public CASCADE; CREATE SCHEMA public`); err != nil {
 		t.Fatal(err)
 	}
+	// Console roles are cluster-wide. A leftover one, with grants in this database,
+	// would make a retirement or Install in another database refuse.
+	dropConsoleRoles := func(ctx context.Context) {
+		c.Exec(ctx, `DROP SCHEMA IF EXISTS console_auth,console_observe CASCADE; DROP SCHEMA IF EXISTS operations CASCADE`)
+		for _, role := range []string{"aggro_render_console_login", "aggro_render_console"} {
+			c.Exec(ctx, "DROP OWNED BY "+role) // test-only superuser cleanup of leftover grants
+			c.Exec(ctx, "DROP ROLE IF EXISTS "+role)
+		}
+	}
+	dropConsoleRoles(ctx)
+	t.Cleanup(func() { dropConsoleRoles(context.Background()) })
 	if err = baseline.ProvisionGroups(ctx, c); err != nil {
 		t.Fatal(err)
 	}
@@ -61,7 +72,19 @@ func expectDenied(t *testing.T, c *pgx.Conn, sql string) {
 		t.Fatalf("wanted insufficient privilege, got %v", err)
 	}
 }
+
+// apply installs the current contract (base, recovery and console retirement).
 func apply(t *testing.T, c *pgx.Conn) {
+	t.Helper()
+	installed, err := baseline.Install(context.Background(), c)
+	if err != nil || !installed {
+		t.Fatalf("baseline install: %v %v", installed, err)
+	}
+}
+
+// applyPre installs the base and recovery only: the state of a live database
+// before the console retirement upgrade. It leaves the console group committed.
+func applyPre(t *testing.T, c *pgx.Conn) {
 	t.Helper()
 	installed, err := baseline.Apply(context.Background(), c)
 	if err != nil || !installed {
@@ -84,7 +107,7 @@ func TestPostgreSQL18FreshIdentityAndReset(t *testing.T) {
 	if err = c.QueryRow(context.Background(), "SELECT identity FROM operations.database_identity").Scan(&identity); err != nil || identity != baseline.Identity {
 		t.Fatal(identity, err)
 	}
-	for _, table := range []string{"catalogue.assets", "catalogue.chain_history_outputs", "operations.chain_history_cursor", "operations.indexer_jobs", "operations.durable_schedules", "application.loyalty_credits", "application.loyalty_programs", "authorizer.fee_authorizations", "authorizer.loyalty_sessions", "console_auth.sessions"} {
+	for _, table := range []string{"catalogue.assets", "catalogue.chain_history_outputs", "operations.chain_history_cursor", "operations.indexer_jobs", "operations.durable_schedules", "application.loyalty_credits", "application.loyalty_programs", "authorizer.fee_authorizations", "authorizer.loyalty_sessions"} {
 		if err = c.QueryRow(context.Background(), "SELECT count(*) FROM "+table).Scan(&count); err != nil || count != 0 {
 			t.Fatalf("reset table %s: %d %v", table, count, err)
 		}
@@ -130,7 +153,7 @@ func TestPostgreSQL18CapabilityIsolation(t *testing.T) {
 			if role != "aggro_render_authorizer" && role != "aggro_render_backup" {
 				expectDenied(t, c, "SELECT wallet_cbor FROM authorizer.fee_authorizations")
 			}
-			if role == "aggro_render_console" || role == "aggro_render_backup" {
+			if role == "aggro_render_backup" {
 				expectDenied(t, c, "INSERT INTO operations.indexer_jobs(queue,payload) VALUES('chain','{}')")
 			}
 			if role == "aggro_render_broker" {
@@ -143,9 +166,13 @@ func TestPostgreSQL18CapabilityIsolation(t *testing.T) {
 	exec(t, c, "SELECT * FROM catalogue.assets LIMIT 1")
 	exec(t, c, "SELECT application.suspend_loyalty_program('mainnet')")
 	exec(t, c, "RESET ROLE")
-	exec(t, c, "SET ROLE aggro_render_console")
-	exec(t, c, "SELECT * FROM console_observe.pipeline_nodes LIMIT 1")
-	exec(t, c, "RESET ROLE")
+	var remains bool
+	if err := c.QueryRow(context.Background(), `SELECT to_regnamespace('console_auth') IS NOT NULL OR to_regnamespace('console_observe') IS NOT NULL OR EXISTS(SELECT FROM pg_roles WHERE rolname LIKE 'aggro_render_console%')`).Scan(&remains); err != nil || remains {
+		t.Fatal("console schema or role survives a current install", err)
+	}
+	if _, err := c.Exec(context.Background(), "SET ROLE aggro_render_console"); err == nil {
+		t.Fatal("retired console role usable")
+	}
 }
 
 func TestPostgreSQL18HistoryUnknownFeeAndBytes(t *testing.T) {
@@ -328,7 +355,7 @@ func TestPostgreSQL18NonSuperuserOwnerInstallsBaseline(t *testing.T) {
 func TestPostgreSQL18BootstrapPasswordFiles(t *testing.T) {
 	c := fixture(t)
 	password := "bootstrap_fixture_password_0123456789_ABCDEFGHIJKLMNOPQRSTUVWXYZ"
-	for _, name := range []string{"API", "BROKER", "AUTHORIZER", "CONSOLE", "BACKUP"} {
+	for _, name := range []string{"API", "BROKER", "AUTHORIZER", "BACKUP"} {
 		file := t.TempDir() + "/password"
 		if err := os.WriteFile(file, []byte(password+"\n"), 0600); err != nil {
 			t.Fatal(err)
@@ -341,6 +368,12 @@ func TestPostgreSQL18BootstrapPasswordFiles(t *testing.T) {
 	if err := baseline.BootstrapFromFiles(context.Background(), c); err != nil {
 		t.Fatal("safe bootstrap retry", err)
 	}
+	t.Setenv("BASELINE_CONSOLE_PASSWORD_FILE", "/not-read")
+	if err := baseline.BootstrapFromFiles(context.Background(), c); err == nil {
+		t.Fatal("retired console password file accepted")
+	}
+	t.Setenv("BASELINE_CONSOLE_PASSWORD_FILE", "")
+	os.Unsetenv("BASELINE_CONSOLE_PASSWORD_FILE")
 	t.Setenv("BASELINE_UNEXPECTED_PASSWORD_FILE", "/not-read")
 	if err := baseline.BootstrapFromFiles(context.Background(), c); err == nil || strings.Contains(err.Error(), password) {
 		t.Fatal("unexpected role accepted or password leaked")

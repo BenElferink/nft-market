@@ -17,7 +17,28 @@ import (
 	"github.com/benelferink/nft-market/backend/internal/provider"
 	"github.com/benelferink/nft-market/backend/internal/serviceauth"
 	"github.com/benelferink/nft-market/backend/internal/store"
+	"github.com/jackc/pgx/v5"
 )
+
+// sanitizeUpgradeError hides every driver and catalog message. Only a stable
+// refusal code from the baseline package may be shown.
+func sanitizeUpgradeError(err error) error {
+	var refusal *baseline.Refusal
+	if errors.As(err, &refusal) {
+		return errors.New("fixed owner upgrade refused: " + refusal.Code)
+	}
+	return errors.New("fixed owner upgrade refused")
+}
+
+// fixedUpgrade names the fixed owner commands. Each takes no arguments and is the
+// only path that may use DATABASE_OWNER_URL_FILE.
+func fixedUpgrade(name string) bool {
+	switch name {
+	case "upgrade-provider-recovery-v1", "install-metadata-datum-index-v1", "upgrade-retire-console-v1", "check-retire-console-v1", "provision-retired-console-group-v1":
+		return true
+	}
+	return false
+}
 
 // Operator access is temporary database-owner authority. Runtime services never
 // receive it; every mutation still uses the durable maintenance fence. This
@@ -26,17 +47,17 @@ func runOperator(ctx context.Context, c config.Config, args []string) (result er
 	if len(args) == 0 || c.Activation.MarketIsLive {
 		return errors.New("operator requires a named operation with trading disabled")
 	}
-	if args[0] == "upgrade-provider-recovery-v1" || args[0] == "install-metadata-datum-index-v1" {
+	if fixedUpgrade(args[0]) {
 		defer func() {
 			if result != nil {
-				result = errors.New("fixed owner upgrade refused")
+				result = sanitizeUpgradeError(result)
 			}
 		}()
 	} else if os.Getenv("DATABASE_OWNER_URL_FILE") != "" {
 		return errors.New("owner URL file is reserved for the fixed upgrade command")
 	}
 	switch args[0] {
-	case "upgrade-provider-recovery-v1", "install-metadata-datum-index-v1":
+	case "upgrade-provider-recovery-v1", "install-metadata-datum-index-v1", "upgrade-retire-console-v1", "check-retire-console-v1", "provision-retired-console-group-v1":
 		if len(args) != 1 {
 			return errors.New("fixed owner upgrade accepts no arguments")
 		}
@@ -78,7 +99,7 @@ func runOperator(ctx context.Context, c config.Config, args []string) (result er
 		return errors.New("unsupported operator operation")
 	}
 	limit := 5 * time.Minute
-	if args[0] == "upgrade-provider-recovery-v1" || args[0] == "install-metadata-datum-index-v1" {
+	if fixedUpgrade(args[0]) {
 		deadline, err := upgradeDeadline(time.Now())
 		if err != nil {
 			return err
@@ -88,7 +109,12 @@ func runOperator(ctx context.Context, c config.Config, args []string) (result er
 	}
 	operation, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
-	db, err := store.OpenOwnerOperator(operation, c)
+	open := store.OpenOwnerOperator
+	if args[0] == "provision-retired-console-group-v1" {
+		// An empty restore target has no baseline identity yet.
+		open = store.OpenOwnerBootstrap
+	}
+	db, err := open(operation, c)
 	if err != nil {
 		return err
 	}
@@ -98,7 +124,7 @@ func runOperator(ctx context.Context, c config.Config, args []string) (result er
 		result = errors.Join(result, db.CloseContext(closeCtx))
 	}()
 	write := func(value any) error { return json.NewEncoder(os.Stdout).Encode(value) }
-	if args[0] == "upgrade-provider-recovery-v1" || args[0] == "install-metadata-datum-index-v1" {
+	if fixedUpgrade(args[0]) {
 		conn, err := db.Pool.Acquire(operation)
 		if err != nil {
 			return err
@@ -107,18 +133,11 @@ func runOperator(ctx context.Context, c config.Config, args []string) (result er
 		if _, err := upgradeDeadline(time.Now()); err != nil {
 			return err
 		}
-		if args[0] == "install-metadata-datum-index-v1" {
-			applied, err := baseline.InstallMetadataDatumIndex(operation, conn.Conn())
-			if err != nil {
-				return err
-			}
-			return write(store.Document{"index": "chain_history_datum_metadata_page", "applied": applied, "baseIdentity": baseline.Identity, "tradingEnabled": false})
-		}
-		applied, err := baseline.ApplyProviderRecoveryUpgrade(operation, conn.Conn())
+		value, err := runFixedUpgrade(operation, args[0], conn.Conn())
 		if err != nil {
 			return err
 		}
-		return write(store.Document{"upgrade": baseline.ProviderRecoveryUpgrade, "artifactSHA256": baseline.ProviderRecoveryUpgradeSHA256(), "applied": applied, "baseIdentity": baseline.Identity, "tradingEnabled": false})
+		return write(value)
 	}
 	if args[0] == "maintenance-status" {
 		fence, err := maintenance.ReadFence(operation, db.Pool)
@@ -240,4 +259,43 @@ func runOperator(ctx context.Context, c config.Config, args []string) (result er
 		return write(value)
 	}
 	return errors.New("unsupported operator operation")
+}
+
+// runFixedUpgrade performs one fixed owner command and returns its sanitized
+// result. It is separate from owner connection admission so its output is testable.
+func runFixedUpgrade(ctx context.Context, name string, conn *pgx.Conn) (store.Document, error) {
+	switch name {
+	case "install-metadata-datum-index-v1":
+		applied, err := baseline.InstallMetadataDatumIndex(ctx, conn)
+		if err != nil {
+			return nil, err
+		}
+		return store.Document{"index": "chain_history_datum_metadata_page", "applied": applied, "baseIdentity": baseline.Identity, "tradingEnabled": false}, nil
+	case "upgrade-retire-console-v1", "check-retire-console-v1":
+		commit := name == "upgrade-retire-console-v1"
+		applied, err := baseline.ApplyConsoleRetirement(ctx, conn, commit)
+		if err != nil {
+			return nil, err
+		}
+		value := store.Document{"upgrade": baseline.ConsoleRetirementUpgrade, "artifactSHA256": baseline.ConsoleRetirementSHA256(), "committed": commit && applied, "baseIdentity": baseline.Identity, "tradingEnabled": false}
+		if commit {
+			value["applied"] = applied
+		} else {
+			value["wouldApply"] = applied
+		}
+		return value, nil
+	case "provision-retired-console-group-v1":
+		created, err := baseline.ProvisionRetiredConsoleGroup(ctx, conn)
+		if err != nil {
+			return nil, err
+		}
+		return store.Document{"group": "aggro_render_console", "created": created, "tradingEnabled": false}, nil
+	case "upgrade-provider-recovery-v1":
+		applied, err := baseline.ApplyProviderRecoveryUpgrade(ctx, conn)
+		if err != nil {
+			return nil, err
+		}
+		return store.Document{"upgrade": baseline.ProviderRecoveryUpgrade, "artifactSHA256": baseline.ProviderRecoveryUpgradeSHA256(), "applied": applied, "baseIdentity": baseline.Identity, "tradingEnabled": false}, nil
+	}
+	return nil, errors.New("unsupported operator operation")
 }

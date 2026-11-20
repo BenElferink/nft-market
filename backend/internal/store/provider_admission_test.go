@@ -236,7 +236,7 @@ func TestProviderSessionTurnsAreFairAndPublicQueueIsBounded(t *testing.T) {
 func TestProviderAdmissionServiceRolesCannotRewriteOrRecoverLeases(t *testing.T) {
 	db, _, p := admissionFixture(t)
 	ctx := context.Background()
-	for _, role := range []string{"aggro_render_api", "aggro_render_broker", "aggro_render_authorizer", "aggro_render_console"} {
+	for _, role := range []string{"aggro_render_api", "aggro_render_broker", "aggro_render_authorizer"} {
 		conn, e := db.Pool.Acquire(ctx)
 		if e != nil {
 			t.Fatal(e)

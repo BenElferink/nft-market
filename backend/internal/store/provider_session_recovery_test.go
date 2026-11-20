@@ -454,7 +454,7 @@ func TestProviderSessionRecoveryRoleBoundaries(t *testing.T) {
 	db, _ := integrationDB(t)
 	p := AdmissionPort{Network: "mainnet", Provider: "kupo", ID: strings.Repeat("a", 64)}
 	ctx := context.Background()
-	roles := []string{"aggro_render_api", "aggro_render_broker", "aggro_render_authorizer", "aggro_render_console"}
+	roles := []string{"aggro_render_api", "aggro_render_broker", "aggro_render_authorizer"}
 	for i, role := range roles {
 		conn, err := db.Pool.Acquire(ctx)
 		if err != nil {

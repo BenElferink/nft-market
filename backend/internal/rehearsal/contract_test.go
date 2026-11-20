@@ -55,8 +55,8 @@ func TestPrivateObjectsPersistImmutableVersionAndBoundedRanges(t *testing.T) {
 }
 func TestArtifactsAndRestoreComparisonFailClosed(t *testing.T) {
 	d := Digest{1, "known"}
-	base := Snapshot{map[string]Digest{"orders": d, "console_observe.sql_observer": d}, map[string]Digest{"viewDefinitions": d, "columnACL": d, "databaseACL": d}, map[string]Digest{"unknown": d}}
-	for _, changed := range []Snapshot{{map[string]Digest{}, base.Catalog, base.Invariants}, {map[string]Digest{"orders": d, "console_observe.sql_observer": {1, "changed"}}, base.Catalog, base.Invariants}, {base.Tables, map[string]Digest{"viewDefinitions": d}, base.Invariants}, {base.Tables, base.Catalog, map[string]Digest{"unknown": {1, "changed"}}}} {
+	base := Snapshot{map[string]Digest{"orders": d, "operations.platform_change_fence": d}, map[string]Digest{"viewDefinitions": d, "columnACL": d, "databaseACL": d}, map[string]Digest{"unknown": d}}
+	for _, changed := range []Snapshot{{map[string]Digest{}, base.Catalog, base.Invariants}, {map[string]Digest{"orders": d, "operations.platform_change_fence": {1, "changed"}}, base.Catalog, base.Invariants}, {base.Tables, map[string]Digest{"viewDefinitions": d}, base.Invariants}, {base.Tables, base.Catalog, map[string]Digest{"unknown": {1, "changed"}}}} {
 		if Equal(base, changed) == nil {
 			t.Fatal("restore drift accepted")
 		}

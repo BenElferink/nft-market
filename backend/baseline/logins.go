@@ -21,9 +21,9 @@ type LoginSpec struct {
 
 // LoginForGroup is the fixed native role allocation. Limits admit two revisions:
 // two connections per request service, broker four plus a separate observer one,
-// and one backup connection. The combined limit is 24, not a capacity claim.
+// and one backup connection. The combined limit is 20, not a capacity claim.
 func LoginForGroup(group string) (LoginSpec, error) {
-	limits := map[string]int{"aggro_render_api": 4, "aggro_render_broker": 10, "aggro_render_authorizer": 4, "aggro_render_console": 4, "aggro_render_backup": 2}
+	limits := map[string]int{"aggro_render_api": 4, "aggro_render_broker": 10, "aggro_render_authorizer": 4, "aggro_render_backup": 2}
 	limit, ok := limits[group]
 	if !ok {
 		return LoginSpec{}, errors.New("unknown database workload capability")
@@ -64,8 +64,8 @@ func ProvisionLogin(ctx context.Context, conn *pgx.Conn, group, password string)
 		return err
 	}
 	var max, reserved, superReserved int
-	if err = tx.QueryRow(ctx, `SELECT current_setting('max_connections')::integer,current_setting('reserved_connections')::integer,current_setting('superuser_reserved_connections')::integer`).Scan(&max, &reserved, &superReserved); err != nil || max-reserved-superReserved < 30 {
-		return errors.New("database lacks the 24 runtime plus 6 operator connection allowance")
+	if err = tx.QueryRow(ctx, `SELECT current_setting('max_connections')::integer,current_setting('reserved_connections')::integer,current_setting('superuser_reserved_connections')::integer`).Scan(&max, &reserved, &superReserved); err != nil || max-reserved-superReserved < 26 {
+		return errors.New("database lacks the 20 runtime plus 6 operator connection allowance")
 	}
 	// Do not expose PostgreSQL error details: bind verifiers are sensitive too.
 	if _, err = tx.Exec(ctx, "SELECT operations.provision_runtime_login($1,$2,$3,$4)", spec.Name, spec.Group, spec.ConnectionLimit, verifier); err != nil {
