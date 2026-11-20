@@ -138,7 +138,7 @@ test("header geometry and navigation glyphs survive every changed breakpoint", a
   for (const action of ["Buy", "Sell", "Offer"]) await expect(footer.getByText(action, { exact: true })).toBeVisible();
   await expect(footer).toContainText("Midnight");
   await expect(footer).toContainText("Coming soon");
-  for (const label of ["Market", "Collections", "Favorites", "Fee benefits"])
+  for (const label of ["Market", "Collections", "Protocol", "Favorites", "Fee benefits"])
     await expect(footer.getByRole("link", { name: label, exact: true })).toBeVisible();
 });
 test("sold assets precede collections and activity in DOM and visual order", async ({ page }) => {
@@ -494,7 +494,7 @@ for (const viewport of annotatedViewports) for (const theme of ["light", "dark"]
     await expect(social).toHaveAttribute("target", "_blank");
     await expect(social).toHaveAttribute("rel", "noopener noreferrer");
     await expect(social.locator("svg")).toHaveAttribute("aria-hidden", "true");
-    await expect(footer.getByRole("navigation", { name: "Footer", exact: true }).getByRole("link")).toHaveCount(4);
+    await expect(footer.getByRole("navigation", { name: "Footer", exact: true }).getByRole("link")).toHaveCount(5);
     await expect(footer.getByRole("navigation", { name: "Footer", exact: true }).getByRole("link", { name: /Aggro on X/ })).toHaveCount(0);
     const socialBox = (await social.boundingBox())!;
     expect(socialBox.width).toBeGreaterThanOrEqual(44);
