@@ -19,6 +19,7 @@ import (
 	"github.com/blinklabs-io/gouroboros/cbor"
 	"github.com/blinklabs-io/gouroboros/ledger"
 	"github.com/blinklabs-io/gouroboros/ledger/common"
+	"github.com/blinklabs-io/gouroboros/ledger/shelley"
 	"golang.org/x/crypto/blake2b"
 )
 
@@ -436,14 +437,17 @@ func TestNativeCapturedOgmiosMaryTransactionParity(t *testing.T) {
 
 // Pre-Conway set-typed body fields are plain CBOR arrays that the ledger
 // decodes into Sets, so exact wire duplicates are legal and collapse. The
-// fixture is hand-built (no mainnet block with this shape was available).
+// fixture is hand-built (no mainnet block with this shape was available). This
+// end-to-end path exercises the required-signer dedupe: gouroboros already
+// collapses duplicate inputs, reference inputs and collateral before the
+// adapter sees them (nativeHistoryRefs is pinned directly below).
 func TestNativePreConwayDuplicateSetMembersCollapse(t *testing.T) {
 	signer := bytes.Repeat([]byte{0x55}, 28)
 	other := bytes.Repeat([]byte{0x44}, 28)
 	a, b := bytes.Repeat([]byte{0x11}, 32), bytes.Repeat([]byte{0x22}, 32)
 	c, d := bytes.Repeat([]byte{0x33}, 32), bytes.Repeat([]byte{0x44}, 32)
-	// Conway wire sets (tag 258) reject duplicates in the codec itself; only
-	// pre-Conway plain arrays can carry them, so Babbage is the era under test.
+	// gouroboros Conway rejects duplicate set members in both tagged and untagged
+	// encodings, so Babbage is the era under test.
 	for _, era := range []struct {
 		name string
 		typ  uint
@@ -510,14 +514,39 @@ func TestNativeRepeatedSingleRequiredSignerEqualsOnce(t *testing.T) {
 	}
 }
 
+func TestNativeHistoryRefsDedupesAndUsesNumericIndexOrder(t *testing.T) {
+	h0f, ha0, hf0 := strings.Repeat("0f", 32), strings.Repeat("a0", 32), strings.Repeat("f0", 32)
+	in := []common.TransactionInput{
+		shelley.NewShelleyTransactionInput(hf0, 1), shelley.NewShelleyTransactionInput(h0f, 10), shelley.NewShelleyTransactionInput(h0f, 2),
+		shelley.NewShelleyTransactionInput(hf0, 1), shelley.NewShelleyTransactionInput(h0f, 10), shelley.NewShelleyTransactionInput(h0f, 9),
+		shelley.NewShelleyTransactionInput(ha0, 0),
+	}
+	got := nativeHistoryRefs(in)
+	want := [][2]any{{h0f, int64(2)}, {h0f, int64(9)}, {h0f, int64(10)}, {ha0, int64(0)}, {hf0, int64(1)}}
+	if len(got) != len(want) {
+		t.Fatalf("got %d refs, want %d: %v", len(got), len(want), got)
+	}
+	for i, w := range want {
+		d := got[i].(store.Document)
+		if store.String(d["transaction"].(store.Document), "id") != w[0] || d["index"] != w[1] {
+			t.Fatalf("ref %d = %v, want %v", i, d, w)
+		}
+	}
+	if len(in) != 7 {
+		t.Fatal("input slice mutated")
+	}
+}
+
 func TestNativeDecodeErrorNamesTransactionAndBlock(t *testing.T) {
 	var decodeErr error
-	// A reference input that is also spent stays rejected by the strict Babbage rule.
+	// An era-independent strict-validator failure: the history network is mainnet
+	// but this output address carries the testnet network nibble.
 	o, _, _ := syntheticNativeFixtureFor(t, false, ledger.BlockTypeBabbage, func(f map[uint]any) {
-		f[18] = []any{[]any{bytes.Repeat([]byte{0x11}, 32), uint64(1)}}
+		f[1] = []any{map[uint]any{0: append([]byte{0x60}, bytes.Repeat([]byte{0x66}, 28)...), 1: uint64(5)}}
+		delete(f, 16)
 	}, &decodeErr)
 	if decodeErr == nil {
-		t.Fatal("expected overlap rejection")
+		t.Fatal("expected strict validation rejection")
 	}
 	native, err := ledger.NewBlockFromCbor(o.BlockType, o.Original.CBOR)
 	if err != nil {
