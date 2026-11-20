@@ -194,7 +194,7 @@ the service secret files before expecting startup to succeed.
 API-only secret (`sync: false` in the Blueprint): the broker, authorizer, backup
 and operator workloads refuse to start if it is set, and the API refuses a
 malformed key or one set with `NETWORK` other than `mainnet`. Leaving it unset
-turns the route off (503). Preprod and preview need no key.
+turns the route off (503); a value that is set but blank is refused at startup. Preprod and preview need no key.
 
 Rotate it without exposing the value in chat, logs or commits:
 

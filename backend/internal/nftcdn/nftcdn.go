@@ -58,11 +58,22 @@ const errInvalidKey = constError("NFTCDN_KEY is invalid")
 // Signer produces upstream URLs for one network.
 type Signer struct {
 	suffix string // e.g. "aggro.nftcdn.io"
-	key    secretBytes
+	key    *keyBox
 }
 
-func (s *Signer) String() string   { return "nftcdn.Signer" }
-func (s *Signer) GoString() string { return "nftcdn.Signer" }
+// keyBox keeps the key behind a pointer, so reflection-based printing of a
+// Signer value (which cannot call methods on unexported fields) shows only an address.
+type keyBox struct{ b secretBytes }
+
+// Value receivers cover Signer values, pointers and embedding structs.
+func (Signer) String() string               { return "nftcdn.Signer" }
+func (Signer) GoString() string             { return "nftcdn.Signer" }
+func (Signer) Format(f fmt.State, _ rune)   { _, _ = f.Write([]byte("nftcdn.Signer")) }
+func (Signer) LogValue() slog.Value         { return slog.StringValue("nftcdn.Signer") }
+func (Signer) MarshalJSON() ([]byte, error) { return json.Marshal("nftcdn.Signer") }
+func (keyBox) String() string               { return redacted }
+func (keyBox) GoString() string             { return redacted }
+func (keyBox) Format(f fmt.State, _ rune)   { _, _ = f.Write([]byte(redacted)) }
 
 // ForNetwork derives the signer from the network: mainnet needs the account
 // key (nil Signer when absent, meaning the feature is off), preprod uses the
@@ -86,7 +97,13 @@ func ForNetwork(network string, mainnetKey Key) *Signer {
 	return nil
 }
 
-func newSigner(suffix string, key secretBytes) *Signer { return &Signer{suffix: suffix, key: key} }
+func newSigner(suffix string, key secretBytes) *Signer {
+	s := &Signer{suffix: suffix}
+	if key != nil {
+		s.key = &keyBox{b: key}
+	}
+	return s
+}
 
 // Variant names exposed by the API route.
 var variantSize = map[string]string{"thumb256": "256", "thumb512": "512", "large": "1024", "original": ""}
@@ -126,7 +143,7 @@ func (s *Signer) sign(fingerprint, path, query string) string {
 		return base + "?" + strings.TrimSuffix(query, "&")
 	}
 	unsigned := base + "?" + query + "tk="
-	mac := hmac.New(sha256.New, s.key)
+	mac := hmac.New(sha256.New, s.key.b)
 	mac.Write([]byte(unsigned))
 	return unsigned + base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
 }
@@ -138,7 +155,7 @@ func Fingerprint(unit string) (string, bool) {
 		return "", false
 	}
 	raw, err := hex.DecodeString(unit)
-	if err != nil || strings.HasPrefix(unit[56:], "000643b0") {
+	if err != nil || strings.HasPrefix(strings.ToLower(unit[56:]), "000643b0") {
 		return "", false
 	}
 	h, err := blake2b.New(20, nil)

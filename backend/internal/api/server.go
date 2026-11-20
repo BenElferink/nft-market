@@ -27,6 +27,7 @@ import (
 	"github.com/benelferink/nft-market/backend/internal/provider"
 	"github.com/benelferink/nft-market/backend/internal/store"
 	"github.com/benelferink/nft-market/backend/registry"
+	"golang.org/x/sync/singleflight"
 )
 
 type Server struct {
@@ -50,8 +51,12 @@ type Server struct {
 	AssetMedia *media.AssetProxy
 	AssetGate  AssetGate
 	assetGate  assetGateCache
-	Config     config.Config
-	Engine     *indexer.Engine
+	// assetFlight coalesces cold lookups; assetSem allows one database lookup at a time.
+	assetFlight  singleflight.Group
+	assetSem     chan struct{}
+	assetSemOnce sync.Once
+	Config       config.Config
+	Engine       *indexer.Engine
 }
 type publicError struct {
 	Status  int
@@ -166,11 +171,11 @@ func (s *Server) middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Cache-Control", "no-store")
-		// The edge caches only responses that opt in; JSON never does.
-		w.Header().Set("CDN-Cache-Control", "no-store")
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		origin := r.Header.Get("Origin")
-		if strings.HasPrefix(r.URL.EscapedPath(), assetMediaPrefix) {
+		if strings.HasPrefix(r.URL.Path, assetMediaPrefix) {
+			// Decided on the decoded path: the mux matches decoded segments, so
+			// /ipfs/%61sset/... reaches the asset handler too.
 			// Edge-cacheable images carry one constant CORS identity and no
 			// Vary: Origin, so the edge keeps a single copy per URL.
 			if origin != "" && origin != assetMediaOrigin {

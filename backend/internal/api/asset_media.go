@@ -15,10 +15,11 @@ import (
 )
 
 const (
-	assetMediaPrefix = "/ipfs/asset/"
-	assetMediaOrigin = "https://aggro.pro"
-	assetGateEntries = 50000
-	assetGateTTL     = 10 * time.Minute
+	assetMediaPrefix   = "/ipfs/asset/"
+	assetMediaOrigin   = "https://aggro.pro"
+	assetGateEntries   = 50000
+	assetGateTTL       = 10 * time.Minute
+	assetLookupTimeout = 2 * time.Second
 )
 
 // AssetGate is the catalogue lookup behind /ipfs/asset. The API database pool
@@ -66,23 +67,44 @@ func (s *Server) assetImage(proxy *media.AssetProxy) http.HandlerFunc {
 	}
 }
 
+// assetVerdict answers from the cache or one deduplicated lookup. Cold units
+// are coalesced per unit, serialized to one database query at a time, and each
+// lookup has its own 2 second budget independent of any single client.
 func (s *Server) assetVerdict(ctx context.Context, unit string) (store.AssetImage, error) {
 	if v, ok := s.assetGate.get(unit); ok {
 		return v, nil
 	}
-	lookup := s.AssetGate
-	if lookup == nil {
-		if s.DB == nil {
-			return store.AssetImage{}, context.Canceled
+	result, err, _ := s.assetFlight.Do(unit, func() (any, error) {
+		if v, ok := s.assetGate.get(unit); ok {
+			return v, nil
 		}
-		lookup = s.DB.AssetImageGate
-	}
-	v, err := lookup(ctx, unit)
+		lookupCtx, cancel := context.WithTimeout(context.Background(), assetLookupTimeout)
+		defer cancel()
+		s.assetSemOnce.Do(func() { s.assetSem = make(chan struct{}, 1) })
+		select {
+		case s.assetSem <- struct{}{}:
+			defer func() { <-s.assetSem }()
+		case <-lookupCtx.Done():
+			return nil, lookupCtx.Err()
+		}
+		lookup := s.AssetGate
+		if lookup == nil {
+			if s.DB == nil {
+				return nil, context.Canceled
+			}
+			lookup = s.DB.AssetImageGate
+		}
+		v, err := lookup(lookupCtx, unit)
+		if err != nil {
+			return nil, err // never cached
+		}
+		s.assetGate.put(unit, v)
+		return v, nil
+	})
 	if err != nil {
 		return store.AssetImage{}, err
 	}
-	s.assetGate.put(unit, v)
-	return v, nil
+	return result.(store.AssetImage), nil
 }
 
 // mediaStatus writes a bodiless-cache plain-text status for media routes.

@@ -10,13 +10,24 @@ import (
 // A synthetic 32-byte value, not a real credential.
 const testNFTCDNKey = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="
 
-func TestNFTCDNKeyOffWhenEmptyOrWhitespace(t *testing.T) {
-	for _, value := range []string{"", "  \n\t"} {
-		cleanEnv(t)
+func TestNFTCDNKeyOffWhenEmptyAndBlankIsRefused(t *testing.T) {
+	cleanEnv(t)
+	t.Setenv("NFTCDN_KEY", "")
+	if c, err := Load(); err != nil || len(c.NFTCDNKey) != 0 {
+		t.Fatalf("empty: key=%d err=%v", len(c.NFTCDNKey), err)
+	}
+	for _, value := range []string{" ", "  \n\t"} {
 		t.Setenv("NFTCDN_KEY", value)
-		c, err := Load()
-		if err != nil || len(c.NFTCDNKey) != 0 {
-			t.Fatalf("%q: key=%d err=%v", value, len(c.NFTCDNKey), err)
+		if _, err := Load(); err == nil {
+			t.Fatalf("blank %q accepted", value)
+		}
+	}
+	// A blank value is refused on every role, including through the Render gate.
+	cleanRenderEnv(t)
+	t.Setenv("NFTCDN_KEY", " ")
+	for _, command := range []string{"api", "broker", "fee-authorizer", "baseline", "backup", "operator"} {
+		if _, err := load(command); err == nil {
+			t.Errorf("%s loaded a blank key", command)
 		}
 	}
 }
@@ -66,7 +77,7 @@ func TestNFTCDNKeyIsAPIOnly(t *testing.T) {
 	if err := (&Config{HistorySource: "adder"}).ConfigureRuntime("api"); err != nil {
 		t.Fatalf("API refused its own key: %v", err)
 	}
-	for _, command := range []string{"broker", "fee-authorizer", "baseline", "backup"} {
+	for _, command := range []string{"broker", "fee-authorizer", "baseline", "backup", "operator"} {
 		err := (&Config{HistorySource: "adder"}).ConfigureRuntime(command)
 		if err == nil {
 			t.Fatalf("%s accepted NFTCDN_KEY", command)

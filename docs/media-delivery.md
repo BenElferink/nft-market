@@ -96,7 +96,8 @@ reference tokens (`000643b0`) are 404 because nftcdn serves the user token.
 nonempty `image`. The verdict, positive or negative, is cached in-process
 (50,000 entries, 10 minutes) because the API pool holds two connections. Unknown
 units are 404 without any upstream request, so the route cannot proxy arbitrary
-assets. A catalogue lookup failure is 503.
+assets. Cold lookups are coalesced per unit, run one at a time, and time out
+after 2 seconds; a timeout or database error is a 503 `no-store` and is never cached.
 
 **Signing.** nftcdn URLs are `https://{CIP-14 fingerprint}.{host}/{path}?{params}tk={token}`,
 where the token is the base64url (unpadded) HMAC-SHA256 over the full URL with
@@ -116,17 +117,21 @@ deadline, forwards only a validated `Range` and `If-None-Match`, sends no client
 cookie, Referer, Origin or User-Agent, and never follows redirects. A 304 passes
 through with its ETag. Only `Content-Type`, `Content-Length`, `Content-Range`,
 `Accept-Ranges` and a valid `ETag` survive from nftcdn; the API sets its own
-sandbox CSP, `nosniff` and `Referrer-Policy: no-referrer`.
+script-free CSP (`sandbox; default-src 'none'; img-src data:; style-src 'unsafe-inline'`,
+so even an SVG cannot run script), `nosniff` and `Referrer-Policy: no-referrer`.
 
 **Status and caching.** nftcdn 404 becomes 404; any other upstream failure,
 timeout or invalid response becomes a generic 502; both are `no-store`. Success
-carries `Cache-Control` and `CDN-Cache-Control: public, max-age=86400`. Every
-other API response now carries `CDN-Cache-Control: no-store`, so only responses
-that opt in can be cached at the edge.
+carries `Cache-Control` and `CDN-Cache-Control: public, max-age=86400`; this is
+the only route that sets `CDN-Cache-Control`, and existing caching headers on
+JSON, `/ipfs/{content}` and `/media/{id}` are unchanged. The 25 second request
+deadline covers streaming, so a large `original` sent to a slow client can be
+aborted mid-transfer. That is accepted: `original` is used only for "Open original".
 
 **CORS.** Responses on this prefix carry a constant
 `Access-Control-Allow-Origin: https://aggro.pro` and no `Vary: Origin`, so the
-edge stores one copy per URL. A request with any other `Origin` is 403.
+edge stores one copy per URL. A request with any other `Origin` is 403. The rule
+keys on the decoded path, so `/ipfs/%61sset/...` is treated identically.
 
 ## Configuration and rollout
 

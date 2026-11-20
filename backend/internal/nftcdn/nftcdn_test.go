@@ -37,7 +37,7 @@ func TestFingerprintKnownAnswers(t *testing.T) {
 }
 
 func TestFingerprintRejectsInvalidUnitsAndReferenceTokens(t *testing.T) {
-	for _, unit := range []string{"", policy1[:54], policy1 + "0", policy1 + "zz", strings.ToUpper(policy1) + "zz", policy1 + strings.Repeat("00", 33), handle + "000643b068616e64"} {
+	for _, unit := range []string{"", policy1[:54], policy1 + "0", policy1 + "zz", strings.ToUpper(policy1) + "zz", policy1 + strings.Repeat("00", 33), handle + "000643b068616e64", handle + "000643B068616E64"} {
 		if fp, ok := Fingerprint(unit); ok {
 			t.Errorf("accepted %q as %q", unit, fp)
 		}
@@ -124,6 +124,17 @@ func TestKeyNeverPrints(t *testing.T) {
 		if strings.Contains(out, leak) {
 			t.Fatalf("key material leaked (%s): %s", leak, out)
 		}
+	}
+	// Value printing, pointer printing and embedding must not expose the key.
+	type embedder struct {
+		Signer
+		n int
+	}
+	type holder struct{ s Signer }
+	more := fmt.Sprintf("%+v|%#v|%v|%s|%+v|%#v|%+v|%v|%+v", *signer, *signer, *signer, *signer, signer, signer, embedder{Signer: *signer}, holder{*signer}, &holder{*signer})
+	raw := fmt.Sprintf("%x|%v", []byte(key), []byte(key))
+	if strings.Contains(more, "ec5a") || strings.Contains(more, "[236") || strings.Contains(more, raw[:8]) {
+		t.Fatalf("signer value leaked key: %s", more)
 	}
 	if !strings.Contains(out, "[redacted]") {
 		t.Fatal("redaction marker missing")

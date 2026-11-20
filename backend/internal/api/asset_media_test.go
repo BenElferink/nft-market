@@ -154,7 +154,7 @@ func TestAssetRouteHeadersAndCORS(t *testing.T) {
 		}
 	}
 	// Other routes keep their reflected, Vary: Origin behaviour.
-	if w = h.get("/health/live", map[string]string{"Origin": "http://localhost:3000"}); w.Header().Get("Access-Control-Allow-Origin") != "http://localhost:3000" || w.Header().Get("Vary") != "Origin" || w.Header().Get("CDN-Cache-Control") != "no-store" {
+	if w = h.get("/health/live", map[string]string{"Origin": "http://localhost:3000"}); w.Header().Get("Access-Control-Allow-Origin") != "http://localhost:3000" || w.Header().Get("Vary") != "Origin" || w.Header().Get("CDN-Cache-Control") != "" {
 		t.Errorf("non-media CORS or edge policy changed: %v", w.Header())
 	}
 }
@@ -231,11 +231,19 @@ func TestAssetCatalogueGateAndCaching(t *testing.T) {
 		t.Fatalf("positive verdict not cached: %d", h.lookups.Load())
 	}
 	h = newAssetHarness("preprod", store.AssetImage{}, okUpstream)
+	var attempts atomic.Int32
 	h.server.AssetGate = func(context.Context, string) (store.AssetImage, error) {
-		return store.AssetImage{}, errors.New("db down")
+		if attempts.Add(1) == 1 {
+			return store.AssetImage{}, errors.New("db down")
+		}
+		return store.AssetImage{Listed: true}, nil
 	}
-	if w := h.get("/ipfs/asset/"+assetTestUnit+"/thumb256", nil); w.Code != 503 {
-		t.Fatalf("lookup failure: %d", w.Code)
+	w := h.get("/ipfs/asset/"+assetTestUnit+"/thumb256", nil)
+	if w.Code != 503 || w.Header().Get("Cache-Control") != "no-store" || w.Header().Get("CDN-Cache-Control") != "no-store" {
+		t.Fatalf("lookup failure: %d %v", w.Code, w.Header())
+	}
+	if w = h.get("/ipfs/asset/"+assetTestUnit+"/thumb256", nil); w.Code != 200 || attempts.Load() != 2 {
+		t.Fatalf("failure was cached: %d attempts=%d", w.Code, attempts.Load())
 	}
 }
 
@@ -269,7 +277,7 @@ func TestAssetGateCacheTTLAndLRUBound(t *testing.T) {
 	}
 }
 
-func TestAssetFeatureOffAnd(t *testing.T) {
+func TestAssetFeatureOffWithoutMainnetKey(t *testing.T) {
 	h := newAssetHarness("mainnet", store.AssetImage{Listed: true}, okUpstream)
 	h.server.NFTCDN = nftcdn.ForNetwork("mainnet", nil)
 	w := h.get("/ipfs/asset/"+assetTestUnit+"/thumb256", nil)
@@ -287,8 +295,8 @@ func TestJSONResponsesIdenticalWithAndWithoutFeature(t *testing.T) {
 		if a.Code != b.Code || !bytes.Equal(a.Body.Bytes(), b.Body.Bytes()) || fmt.Sprint(a.Header()) != fmt.Sprint(b.Header()) {
 			t.Errorf("%s differs: %d/%d %q/%q", path, a.Code, b.Code, a.Body, b.Body)
 		}
-		if a.Header().Get("CDN-Cache-Control") != "no-store" || a.Header().Get("Cache-Control") != "no-store" {
-			t.Errorf("%s may be edge cached: %v", path, a.Header())
+		if a.Header().Get("CDN-Cache-Control") != "" || a.Header().Get("Cache-Control") != "no-store" {
+			t.Errorf("%s caching headers changed: %v", path, a.Header())
 		}
 	}
 }
@@ -440,5 +448,135 @@ func TestAssetThroughRealTLSServer(t *testing.T) {
 	assertNoLeak(t, "TLS response", blob)
 	if w = h.get("/ipfs/asset/"+assetTestUnit+"/large", nil); w.Code != 502 || w.Header().Get("Location") != "" {
 		t.Fatalf("redirect followed or leaked: %d %v", w.Code, w.Header())
+	}
+}
+
+// Existing caching policy is unchanged: only /ipfs/asset success opts the edge in.
+func TestExistingRoutesCarryNoCDNCacheControl(t *testing.T) {
+	h := newAssetHarness("preprod", store.AssetImage{Listed: true}, okUpstream)
+	h.server.IPFS = &media.IPFSProxy{Transport: assetTransport(func(*http.Request) (*http.Response, error) { return assetPNG(200, "x"), nil })}
+	for _, path := range []string{"/health/live", "/ipfs/QmSRFNTxHizrcoXuNb2oKbkSgKpt6npXw8PN7WEh6hLSbQ"} {
+		w := h.get(path, map[string]string{"Origin": "https://aggro.pro"})
+		if w.Code != 200 {
+			t.Fatalf("%s: %d", path, w.Code)
+		}
+		if _, present := w.Header()["Cdn-Cache-Control"]; present {
+			t.Errorf("%s gained CDN-Cache-Control: %v", path, w.Header())
+		}
+	}
+	if w := h.get("/ipfs/QmSRFNTxHizrcoXuNb2oKbkSgKpt6npXw8PN7WEh6hLSbQ", nil); w.Header().Get("Cache-Control") != "public, max-age=300" || w.Header().Get("Vary") != "Origin" {
+		t.Errorf("IPFS caching changed: %v", w.Header())
+	}
+}
+
+func TestAssetEncodedPathGetsTheSameCORSAsLiteralPath(t *testing.T) {
+	h := newAssetHarness("preprod", store.AssetImage{Listed: true}, okUpstream)
+	for _, prefix := range []string{"/ipfs/asset/", "/ipfs/%61sset/", "/ipfs/%61%73%73%65%74/"} {
+		path := prefix + assetTestUnit + "/thumb256"
+		w := h.get(path, map[string]string{"Origin": "http://localhost:3000"})
+		if w.Code != 403 || w.Header().Get("Access-Control-Allow-Origin") != "" {
+			t.Errorf("%s: foreign origin got %d %v", path, w.Code, w.Header())
+		}
+		w = h.get(path, nil)
+		if w.Code != 200 || w.Header().Get("Access-Control-Allow-Origin") != "https://aggro.pro" || w.Header().Get("Vary") != "" {
+			t.Errorf("%s: %d %v", path, w.Code, w.Header())
+		}
+	}
+}
+
+func TestAssetSVGIsServedUnderScriptFreeCSP(t *testing.T) {
+	h := newAssetHarness("preprod", store.AssetImage{Listed: true}, func(*http.Request) (*http.Response, error) {
+		res := assetPNG(200, `<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>`)
+		res.Header.Set("Content-Type", "image/svg+xml")
+		return res, nil
+	})
+	w := h.get("/ipfs/asset/"+assetTestUnit+"/original", nil)
+	if w.Code != 200 || w.Header().Get("Content-Type") != "image/svg+xml" {
+		t.Fatalf("SVG not served: %d %v", w.Code, w.Header())
+	}
+	const want = "sandbox; default-src 'none'; img-src data:; style-src 'unsafe-inline'"
+	if csp := w.Header().Get("Content-Security-Policy"); csp != want {
+		t.Errorf("CSP %q", csp)
+	}
+	bad := newAssetHarness("preprod", store.AssetImage{Listed: true}, func(*http.Request) (*http.Response, error) { return assetPNG(500, "x"), nil })
+	if csp := bad.get("/ipfs/asset/"+assetTestUnit+"/original", nil).Header().Get("Content-Security-Policy"); csp != want {
+		t.Errorf("502 CSP %q", csp)
+	}
+}
+
+func TestAssetColdLookupsAreCoalescedAndSerialized(t *testing.T) {
+	var lookups, inflight, peak atomic.Int32
+	enter := func() {
+		n := inflight.Add(1)
+		for p := peak.Load(); n > p && !peak.CompareAndSwap(p, n); p = peak.Load() {
+		}
+	}
+	h := newAssetHarness("preprod", store.AssetImage{Listed: true}, okUpstream)
+	h.server.AssetGate = func(context.Context, string) (store.AssetImage, error) {
+		lookups.Add(1)
+		enter()
+		time.Sleep(100 * time.Millisecond)
+		inflight.Add(-1)
+		return store.AssetImage{Listed: true}, nil
+	}
+	handler := h.server.Handler()
+	var wg sync.WaitGroup
+	codes := make(chan int, 20)
+	for i := 0; i < 20; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			w := httptest.NewRecorder()
+			handler.ServeHTTP(w, httptest.NewRequest("GET", "https://api.aggro.pro/ipfs/asset/"+assetTestUnit+"/thumb256", nil))
+			codes <- w.Code
+		}()
+	}
+	wg.Wait()
+	close(codes)
+	for code := range codes {
+		if code != 200 {
+			t.Fatalf("status %d", code)
+		}
+	}
+	if lookups.Load() != 1 {
+		t.Fatalf("20 cold requests caused %d lookups", lookups.Load())
+	}
+	// Distinct cold units never overlap on the two-connection pool.
+	h2 := newAssetHarness("preprod", store.AssetImage{Listed: true}, okUpstream)
+	h2.server.AssetGate = func(context.Context, string) (store.AssetImage, error) {
+		enter()
+		time.Sleep(20 * time.Millisecond)
+		inflight.Add(-1)
+		return store.AssetImage{Listed: true}, nil
+	}
+	peak.Store(0)
+	handler = h2.server.Handler()
+	for i := 0; i < 6; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			unit := assetTestPolicy + fmt.Sprintf("%02x", i)
+			handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "https://api.aggro.pro/ipfs/asset/"+unit+"/thumb256", nil))
+		}(i)
+	}
+	wg.Wait()
+	if peak.Load() != 1 {
+		t.Fatalf("lookups overlapped: %d", peak.Load())
+	}
+}
+
+func TestAssetSlowLookupTimesOutUncached(t *testing.T) {
+	h := newAssetHarness("preprod", store.AssetImage{Listed: true}, okUpstream)
+	h.server.AssetGate = func(ctx context.Context, _ string) (store.AssetImage, error) {
+		<-ctx.Done()
+		return store.AssetImage{}, ctx.Err()
+	}
+	started := time.Now()
+	w := h.get("/ipfs/asset/"+assetTestUnit+"/thumb256", nil)
+	if w.Code != 503 || w.Header().Get("Cache-Control") != "no-store" || time.Since(started) > 4*time.Second {
+		t.Fatalf("slow lookup: %d after %v", w.Code, time.Since(started))
+	}
+	if _, cached := h.server.assetGate.get(assetTestUnit); cached {
+		t.Fatal("timeout was cached")
 	}
 }

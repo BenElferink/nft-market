@@ -1,6 +1,7 @@
 package media
 
 import (
+	"io"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -13,6 +14,22 @@ const (
 	assetRequestDeadline   = 25 * time.Second
 	assetUpstreamUserAgent = "aggro-api"
 )
+
+// assetCSP is script-free: an SVG served here can never execute anything.
+const assetCSP = "sandbox; default-src 'none'; img-src data:; style-src 'unsafe-inline'"
+
+// assetError writes an uncacheable plain-text status under the asset CSP.
+func assetError(w http.ResponseWriter, r *http.Request, status int) {
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("CDN-Cache-Control", "no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Content-Security-Policy", assetCSP)
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.WriteHeader(status)
+	if r.Method != http.MethodHead {
+		_, _ = io.WriteString(w, http.StatusText(status)+"\n")
+	}
+}
 
 // AssetProxy streams one image variant from a signed upstream URL. The URL is
 // a credential: it is accepted only as an argument and never leaves this
@@ -28,16 +45,16 @@ type AssetProxy struct {
 
 // Serve answers one GET or HEAD request from upstreamURL.
 func (p *AssetProxy) Serve(w http.ResponseWriter, r *http.Request, upstreamURL string) {
-	w.Header().Set("Content-Security-Policy", ipfsSandbox)
+	w.Header().Set("Content-Security-Policy", assetCSP)
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
-		ipfsError(w, r, 405)
+		assetError(w, r, 405)
 		return
 	}
 	requested, ok := parseIPFSRange(r.Header.Get("Range"))
 	if !ok || len(r.Header.Values("Range")) > 1 {
-		ipfsError(w, r, 416)
+		assetError(w, r, 416)
 		return
 	}
 	release, admitted := p.enter(w, r)
@@ -65,11 +82,11 @@ func (p *AssetProxy) Serve(w http.ResponseWriter, r *http.Request, upstreamURL s
 	})
 	if err != nil {
 		if err == errUpstreamNotFound {
-			ipfsError(w, r, 404)
+			assetError(w, r, 404)
 			return
 		}
 		slog.Warn("asset media upstream failed", "kind", res.upstreamFailureKind, "status", res.upstreamStatus)
-		ipfsError(w, r, 502)
+		assetError(w, r, 502)
 		return
 	}
 	defer res.cancel()
