@@ -130,7 +130,9 @@ collateral as plain CBOR arrays that it decodes into sets, so exact wire
 duplicates are legal and collapse; Ogmios JSON already shows the collapsed set.
 The native adapter applies the same set semantics (sort, then drop exact
 duplicates) before the shared strict validator, which still rejects duplicates in
-an already-normalized document. Distinct members are never added, dropped or
+an already-normalized document. A reference input that is also a spent input is
+accepted in every era: the ledger enforces disjointness only at PV9-10, and
+history is already ledger-validated. Distinct members are never added, dropped or
 reordered beyond the canonical sort. A native decode failure names the
 transaction hash and block slot/hash.
 

@@ -9,10 +9,12 @@ import (
 	"fmt"
 	"os"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/benelferink/nft-market/backend/internal/cardano"
 	"github.com/benelferink/nft-market/backend/internal/evidence"
 	"github.com/benelferink/nft-market/backend/internal/provider"
 	"github.com/benelferink/nft-market/backend/internal/store"
@@ -484,6 +486,54 @@ func TestNativePreConwayDuplicateSetMembersCollapse(t *testing.T) {
 				}
 				if !failed && (len(got.RequiredExtraSignatories) != 2 || len(got.Inputs) != 2 || len(got.References) != 2) {
 					t.Fatalf("sets not collapsed: %#v", got)
+				}
+			})
+		}
+	}
+}
+
+// A reference input that is also a spent input is ledger-legal at PV7-8 and
+// PV11+; native history must accept it and project the same facts as Ogmios.
+func TestNativeOverlappingSpendAndReferenceInputs(t *testing.T) {
+	a, c := bytes.Repeat([]byte{0x11}, 32), bytes.Repeat([]byte{0x33}, 32)
+	for _, era := range []struct {
+		name string
+		typ  uint
+	}{{"babbage", ledger.BlockTypeBabbage}, {"conway", ledger.BlockTypeConway}} {
+		for _, failed := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/failed=%t", era.name, failed), func(t *testing.T) {
+				// Input a#1 is also referenced.
+				_, block, expected := syntheticNativeFixtureFor(t, failed, era.typ, func(f map[uint]any) {
+					f[18] = []any{[]any{a, uint64(1)}, []any{c, uint64(1)}}
+				})
+				expected["references"] = []any{store.Document{"transaction": store.Document{"id": hex.EncodeToString(a)}, "index": int64(1)}, store.Document{"transaction": store.Document{"id": hex.EncodeToString(c)}, "index": int64(1)}}
+				got, err := decodeHistoryTransaction(block.Transactions[0], block, "mainnet")
+				if err != nil {
+					t.Fatal(err)
+				}
+				want, err := decodeHistoryTransaction(expected, block, "mainnet")
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, d := range []*historyTransaction{&got, &want} {
+					for i := range d.Outputs {
+						d.Outputs[i].TxHash, d.Outputs[i].Created = "", nil
+					}
+					d.Metadata = nil
+				}
+				got.ID, want.ID = "", ""
+				if !reflect.DeepEqual(got, want) {
+					t.Fatalf("native overlap projection differs from Ogmios projection\ngot %#v\nwant %#v", got, want)
+				}
+				if failed {
+					if len(got.References) != 0 {
+						t.Fatalf("failed transaction kept references: %#v", got)
+					}
+					return
+				}
+				overlap := cardano.Ref{TxHash: hex.EncodeToString(a), Index: 1}
+				if len(got.References) != 2 || !slices.Contains(got.References, overlap) || !slices.Contains(got.Inputs, overlap) {
+					t.Fatalf("overlap not retained in both sets: %#v", got)
 				}
 			})
 		}

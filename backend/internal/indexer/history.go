@@ -230,6 +230,8 @@ func (e *Engine) reduceHistoryBlock(ctx context.Context, tx pgx.Tx, plan decoded
 	for ordinal, t := range transactions {
 		var err error
 		relevant := false
+		// Reference availability is checked before this transaction's own spends:
+		// a reference that overlaps an input would otherwise see Spent != nil.
 		for _, ref := range t.References {
 			if m, known := knownOutputs[ref.String()]; known && (m.Spent != nil || m.Created == nil || m.Created.Slot > b.Slot) {
 				return errors.New("history reference output unavailable at transaction")
