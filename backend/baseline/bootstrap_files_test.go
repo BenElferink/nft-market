@@ -11,7 +11,7 @@ import (
 const fixturePassword = "synthetic_password_0123456789_ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 
 func TestRenderProjectedPasswordFiles(t *testing.T) {
-	for _, role := range []string{"api", "broker", "authorizer", "console", "backup"} {
+	for _, role := range []string{"api", "broker", "authorizer", "backup"} {
 		t.Run(role, func(t *testing.T) {
 			mount := t.TempDir()
 			version := filepath.Join(mount, "..2026_10_31")

@@ -161,8 +161,7 @@ trading readiness.
 5. Bootstrap once from a dedicated temporary operator workload inside the
    private network. Set the Render Docker Command to `/app/entrypoint baseline`
    with the actual DB owner URL,
-   exact TLS settings and the five `BASELINE_*_PASSWORD_FILE` secret files
-   (including the unused console role until NFT-382).
+   exact TLS settings and the four `BASELINE_*_PASSWORD_FILE` secret files.
    It accepts no arguments, refuses populated/legacy databases and prints no
    credentials. Remove owner access and bootstrap password files from that
    workload afterward. Never put owner credentials on a runtime service or
@@ -242,7 +241,8 @@ verification, and it does not enable trading or provider ingestion.
 The operator console is removed from source, the image and delivery. Once this
 change is merged and the four-role delivery is live, suspend and then delete the
 Render service `nft-market-console`, remove the `console.aggro.pro` DNS record and
-delete the `CONSOLE_ORIGIN` and `CONSOLE_PASSWORD_HASH` secrets. Keep
-`BASELINE_CONSOLE_PASSWORD_FILE` and the console database role until NFT-382
-removes them. Deleting the service is an operator action; it does not change
+delete the `CONSOLE_ORIGIN` and `CONSOLE_PASSWORD_HASH` secrets. The
+console database role and schemas are dropped by the operator-applied console
+retirement upgrade (see the baseline contract); until it runs, no password file
+is used for them. Bootstrap refuses `BASELINE_CONSOLE_PASSWORD_FILE`. Deleting the service is an operator action; it does not change
 the market activation boundary.

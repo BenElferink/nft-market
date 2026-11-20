@@ -218,7 +218,7 @@ INSERT INTO loyalty_credits(program_id,network,body_hash,actor,slot,block_hash) 
 	// must still have no access to those named repair capabilities.
 
 	var exposed bool
-	if err = owner.Pool.QueryRow(ctx, `SELECT bool_or(has_function_privilege(r,'operations.operator_loyalty_point(text,text,bigint,text,boolean,text,bigint)','EXECUTE') OR has_function_privilege(r,'operations.operator_restore_datum(text,bigint,text)','EXECUTE') OR has_function_privilege(r,'operations.operator_queue_kick(text)','EXECUTE')) FROM unnest(ARRAY['aggro_render_api','aggro_render_broker','aggro_render_authorizer','aggro_render_console','aggro_render_backup']) r`).Scan(&exposed); err != nil || exposed {
+	if err = owner.Pool.QueryRow(ctx, `SELECT bool_or(has_function_privilege(r,'operations.operator_loyalty_point(text,text,bigint,text,boolean,text,bigint)','EXECUTE') OR has_function_privilege(r,'operations.operator_restore_datum(text,bigint,text)','EXECUTE') OR has_function_privilege(r,'operations.operator_queue_kick(text)','EXECUTE')) FROM unnest(ARRAY['aggro_render_api','aggro_render_broker','aggro_render_authorizer','aggro_render_backup']) r`).Scan(&exposed); err != nil || exposed {
 		t.Fatal("operator capabilities widened a runtime role", exposed, err)
 	}
 }

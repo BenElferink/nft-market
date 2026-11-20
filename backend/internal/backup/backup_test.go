@@ -131,10 +131,7 @@ func TestPostgreSQL18SnapshotBackupAndRestore(t *testing.T) {
 	if e = baseline.ProvisionGroups(ctx, owner); e != nil {
 		t.Fatal(e)
 	}
-	if _, e = baseline.Apply(ctx, owner); e != nil {
-		t.Fatal(e)
-	}
-	if _, err := baseline.ApplyProviderRecoveryUpgrade(ctx, owner); err != nil {
+	if _, err := baseline.Install(ctx, owner); err != nil {
 		t.Fatal(err)
 	}
 	password := "backup_fixture_password_0123456789_ABCDEFGHIJKLMNOPQRSTUVWXYZ"
@@ -244,8 +241,14 @@ func TestPostgreSQL18SnapshotBackupAndRestore(t *testing.T) {
 	// The immutable base checksum alone is insufficient: the forward receipt and
 	// exact replacement body must survive the same real dump/restore snapshot.
 	var upgrade, artifact, sourceBody, restoredBody string
-	if e = restored.QueryRow(ctx, `SELECT id,artifact_sha256 FROM operations.forward_upgrades`).Scan(&upgrade, &artifact); e != nil || upgrade != baseline.ProviderRecoveryUpgrade || artifact != baseline.ProviderRecoveryUpgradeSHA256() {
+	if e = restored.QueryRow(ctx, `SELECT id,artifact_sha256 FROM operations.forward_upgrades WHERE id=$1`, baseline.ProviderRecoveryUpgrade).Scan(&upgrade, &artifact); e != nil || upgrade != baseline.ProviderRecoveryUpgrade || artifact != baseline.ProviderRecoveryUpgradeSHA256() {
 		t.Fatal("restored forward receipt differs", e)
+	}
+	// A post-retirement dump carries both receipts and no console reference.
+	var receipts int
+	var consolePresent bool
+	if e = restored.QueryRow(ctx, `SELECT (SELECT count(*) FROM operations.forward_upgrades WHERE id IN ($1,$2)),to_regnamespace('console_observe') IS NOT NULL OR EXISTS(SELECT FROM pg_roles WHERE rolname LIKE 'aggro\_render\_console%')`, baseline.ProviderRecoveryUpgrade, baseline.ConsoleRetirementUpgrade).Scan(&receipts, &consolePresent); e != nil || receipts != 2 || consolePresent {
+		t.Fatal("restored retirement state differs", receipts, consolePresent, e)
 	}
 	const recoveryFunction = "operations.provider_ogmios_session_admit(text,text,text,text,text,smallint,bigint,integer,integer,integer)"
 	if e = owner.QueryRow(ctx, `SELECT prosrc FROM pg_proc WHERE oid=$1::regprocedure`, recoveryFunction).Scan(&sourceBody); e != nil {

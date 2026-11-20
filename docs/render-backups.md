@@ -219,7 +219,7 @@ transaction state. The operator can inspect it with PostgreSQL18 `pg_restore
 --list`; applying it is a separate authorized procedure into an isolated fresh
 database. Do not use `baseline.Apply` after loading restored user objects.
 
-Before restoring service traffic, provision the five fixed capability groups,
+Before restoring service traffic, provision the four fixed capability groups,
 restore without original owner bindings under the new restricted schema owner,
 restore/reapply the reviewed grants, and verify every runtime login and baseline
 receipt. Restoring with `--no-privileges` is appropriate only for an isolated
@@ -227,6 +227,13 @@ qualification fixture; a real restored target needs the reviewed grants before
 runtime admission. Review/reset recovered challenges, sessions, candidates and
 fee-authorization envelopes before authorizer activation: a backup must never
 cause old pending transactions to be signed or resubmitted automatically.
+
+A dump taken after the console retirement upgrade restores with no console role
+reference. An older dump still grants the retired console group: create the
+temporary group with `baseline.ProvisionRetiredConsoleGroup`, restore (a base-only
+dump also needs the provider recovery upgrade first), then run
+`operator upgrade-retire-console-v1`, which removes the group again. Verify the
+restored database against the same two-receipt runtime check as a fresh install.
 
 Native target PITR, recovery-key availability, seven scheduled receipts, source
 object reachability, restore isolation, RPO and RTO remain deployment acceptance

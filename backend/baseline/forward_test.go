@@ -78,7 +78,7 @@ func TestForwardUpgradeRefusesTampering(t *testing.T) {
 	} {
 		t.Run(mutation, func(t *testing.T) {
 			c := fixture(t)
-			apply(t, c)
+			applyPre(t, c)
 			exec(t, c, mutation)
 			if err := baseline.VerifyForwardUpgrade(context.Background(), c); err == nil {
 				t.Fatal("tampering admitted")

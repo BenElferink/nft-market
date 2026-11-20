@@ -16,12 +16,11 @@ var passwordFiles = []struct{ Variable, Group string }{
 	{"BASELINE_API_PASSWORD_FILE", "aggro_render_api"},
 	{"BASELINE_BROKER_PASSWORD_FILE", "aggro_render_broker"},
 	{"BASELINE_AUTHORIZER_PASSWORD_FILE", "aggro_render_authorizer"},
-	{"BASELINE_CONSOLE_PASSWORD_FILE", "aggro_render_console"},
 	{"BASELINE_BACKUP_PASSWORD_FILE", "aggro_render_backup"},
 }
 
 // BootstrapFromFiles is the zero-argument command's owner-only operation. It
-// reads only the five fixed file variables, validates every secret before any
+// reads only the four fixed file variables, validates every secret before any
 // mutation, provisions groups, applies the baseline, then provisions logins.
 // A failed later native role grant may leave a safe partial bootstrap; retry is
 // idempotent for this same baseline and exact safe roles. Nothing is activated.
@@ -51,11 +50,8 @@ func BootstrapFromFiles(ctx context.Context, conn *pgx.Conn) error {
 	if err := ProvisionGroups(ctx, conn); err != nil {
 		return errors.New("baseline capability provisioning failed")
 	}
-	if _, err := Apply(ctx, conn); err != nil {
-		return errors.New("fresh baseline installation refused; inspect native database identity and permissions")
-	}
-	if _, err := ApplyProviderRecoveryUpgrade(ctx, conn); err != nil {
-		return err
+	if _, err := Install(ctx, conn); err != nil {
+		return errors.New("baseline installation refused; inspect native database identity and permissions")
 	}
 	for i, spec := range passwordFiles {
 		if err := ProvisionLogin(ctx, conn, spec.Group, passwords[i]); err != nil {

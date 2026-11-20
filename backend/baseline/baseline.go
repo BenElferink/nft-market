@@ -19,7 +19,7 @@ const lockKey int64 = 1095191382
 //go:embed schema.sql grants.sql
 var files embed.FS
 
-var Groups = []string{"aggro_render_api", "aggro_render_broker", "aggro_render_authorizer", "aggro_render_console", "aggro_render_backup"}
+var Groups = []string{"aggro_render_api", "aggro_render_broker", "aggro_render_authorizer", "aggro_render_backup"}
 
 // ProvisionGroups is a separate, privileged operator step. Runtime logins are
 // created by ProvisionLogin and explicitly joined to exactly one group.
@@ -55,13 +55,20 @@ func ProvisionGroups(ctx context.Context, conn *pgx.Conn) error {
 
 func verifyGroups(ctx context.Context, tx pgx.Tx) error {
 	for _, role := range Groups {
-		var safe bool
-		err := tx.QueryRow(ctx, `SELECT NOT (rolcanlogin OR rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls OR rolinherit)
+		if err := verifyGroup(ctx, tx, role); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func verifyGroup(ctx context.Context, tx pgx.Tx, role string) error {
+	var safe bool
+	err := tx.QueryRow(ctx, `SELECT NOT (rolcanlogin OR rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls OR rolinherit)
    AND NOT EXISTS(SELECT FROM pg_catalog.pg_auth_members WHERE member=r.oid)
    FROM pg_catalog.pg_roles r WHERE rolname=$1`, role).Scan(&safe)
-		if err != nil || !safe {
-			return fmt.Errorf("database capability group %s is absent or unsafe", role)
-		}
+	if err != nil || !safe {
+		return fmt.Errorf("database capability group %s is absent or unsafe", role)
 	}
 	return nil
 }
@@ -89,6 +96,18 @@ func Apply(ctx context.Context, conn *pgx.Conn) (bool, error) {
 		return false, err
 	}
 	defer tx.Rollback(ctx)
+	installed, err := applyTx(ctx, tx)
+	if err != nil {
+		return false, err
+	}
+	return installed, tx.Commit(ctx)
+}
+
+// applyTx is Apply without begin/commit. A fresh install creates the legacy
+// console group first because the immutable grants.sql still names it; the
+// console retirement upgrade removes it again.
+func applyTx(ctx context.Context, tx pgx.Tx) (bool, error) {
+	var err error
 	if err = verifyOwner(ctx, tx); err != nil {
 		return false, err
 	}
@@ -117,7 +136,7 @@ func Apply(ctx context.Context, conn *pgx.Conn) (bool, error) {
 		if identity != Identity || sum != checksum() {
 			return false, errors.New("database baseline identity or checksum differs; explicit upgrade required")
 		}
-		return false, tx.Commit(ctx)
+		return false, nil
 	}
 	var occupied bool
 	if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM pg_catalog.pg_namespace WHERE nspname NOT IN ('public','information_schema') AND nspname NOT LIKE 'pg\_%')
@@ -128,6 +147,9 @@ func Apply(ctx context.Context, conn *pgx.Conn) (bool, error) {
 	}
 	if occupied {
 		return false, errors.New("fresh Render baseline refuses populated or legacy database")
+	}
+	if err = ensureConsoleGroup(ctx, tx); err != nil {
+		return false, err
 	}
 	for _, name := range []string{"schema.sql", "grants.sql"} {
 		data, e := files.ReadFile(name)
@@ -141,13 +163,42 @@ func Apply(ctx context.Context, conn *pgx.Conn) (bool, error) {
 	if _, err = tx.Exec(ctx, "INSERT INTO operations.database_identity(singleton,identity,sha256) VALUES(true,$1,$2)", Identity, checksum()); err != nil {
 		return false, err
 	}
-	return true, tx.Commit(ctx)
+	return true, nil
+}
+
+// Install is the fresh-install and bootstrap entry point. On an empty database
+// it runs the base, the provider-recovery upgrade and the console retirement in
+// ONE transaction, so no console role is ever committed. On an existing database
+// it verifies the base and applies the recovery upgrade only; retirement of an
+// existing database is always the explicit operator command.
+func Install(ctx context.Context, conn *pgx.Conn) (bool, error) {
+	tx, err := conn.Begin(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback(ctx)
+	fresh, err := applyTx(ctx, tx)
+	if err != nil {
+		return false, err
+	}
+	if err = forwardPrelude(ctx, tx); err != nil {
+		return false, err
+	}
+	if _, err = applyRecoveryTx(ctx, tx); err != nil {
+		return false, err
+	}
+	if fresh {
+		if _, err = applyConsoleRetirementTx(ctx, tx); err != nil {
+			return false, err
+		}
+	}
+	return fresh, tx.Commit(ctx)
 }
 
 // SearchPath resolves existing unqualified domain SQL only through trusted,
 // non-runtime-writable schemas. pg_temp is last so temporary relations cannot
 // shadow an established table. public is excluded from runtime resolution.
-const SearchPath = "pg_catalog,catalogue,application,operations,authorizer,console_auth,console_observe,pg_temp"
+const SearchPath = "pg_catalog,catalogue,application,operations,authorizer,pg_temp"
 
 type Querier interface {
 	QueryRow(context.Context, string, ...any) pgx.Row

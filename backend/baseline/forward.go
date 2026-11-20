@@ -70,26 +70,66 @@ func verifyRecoveryFunction(ctx context.Context, q Querier, body string) error {
 	return nil
 }
 
+var forwardReaders = []string{"aggro_render_api", "aggro_render_broker", "aggro_render_authorizer", "aggro_render_backup"}
+
 // VerifyForwardUpgrade is read-only. A base receipt alone never admits a new runtime.
+// It accepts exactly two receipt states: {recovery}, or {recovery, console
+// retirement} with the console schemas and roles absent. Roles are compared by
+// name, never by regrole literal, because the console roles may no longer exist.
 func VerifyForwardUpgrade(ctx context.Context, q Querier) error {
-	var safe bool
-	err := q.QueryRow(ctx, `SELECT count(*)=1 AND coalesce(bool_and(id=$1 AND artifact_sha256=$2 AND base_sha256=$3),false)
- FROM operations.forward_upgrades`, ProviderRecoveryUpgrade, ProviderRecoveryUpgradeSHA256(), checksum()).Scan(&safe)
+	var safe, retired bool
+	err := q.QueryRow(ctx, `SELECT coalesce(bool_and(base_sha256=$3 AND ((id=$1 AND artifact_sha256=$2) OR (id=$4 AND artifact_sha256=$5))),false)
+ AND count(*) FILTER (WHERE id=$1)=1 AND count(*) FILTER (WHERE id=$4)<=1, count(*) FILTER (WHERE id=$4)=1
+ FROM operations.forward_upgrades`, ProviderRecoveryUpgrade, ProviderRecoveryUpgradeSHA256(), checksum(), ConsoleRetirementUpgrade, ConsoleRetirementSHA256()).Scan(&safe, &retired)
 	if err != nil || !safe {
 		return errors.New("required forward upgrade receipt unavailable or differs")
 	}
+	allowed := append(append([]string{}, forwardReaders...), "aggro_render_console")
+	required := 0
+	if retired {
+		allowed, required = forwardReaders, len(forwardReaders)
+		if err = verifyConsoleAbsent(ctx, q); err != nil {
+			return err
+		}
+	}
 	err = q.QueryRow(ctx, `SELECT c.relkind='r' AND NOT c.relrowsecurity AND c.relowner=(SELECT datdba FROM pg_catalog.pg_database WHERE datname=current_database())
- AND NOT EXISTS(SELECT FROM pg_catalog.aclexplode(coalesce(c.relacl,pg_catalog.acldefault('r',c.relowner))) a
- WHERE a.grantee<>c.relowner AND (a.privilege_type<>'SELECT' OR a.is_grantable OR a.grantee NOT IN
- ('aggro_render_api'::regrole,'aggro_render_broker'::regrole,'aggro_render_authorizer'::regrole,'aggro_render_console'::regrole,'aggro_render_backup'::regrole)))
- AND NOT EXISTS(SELECT FROM pg_catalog.pg_attribute col CROSS JOIN LATERAL pg_catalog.aclexplode(col.attacl) a
- WHERE col.attrelid=c.oid AND a.grantee<>c.relowner AND (a.privilege_type<>'SELECT' OR a.is_grantable OR a.grantee NOT IN
- ('aggro_render_api'::regrole,'aggro_render_broker'::regrole,'aggro_render_authorizer'::regrole,'aggro_render_console'::regrole,'aggro_render_backup'::regrole)))
- FROM pg_catalog.pg_class c WHERE c.oid='operations.forward_upgrades'::regclass`).Scan(&safe)
+ AND NOT EXISTS(SELECT FROM pg_catalog.aclexplode(coalesce(c.relacl,pg_catalog.acldefault('r',c.relowner))) a LEFT JOIN pg_catalog.pg_roles r ON r.oid=a.grantee
+ WHERE a.grantee<>c.relowner AND (a.privilege_type<>'SELECT' OR a.is_grantable OR coalesce(r.rolname,'')<>ALL($1)))
+ AND NOT EXISTS(SELECT FROM pg_catalog.pg_attribute col CROSS JOIN LATERAL pg_catalog.aclexplode(col.attacl) a LEFT JOIN pg_catalog.pg_roles r ON r.oid=a.grantee
+ WHERE col.attrelid=c.oid AND a.grantee<>c.relowner AND (a.privilege_type<>'SELECT' OR a.is_grantable OR coalesce(r.rolname,'')<>ALL($1)))
+ AND (SELECT count(DISTINCT r.rolname) FROM pg_catalog.aclexplode(coalesce(c.relacl,pg_catalog.acldefault('r',c.relowner))) a JOIN pg_catalog.pg_roles r ON r.oid=a.grantee
+ WHERE a.grantee<>c.relowner AND a.privilege_type='SELECT' AND r.rolname=ANY($1))>=$2
+ FROM pg_catalog.pg_class c WHERE c.oid='operations.forward_upgrades'::regclass`, allowed, required).Scan(&safe)
 	if err != nil || !safe {
 		return errors.New("forward upgrade receipt capability differs")
 	}
 	return verifyRecoveryFunction(ctx, q, recoveryBody(recoveryUpgradeSQL))
+}
+
+// forwardPrelude is the shared owner-only admission for forward upgrades: the
+// actual owner, bounded timeouts, the baseline lock, an idle platform fence and
+// the immutable base identity.
+func forwardPrelude(ctx context.Context, tx pgx.Tx) error {
+	if err := verifyOwner(ctx, tx); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `SET LOCAL lock_timeout='5s'; SET LOCAL statement_timeout='20s'`); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", lockKey); err != nil {
+		return err
+	}
+	var idle bool
+	if err := tx.QueryRow(ctx, `SELECT pg_try_advisory_xact_lock(1095191378) AND kind='' FROM operations.platform_change_fence WHERE singleton`).Scan(&idle); err != nil || !idle {
+		return errors.New("platform fence busy")
+	}
+	return VerifyIdentity(ctx, tx)
+}
+
+func rollbackQuietly(tx pgx.Tx) {
+	cleanup, stop := context.WithTimeout(context.Background(), 2*time.Second)
+	defer stop()
+	_ = tx.Rollback(cleanup)
 }
 
 // ApplyProviderRecoveryUpgrade replaces exactly one known function and records
@@ -102,62 +142,48 @@ func ApplyProviderRecoveryUpgrade(ctx context.Context, conn *pgx.Conn) (bool, er
 	if err != nil {
 		return false, errors.New("forward upgrade transaction unavailable")
 	}
-	defer func() {
-		cleanup, stop := context.WithTimeout(context.Background(), 2*time.Second)
-		defer stop()
-		_ = tx.Rollback(cleanup)
-	}()
+	defer rollbackQuietly(tx)
 	refuse := func() (bool, error) { return false, errors.New("provider recovery forward upgrade refused") }
-	if err = verifyOwner(ctx, tx); err != nil {
+	if err = forwardPrelude(ctx, tx); err != nil {
 		return refuse()
 	}
-	if _, err = tx.Exec(ctx, `SET LOCAL lock_timeout='5s'; SET LOCAL statement_timeout='20s'`); err != nil {
-		return refuse()
-	}
-	if _, err = tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", lockKey); err != nil {
-		return refuse()
-	}
-	var idle bool
-	if err = tx.QueryRow(ctx, `SELECT pg_try_advisory_xact_lock(1095191378) AND kind='' FROM operations.platform_change_fence WHERE singleton`).Scan(&idle); err != nil || !idle {
-		return refuse()
-	}
-	if err = VerifyIdentity(ctx, tx); err != nil {
-		return refuse()
-	}
-	var exists bool
-	if err = tx.QueryRow(ctx, `SELECT to_regclass('operations.forward_upgrades') IS NOT NULL`).Scan(&exists); err != nil {
-		return refuse()
-	}
-	if exists {
-		if err = VerifyForwardUpgrade(ctx, tx); err != nil {
-			return refuse()
-		}
-		if err = tx.Commit(ctx); err != nil {
-			return refuse()
-		}
-		return false, nil
-	}
-	if err = verifyRecoveryFunction(ctx, tx, originalRecoveryBody()); err != nil {
-		return refuse()
-	}
-	if _, err = tx.Exec(ctx, recoveryUpgradeSQL); err != nil {
-		return refuse()
-	}
-	if _, err = tx.Exec(ctx, `CREATE TABLE operations.forward_upgrades (
- id text PRIMARY KEY, artifact_sha256 text NOT NULL CHECK(artifact_sha256 ~ '^[a-f0-9]{64}$'),
- base_sha256 text NOT NULL CHECK(base_sha256 ~ '^[a-f0-9]{64}$'), installed_at timestamptz NOT NULL DEFAULT clock_timestamp());
- REVOKE ALL ON operations.forward_upgrades FROM PUBLIC;
- GRANT SELECT ON operations.forward_upgrades TO aggro_render_api,aggro_render_broker,aggro_render_authorizer,aggro_render_console,aggro_render_backup;`); err != nil {
-		return refuse()
-	}
-	if _, err = tx.Exec(ctx, `INSERT INTO operations.forward_upgrades(id,artifact_sha256,base_sha256) VALUES($1,$2,$3)`, ProviderRecoveryUpgrade, ProviderRecoveryUpgradeSHA256(), checksum()); err != nil {
-		return refuse()
-	}
-	if err = VerifyForwardUpgrade(ctx, tx); err != nil {
+	applied, err := applyRecoveryTx(ctx, tx)
+	if err != nil {
 		return refuse()
 	}
 	if err = tx.Commit(ctx); err != nil {
 		return refuse()
+	}
+	return applied, nil
+}
+
+// applyRecoveryTx assumes forwardPrelude already ran in tx.
+func applyRecoveryTx(ctx context.Context, tx pgx.Tx) (bool, error) {
+	var exists bool
+	if err := tx.QueryRow(ctx, `SELECT to_regclass('operations.forward_upgrades') IS NOT NULL`).Scan(&exists); err != nil {
+		return false, err
+	}
+	if exists {
+		return false, VerifyForwardUpgrade(ctx, tx)
+	}
+	if err := verifyRecoveryFunction(ctx, tx, originalRecoveryBody()); err != nil {
+		return false, err
+	}
+	if _, err := tx.Exec(ctx, recoveryUpgradeSQL); err != nil {
+		return false, err
+	}
+	if _, err := tx.Exec(ctx, `CREATE TABLE operations.forward_upgrades (
+ id text PRIMARY KEY, artifact_sha256 text NOT NULL CHECK(artifact_sha256 ~ '^[a-f0-9]{64}$'),
+ base_sha256 text NOT NULL CHECK(base_sha256 ~ '^[a-f0-9]{64}$'), installed_at timestamptz NOT NULL DEFAULT clock_timestamp());
+ REVOKE ALL ON operations.forward_upgrades FROM PUBLIC;
+ GRANT SELECT ON operations.forward_upgrades TO aggro_render_api,aggro_render_broker,aggro_render_authorizer,aggro_render_backup;`); err != nil {
+		return false, err
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO operations.forward_upgrades(id,artifact_sha256,base_sha256) VALUES($1,$2,$3)`, ProviderRecoveryUpgrade, ProviderRecoveryUpgradeSHA256(), checksum()); err != nil {
+		return false, err
+	}
+	if err := VerifyForwardUpgrade(ctx, tx); err != nil {
+		return false, err
 	}
 	return true, nil
 }

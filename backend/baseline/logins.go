@@ -23,7 +23,7 @@ type LoginSpec struct {
 // two connections per request service, broker four plus a separate observer one,
 // and one backup connection. The combined limit is 24, not a capacity claim.
 func LoginForGroup(group string) (LoginSpec, error) {
-	limits := map[string]int{"aggro_render_api": 4, "aggro_render_broker": 10, "aggro_render_authorizer": 4, "aggro_render_console": 4, "aggro_render_backup": 2}
+	limits := map[string]int{"aggro_render_api": 4, "aggro_render_broker": 10, "aggro_render_authorizer": 4, "aggro_render_backup": 2}
 	limit, ok := limits[group]
 	if !ok {
 		return LoginSpec{}, errors.New("unknown database workload capability")

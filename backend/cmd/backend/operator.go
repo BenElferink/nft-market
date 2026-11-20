@@ -19,6 +19,16 @@ import (
 	"github.com/benelferink/nft-market/backend/internal/store"
 )
 
+// fixedUpgrade names the fixed owner commands. Each takes no arguments and is the
+// only path that may use DATABASE_OWNER_URL_FILE.
+func fixedUpgrade(name string) bool {
+	switch name {
+	case "upgrade-provider-recovery-v1", "install-metadata-datum-index-v1", "upgrade-retire-console-v1", "check-retire-console-v1":
+		return true
+	}
+	return false
+}
+
 // Operator access is temporary database-owner authority. Runtime services never
 // receive it; every mutation still uses the durable maintenance fence. This
 // command has no signer or submission operation.
@@ -26,7 +36,7 @@ func runOperator(ctx context.Context, c config.Config, args []string) (result er
 	if len(args) == 0 || c.Activation.MarketIsLive {
 		return errors.New("operator requires a named operation with trading disabled")
 	}
-	if args[0] == "upgrade-provider-recovery-v1" || args[0] == "install-metadata-datum-index-v1" {
+	if fixedUpgrade(args[0]) {
 		defer func() {
 			if result != nil {
 				result = errors.New("fixed owner upgrade refused")
@@ -36,7 +46,7 @@ func runOperator(ctx context.Context, c config.Config, args []string) (result er
 		return errors.New("owner URL file is reserved for the fixed upgrade command")
 	}
 	switch args[0] {
-	case "upgrade-provider-recovery-v1", "install-metadata-datum-index-v1":
+	case "upgrade-provider-recovery-v1", "install-metadata-datum-index-v1", "upgrade-retire-console-v1", "check-retire-console-v1":
 		if len(args) != 1 {
 			return errors.New("fixed owner upgrade accepts no arguments")
 		}
@@ -78,7 +88,7 @@ func runOperator(ctx context.Context, c config.Config, args []string) (result er
 		return errors.New("unsupported operator operation")
 	}
 	limit := 5 * time.Minute
-	if args[0] == "upgrade-provider-recovery-v1" || args[0] == "install-metadata-datum-index-v1" {
+	if fixedUpgrade(args[0]) {
 		deadline, err := upgradeDeadline(time.Now())
 		if err != nil {
 			return err
@@ -98,7 +108,7 @@ func runOperator(ctx context.Context, c config.Config, args []string) (result er
 		result = errors.Join(result, db.CloseContext(closeCtx))
 	}()
 	write := func(value any) error { return json.NewEncoder(os.Stdout).Encode(value) }
-	if args[0] == "upgrade-provider-recovery-v1" || args[0] == "install-metadata-datum-index-v1" {
+	if fixedUpgrade(args[0]) {
 		conn, err := db.Pool.Acquire(operation)
 		if err != nil {
 			return err
@@ -113,6 +123,20 @@ func runOperator(ctx context.Context, c config.Config, args []string) (result er
 				return err
 			}
 			return write(store.Document{"index": "chain_history_datum_metadata_page", "applied": applied, "baseIdentity": baseline.Identity, "tradingEnabled": false})
+		}
+		if args[0] == "upgrade-retire-console-v1" || args[0] == "check-retire-console-v1" {
+			commit := args[0] == "upgrade-retire-console-v1"
+			applied, err := baseline.ApplyConsoleRetirement(operation, conn.Conn(), commit)
+			if err != nil {
+				return err
+			}
+			result := store.Document{"upgrade": baseline.ConsoleRetirementUpgrade, "artifactSHA256": baseline.ConsoleRetirementSHA256(), "committed": commit && applied, "baseIdentity": baseline.Identity, "tradingEnabled": false}
+			if commit {
+				result["applied"] = applied
+			} else {
+				result["wouldApply"] = applied
+			}
+			return write(result)
 		}
 		applied, err := baseline.ApplyProviderRecoveryUpgrade(operation, conn.Conn())
 		if err != nil {
