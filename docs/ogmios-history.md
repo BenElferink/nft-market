@@ -351,17 +351,22 @@ pull (at most 90 seconds, shortened before admission expiry). With
 `HISTORY_SOURCE=adder`, it uses the already-qualified native source and the
 existing six-second native pull/checked provider lifecycle. A missing or failed
 Adder source does not silently select JSON replay.
-Discovery stops after a block reaches 48 distinct minted units;
-metadata-only repair uses 250 to amortize authenticated connections through dense
-mint segments without increasing concurrency. Both thresholds finish the whole
-block, so the last block can cross the unit threshold within the byte bounds.
+Ogmios and legacy discovery stops after a block reaches 48 distinct minted units,
+bounding the Ogmios session hold and the per-unit `sync-asset` burst. Native
+(`HISTORY_SOURCE=adder`) discovery uses 250, because its per-unit commit work is
+SQL only and the fixed per-pull proofs dominate (NFT-375); the commit
+must stay well under the 10 s source-lease renewal window (NFT-404); see
+[the Adder source](adder-source.md) for the measured fit and its limits. Metadata-only repair also uses 250 to
+amortize authenticated connections through dense mint segments without
+increasing concurrency. Every threshold finishes the whole block, so the last
+block can cross the unit threshold within the byte bounds.
 Each discovery pull logs one INFO line, `history pull`, whether it succeeds
 or fails: `source` (`native` or `ogmios`; a native outage that falls back to
 Ogmios logs both), `stop_reason`, `blocks`, `bytes`, `minted_units`,
 `from_height`/`from_slot`, `to_height`/`to_slot`, and millisecond durations
 `open_ms` (checkpoint proof plus process/session setup), `stream_ms`,
 `stability_ms` (native only), `decode_ms`, `commit_ms`, `ack_ms` and
-`total_ms`. Stop reasons: `unit_bound` (48 minted units), `byte_bound`,
+`total_ms`. Stop reasons: `unit_bound` (48 minted units on Ogmios, 250 on native), `byte_bound`,
 `block_bound` (5000), `response_bound` (10000), `stream_budget` (the 6 s native
 or 90 s Ogmios time budget), `tip` (stable-tip cutoff), `provider_yield`
 (source ended after buffering blocks), `yield` (no new block; logged at
@@ -442,7 +447,7 @@ go test ./internal/indexer -run '^$' -bench '^BenchmarkHistoryDiscoveryPhases$' 
 The collection comparison replays identical seeded data through per-block and
 coalesced aggregation. The transport comparison uses synthetic loopback responses
 and configurable fixture delays; its experimental 96-unit window does not change
-the production 48-unit limit. It reports connection count, encoded buffering and
+the production Ogmios 48-unit limit. It reports connection count, encoded buffering and
 proof-gate waits; process heap growth includes the fixture server. The complete
 discovery profiler separates SQL begin, fence, cursor, ledger, claim, successor
 and commit calls from stream and Go work. These are local workload measurements,

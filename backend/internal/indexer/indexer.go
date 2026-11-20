@@ -568,8 +568,16 @@ func MintUnits(b Block) (map[string]*big.Int, error) {
 
 const HistoryPullBytes = 8000000
 
-// Preserve the provider-capacity/fairness bound for both history sources.
+// Ogmios and legacy discovery stop after this many minted units. It bounds the
+// Ogmios session hold and the legacy per-unit sync-asset enqueue burst.
 const discoveryUnits = 48
+
+// Native discovery stops after the whole block that reaches this many minted
+// units. Per-unit native work is SQL only and fixed per-pull proofs dominate
+// (NFT-375). The commit, measured at about 1.6 s + 8.3 ms/unit over 48-93
+// units, must stay well under the 10 s source-lease renewal window (NFT-404);
+// see docs/adder-source.md for the extrapolation limits.
+const nativeDiscoveryUnits = 250
 
 var errHistoryRollback = errors.New("unexpected chain rollback; operator review required")
 
@@ -749,7 +757,7 @@ func (e *Engine) discover(ctx context.Context, j *queue.Job) (resultErr error) {
 		if err != nil {
 			return err
 		}
-		pull, sourceStream, err = e.pullChainSourceTraced(ctx, sourceCheckpoint, blocks, discoveryUnits, nil, tr)
+		pull, sourceStream, err = e.pullChainSourceTraced(ctx, sourceCheckpoint, blocks, nativeDiscoveryUnits, nil, tr)
 		if errors.Is(err, provider.ErrChainSourceUnavailable) {
 			// A failed native pull has no acknowledged progress. Prove Ogmios
 			// afresh and resume the same durable point; retain original full-block
