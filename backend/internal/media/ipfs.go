@@ -21,6 +21,11 @@ import (
 
 const publicIPFSUpstream = "https://gateway.pinata.cloud/ipfs/"
 const maxIPFSBytes int64 = 64 << 20
+
+// A CID fixes the bytes behind each path. The validated query is part of the
+// URL, so each CID/path/query URL maps to one representation; upstream
+// Content-Disposition is not forwarded. Errors stay no-store.
+const ipfsImmutableCache = "public, max-age=31536000, immutable"
 const ipfsSandbox = "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline' https:; style-src 'unsafe-inline' https:; img-src https: data: blob:; media-src https: blob:; font-src https: data:; connect-src https:; object-src 'none'; base-uri 'none'; form-action 'none'"
 
 // IPFSProxy streams from the fixed public gateway without provider credentials.
@@ -235,7 +240,7 @@ func (p *IPFSProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	defer response.Body.Close()
 	w.Header().Set("Content-Type", mediaType)
-	w.Header().Set("Cache-Control", "public, max-age=300")
+	w.Header().Set("Cache-Control", ipfsImmutableCache)
 	// Some gateways report zero for HEAD even when GET returns a nonempty
 	// representation. Omit that unproven length rather than cache it as empty.
 	if response.ContentLength >= 0 && (r.Method != http.MethodHead || response.ContentLength > 0) {

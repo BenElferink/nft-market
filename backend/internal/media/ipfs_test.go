@@ -62,7 +62,7 @@ func TestIPFSPublicOnlySuccessAndHeaderBoundary(t *testing.T) {
 		res.Header.Set("Set-Cookie", "secret=private-key")
 		res.Header.Set("Location", "https://evil.test/?private-key")
 		res.Header.Set("ETag", `"immutable"`)
-		res.Header.Set("Cache-Control", "public, max-age=31536000")
+		res.Header.Set("Cache-Control", "private, max-age=60")
 		res.Header.Set("Accept-Ranges", "bytes")
 		return res, nil
 	})}
@@ -78,7 +78,9 @@ func TestIPFSPublicOnlySuccessAndHeaderBoundary(t *testing.T) {
 	if w.Header().Get("Set-Cookie") != "" || w.Header().Get("Location") != "" || strings.Contains(w.Header().Get("Content-Security-Policy"), "allow-same-origin") || w.Header().Get("X-Content-Type-Options") != "nosniff" {
 		t.Fatal("unsafe response headers")
 	}
-	if w.Header().Get("Cache-Control") != "public, max-age=300" || w.Header().Get("ETag") != `"immutable"` {
+	// The CID and path fix the bytes and the validated filename query is part of
+	// the URL, so the response is immutable regardless of upstream directives.
+	if w.Header().Get("Cache-Control") != ipfsImmutableCache || w.Header().Get("ETag") != `"immutable"` {
 		t.Fatal("bad caching headers")
 	}
 }
@@ -162,7 +164,7 @@ func TestIPFSRangesAndHEAD(t *testing.T) {
 				req.Header.Set("Range", rangeValue)
 				w := httptest.NewRecorder()
 				p.ServeHTTP(w, req)
-				if w.Code != 206 || w.Header().Get("Content-Range") != contentRange || w.Header().Get("Content-Length") != "3" {
+				if w.Code != 206 || w.Header().Get("Content-Range") != contentRange || w.Header().Get("Content-Length") != "3" || w.Header().Get("Cache-Control") != ipfsImmutableCache {
 					t.Fatalf("invalid range reply: %d %v", w.Code, w.Header())
 				}
 				if method == "HEAD" && w.Body.Len() != 0 {
@@ -177,7 +179,7 @@ func TestIPFSRangesAndHEAD(t *testing.T) {
 		req.Header.Set("Range", raw)
 		w := httptest.NewRecorder()
 		p.ServeHTTP(w, req)
-		if w.Code != 416 {
+		if w.Code != 416 || w.Header().Get("Cache-Control") != "no-store" {
 			t.Errorf("bad range %q status %d", raw, w.Code)
 		}
 	}
@@ -236,6 +238,9 @@ func TestIPFSHEADLengthOverHTTP(t *testing.T) {
 				if len(body) != 0 {
 					t.Fatal("HEAD returned a body")
 				}
+				if got := response.Header.Get("Cache-Control"); got != ipfsImmutableCache {
+					t.Fatalf("HEAD Cache-Control=%q", got)
+				}
 				expectedLength := ""
 				if length == "6" {
 					expectedLength = "6"
@@ -262,7 +267,7 @@ func TestIPFSRejectsMismatchedUpstreamRangeAndAllowsMedia(t *testing.T) {
 		req.Header.Set("Range", "bytes=2-4")
 		w := httptest.NewRecorder()
 		p.ServeHTTP(w, req)
-		if w.Code != 502 {
+		if w.Code != 502 || w.Header().Get("Cache-Control") != "no-store" {
 			t.Errorf("accepted %q", contentRange)
 		}
 	}
@@ -315,7 +320,7 @@ func TestIPFSConcurrencyQueueAndCancellation(t *testing.T) {
 			if count == 80 {
 				w := httptest.NewRecorder()
 				p.ServeHTTP(w, ipfsRequest("GET", ""))
-				if w.Code != 429 || w.Header().Get("Retry-After") != "1" || calls.Load() != 16 {
+				if w.Code != 429 || w.Header().Get("Retry-After") != "1" || w.Header().Get("Cache-Control") != "no-store" || calls.Load() != 16 {
 					t.Fatal("81st request not rejected")
 				}
 			}
@@ -326,6 +331,9 @@ func TestIPFSConcurrencyQueueAndCancellation(t *testing.T) {
 				go func() {
 					w := httptest.NewRecorder()
 					p.ServeHTTP(w, ipfsRequest("GET", "").WithContext(ctx))
+					if w.Header().Get("Cache-Control") != "no-store" {
+						t.Error("queued cancellation was cacheable")
+					}
 					done <- w.Code
 				}()
 				cancel()
@@ -352,7 +360,7 @@ func TestIPFSConcurrencyQueueAndCancellation(t *testing.T) {
 	p := IPFSProxy{Transport: ipfsTransport(func(r *http.Request) (*http.Response, error) { calls++; return nil, r.Context().Err() })}
 	w := httptest.NewRecorder()
 	p.ServeHTTP(w, ipfsRequest("GET", "").WithContext(ctx))
-	if w.Code != 502 || p.active.Load() != 0 || calls != 0 {
+	if w.Code != 502 || w.Header().Get("Cache-Control") != "no-store" || p.active.Load() != 0 || calls != 0 {
 		t.Fatal("cancelled request did not release admission")
 	}
 }

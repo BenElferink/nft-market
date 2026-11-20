@@ -61,8 +61,17 @@ a truncation or timeout aborts the transfer. The browser then handles the failed
 media request. A syntactically valid upstream-unsatisfied range can end in a
 generic gateway failure; malformed or multipart ranges return 416 locally.
 
-Successful responses use `Cache-Control: public, max-age=300` and always vary by
-Origin, allowing browser/intermediary reuse. Errors are generic and not cached.
+Successful 200/206 GET and HEAD responses use
+`Cache-Control: public, max-age=31536000, immutable` and always vary by Origin.
+A CID fixes the bytes behind each path, and the validated `filename` query is
+part of the URL, so each URL maps to one representation that browsers and
+intermediaries may reuse for a year without revalidation. Upstream cache
+directives and `Content-Disposition` are not forwarded. The proxy does not hash
+bytes against the CID, so a wrong upstream 200 stays in a browser cache until
+eviction or a hard reload. Errors,
+rejected ranges and admission/rate-limit failures are generic and use
+`no-store`. A stream aborted after headers ends with a connection error, which
+caches do not store as a complete response.
 Public gateway availability remains best effort. Streaming also consumes the
 API service's bandwidth and resources.
 
@@ -88,9 +97,9 @@ are included in the next storefront build.
 
 Cover CID/path/query parity, public-only targets, credential-free success and
 sanitized failures without retry; include HEAD/ranges, MIME/HTML sandbox,
-redirects, limits, queued cancellation and post-header truncation. Verify no-Origin
-and allowed-Origin cache headers, opaque HTML media access, and rejected origins
-on other routes. Test retired-key rejection/removal and unchanged public config.
+redirects, limits, queued cancellation and post-header truncation. Verify
+immutable success headers with and without Origin, `no-store` on every error,
+opaque HTML media access, and rejected origins on other routes. Test retired-key rejection/removal and unchanged public config.
 
 Browser checks cover one API source with no direct Pinata requests or tokens,
 SSR/no-JavaScript delivery, skeletons, cached/prehydration failures, explicit

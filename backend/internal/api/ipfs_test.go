@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -33,13 +34,13 @@ func TestIPFSRouteAdmissionAndHEAD(t *testing.T) {
 		req.Header.Set("Origin", "https://aggro.pro")
 		w := httptest.NewRecorder()
 		handler.ServeHTTP(w, req)
-		if i < 600 && w.Code != 200 {
-			t.Fatalf("request %d rejected %d", i, w.Code)
+		if i < 600 && (w.Code != 200 || w.Header().Get("Cache-Control") != "public, max-age=31536000, immutable") {
+			t.Fatalf("request %d rejected or not immutable: %d %q", i, w.Code, w.Header().Get("Cache-Control"))
 		}
 		if i == 0 && w.Body.Len() != 0 {
 			t.Fatal("route HEAD returned body")
 		}
-		if i == 600 && (w.Code != 429 || w.Header().Get("Retry-After") != "60") {
+		if i == 600 && (w.Code != 429 || w.Header().Get("Retry-After") != "60" || w.Header().Get("Cache-Control") != "no-store") {
 			t.Fatalf("rate limit not enforced %d", w.Code)
 		}
 		if w.Header().Get("Access-Control-Allow-Origin") != "https://aggro.pro" || w.Header().Get("Vary") != "Origin" {
@@ -70,6 +71,9 @@ func TestSandboxedIPFSOriginIsLimitedToValidImmutableReads(t *testing.T) {
 		if test.status == 200 && w.Header().Get("Access-Control-Allow-Origin") != "null" {
 			t.Error("sandboxed resource not CORS-readable")
 		}
+		if test.status != 200 && w.Header().Get("Cache-Control") != "no-store" {
+			t.Errorf("%s %s rejection was cacheable", test.method, test.path)
+		}
 		if w.Header().Get("Access-Control-Allow-Credentials") != "" {
 			t.Error("opaque origin gained credentials")
 		}
@@ -82,7 +86,22 @@ func TestIPFSNativeRequestsStillVaryOnOrigin(t *testing.T) {
 	})}}
 	w := httptest.NewRecorder()
 	s.Handler().ServeHTTP(w, httptest.NewRequest("GET", "https://api.aggro.pro/ipfs/QmSRFNTxHizrcoXuNb2oKbkSgKpt6npXw8PN7WEh6hLSbQ", nil))
-	if w.Code != 200 || w.Header().Get("Vary") != "Origin" {
+	if w.Code != 200 || w.Header().Get("Vary") != "Origin" || w.Header().Get("Cache-Control") != "public, max-age=31536000, immutable" {
 		t.Fatalf("native cache varies incorrectly %d %v", w.Code, w.Header())
+	}
+}
+
+func TestIPFSAdmissionFailureIsNotStored(t *testing.T) {
+	calls := 0
+	s := Server{IPFS: &media.IPFSProxy{Transport: ipfsAPITransport(func(*http.Request) (*http.Response, error) {
+		calls++
+		return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"image/png"}}, ContentLength: 1, Body: io.NopCloser(strings.NewReader("x"))}, nil
+	})}}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	w := httptest.NewRecorder()
+	s.Handler().ServeHTTP(w, httptest.NewRequest("GET", "https://api.aggro.pro/ipfs/QmSRFNTxHizrcoXuNb2oKbkSgKpt6npXw8PN7WEh6hLSbQ", nil).WithContext(ctx))
+	if w.Code != 503 || w.Header().Get("Cache-Control") != "no-store" || calls != 0 {
+		t.Fatalf("admission failure cached or reached gateway: %d %q calls=%d", w.Code, w.Header().Get("Cache-Control"), calls)
 	}
 }
