@@ -26,6 +26,27 @@ capacity metrics are specified in the linked continuous-worker reference.
 
 The stable boundary remains `Ogmios tip - 2160` slots; durable market/catalog windows also stop at a freshly authenticated Kupo checkpoint. Each response must prove coverage through its requested end. Policy windows narrow only on bounded-response overflow, to the existing 16000-slot floor. Market windows distinguish response/row overflow from outages, subdivide dense history down to a one-slot span, and park irreducible coverage with an explicit retryable failure and 30-minute cooldown. Neither advances merely because an upstream call failed. The base policy span is 1000000 slots; market spans are capped at 8000000. Four policy shards retain the existing concurrency/backpressure pattern. Unresolved entity failures keep affected collections incomplete without pausing unrelated chain discovery. A discovery pull that ends at its block/unit/time budget enqueues its successor atomically; it stops self-chaining at the stable tip. Global market windows similarly hand off fair address scheduling immediately, with delayed wakeups at the tip. Periodic kicks retain the home-rollup cadence; continuations skip that expensive rollup.
 
+## Protocol rollup
+
+The full broker also runs `indexer.RunProtocolRollup`, a read-mostly loop that
+keeps `operations.home_rollups` scope `protocol:cardano` (versioned JSON: network,
+validated node head `{slot, blockHash, observedAt}`, covered slot, last-good
+per-venue liquidity with `computedAt`) current for the anonymous `GET /protocol`.
+Every 15 seconds it republishes the node head the chain-source worker already
+publishes (live `chain-source:<network>` lease, valid `chainTip`, heartbeat at
+most 45 s old) and the history cursor's covered slot; it opens no provider
+session. Every writer takes a transaction advisory lock and merges, so an older
+observation never replaces a newer one. The per-venue listing and 1d/7d/30d
+sales aggregates are recomputed at most once every 10 minutes cluster-wide (a try-only
+advisory lock plus a `computedAt` re-check; a `computedAt` ahead of the local
+clock counts as fresh), each query with its own 30 s bound; a failure keeps the
+last good aggregate. The listings-by-venue count filters on an unindexed body
+key and reads every listing, hence the 10 minute cadence; a venue index is a
+tracked follow-up that would allow a shorter one. The API treats an aggregate
+older than 30 minutes as unknown. An unhealthy source leaves the stored
+head to age into `stale` on the read side. The standby and request-only brokers
+do not run it.
+
 ## Queue maintenance and local measurement
 
 Each queue worker checks recovery and detail retention on startup and between

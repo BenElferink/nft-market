@@ -36,6 +36,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/protocol": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Public protocol facts grouped by chain: indexed tip, venue status and liquidity */
+        get: operations["protocolOverview"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/listings": {
         parameters: {
             query?: never;
@@ -1824,6 +1841,56 @@ export interface components {
             [key: string]: components["schemas"]["AssetMetadataValue"];
         };
         AssetMetadataArray: components["schemas"]["AssetMetadataValue"][];
+        ProtocolSales: {
+            count: number;
+            volumeLovelace: string;
+        };
+        ProtocolLiquidity: {
+            listingCount: number;
+            sales: {
+                "1d": components["schemas"]["ProtocolSales"];
+                "7d": components["schemas"]["ProtocolSales"];
+                "30d": components["schemas"]["ProtocolSales"];
+            };
+        };
+        ProtocolProfile: {
+            id: string;
+            role: string;
+            paymentHash: string;
+            actions: string[];
+        };
+        ProtocolVenue: {
+            venue: components["schemas"]["Venue"];
+            /**
+             * @description disabled: no executable order profile on the configured network. pending: executable profile (or aggro) but trading is not available or could not be read. active: executable profile (or aggro) and trading is available.
+             * @enum {string}
+             */
+            status: "active" | "pending" | "disabled";
+            actions: string[];
+            profiles: components["schemas"]["ProtocolProfile"][];
+            liquidity: null | components["schemas"]["ProtocolLiquidity"];
+        };
+        ProtocolTip: {
+            /** @enum {string} */
+            status: "ok" | "stale" | "unavailable";
+            observedSlot: string | null;
+            observedAt: string | null;
+            stableTargetSlot: string | null;
+            coveredSlot: string | null;
+            distanceSlots: string | null;
+            stabilitySlots: number;
+        };
+        ProtocolChain: {
+            chain: components["schemas"]["ChainId"];
+            /** @enum {string} */
+            network: "mainnet" | "preprod" | "preview";
+            tip: components["schemas"]["ProtocolTip"];
+            venues: components["schemas"]["ProtocolVenue"][];
+        };
+        ProtocolOverview: {
+            generatedAt: string;
+            chains: components["schemas"]["ProtocolChain"][];
+        };
     };
     responses: never;
     parameters: never;
@@ -1932,6 +1999,89 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Catalog"];
+                };
+            };
+            /** @description Rejected or temporarily unavailable */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Rejected or temporarily unavailable */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Rejected or temporarily unavailable */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Rejected or temporarily unavailable */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Rejected or temporarily unavailable */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Rejected or temporarily unavailable */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Rejected or temporarily unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    protocolOverview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProtocolOverview"];
                 };
             };
             /** @description Rejected or temporarily unavailable */

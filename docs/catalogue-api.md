@@ -46,3 +46,67 @@ these reads in its explicit [request-only mode](render-runtime.md), separately
 from continuous ingestion. Standby returns unavailable. A valid enterprise or
 Byron owner can have no stake credential; an unsupported script owner remains
 unknown rather than borrowing a seller's or royalty recipient's stake key.
+
+## Protocol overview
+
+`GET /protocol` is an anonymous, cached public read of protocol facts grouped
+by blockchain, for the storefront protocol page. It returns `generatedAt`
+(RFC 3339) and `chains[]`; `chain` is a `ChainId` (only `cardano` today) with
+its `network`, a `tip` and one `venues[]` row for every value of the `Venue`
+enum. Slots and lovelace amounts are decimal strings; counts are integers.
+Unknown is always `null`, never `0`.
+
+- **tip.** `observedSlot`/`observedAt` are the node head the native chain source
+  published and the broker rollup validated (a live chain-source lease, known
+  schema, in-range slot, well-formed hash, no future observation, process
+  heartbeat at most 45 s old); `observedAt` is when the source worker observed
+  it. `stableTargetSlot` is `max(0, observedSlot - stabilitySlots)` (2160, the
+  indexer stability depth), `coveredSlot` is the history cursor's covered prefix
+  and `distanceSlots` is `max(0, stableTargetSlot - coveredSlot)`. `status` is
+  derived on every request from the stored observation: `ok` when it is at most
+  two minutes old; `stale` when older (last-seen slot and time are kept, the
+  stable target and distance are withheld, so a stalled node never reports
+  lag); or `unavailable` when no valid observation is stored or it lies in the
+  future (observed, stable and distance are null). `coveredSlot` is null only
+  when the cursor is absent.
+- **venues.** `status` derives from the reviewed
+  [market-profile registry](third-party-venues.md): `disabled` when the venue
+  has no profile with an enabled action on the configured network (Tokhun and
+  Crashr today). Any other venue, and Aggro, is `pending` unless `/config`
+  reports `tradingAvailable` (also when that cannot be read), and `active` once
+  it does: while trading is unavailable every submission is rejected, so no
+  venue can be traded through Aggro ([market activation](market-activation.md)).
+  `actions` and `profiles` describe registry capability, not live availability.
+  Aggro has no registry profile, so its `profiles` and `actions` are empty.
+  `actions` is the union of enabled actions over the venue's
+  profiles; `profiles` lists each registry profile (`id`, `role`, `paymentHash`,
+  its own `actions`). Fee, treasury, configuration and mint roles are listed but
+  never carry actions.
+- **liquidity.** `listingCount` counts current `catalogue.listings` rows by
+  `body.venue`, the same population as `/home` `listingCount` (which counts all
+  rows; per venue the counts sum to it, less rows with no venue). `sales` has
+  `1d`, `7d` and `30d` windows over `catalogue.sales.sold_at_ms` with an exact
+  `count` and `volumeLovelace`. Volume uses the same definition and window
+  bounds as the home rollup's `volume24hLovelace`: the sum of
+  `catalogue.sales.price_lovelace` per sale row (an order-scoped sale carries one
+  price for the whole order and is not repeated per member). Rows with no venue
+  are not attributed. `liquidity` is `null` for every venue when no aggregate has
+  ever been computed, or when the last good one is older than thirty minutes.
+
+Only chain data and registry facts are exposed: never process, lease, queue,
+provider-admission or raw error detail, and never the block hash. The request
+path performs no table scan: the handler reads one
+`operations.home_rollups` row, scope `protocol:cardano`, that the broker keeps
+current (see [indexing pipelines](indexer-pipelines.md#protocol-rollup)), plus
+the same `tradingAvailable` value `/config` returns. With a live market and an
+installed release that value may consult the chain provider
+(verify/lookup/resolve); the whole computation runs under a 3 s deadline, and
+if availability cannot be determined in time executable venues fail safe to
+`pending`. If the row read fails the
+endpoint returns the normal uncached API error; a missing or unreadable row
+yields `unavailable` and null liquidity with the venue list intact. Freshness is
+the broker's 15 s tip cadence plus the 5 s cache lifetime; liquidity is
+recomputed every 10 min (the listings-by-venue count has no venue index; adding
+one is a tracked follow-up) and is at most about 10 min old plus the cache
+lifetime. Waiters of a computation that ignores its deadline give up after 3.5 s
+with the normal unavailable error and the next request recomputes. No new index, table or grant is used.

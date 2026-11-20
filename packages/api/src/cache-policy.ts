@@ -1,7 +1,8 @@
 // Generated from backend/internal/api/cache-policy.json. Run pnpm api:generate; do not edit.
-export const publicReadCachePolicySHA256 = "5c958fb95363c148d40d40b2d26e9cd43f94d9a11d07398472b1b4eaba09dd7c";
+export const publicReadCachePolicySHA256 = "27bee96ac085a30ff0d66b62c40a1aea51ffe3992951c05752da32caedeaf381";
 export const publicReadCacheTTLs: Readonly<Record<string, number>> = Object.freeze({
   "GET /home": 5,
+  "GET /protocol": 5,
   "GET /listings/page": 5,
   "GET /sales/page": 5,
   "GET /listings": 5,

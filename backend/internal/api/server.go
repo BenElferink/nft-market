@@ -29,13 +29,14 @@ import (
 )
 
 type Server struct {
-	readCache   publicReadCache
-	admission   admission
-	rateMu      sync.Mutex
-	rateValue   float64
-	rateUpdated time.Time
-	searches    atomic.Int32
-	sitemaps    atomic.Int32
+	readCache    publicReadCache
+	protocolMemo protocolMemo
+	admission    admission
+	rateMu       sync.Mutex
+	rateValue    float64
+	rateUpdated  time.Time
+	searches     atomic.Int32
+	sitemaps     atomic.Int32
 
 	Authorizer feeauthorizer.Caller
 	DB         *store.DB
@@ -72,6 +73,7 @@ func (s *Server) Handler() http.Handler {
 	}, 0))
 	mux.HandleFunc("GET /config", s.wrap(s.publicConfig, 120))
 	mux.HandleFunc("GET /home", s.wrap(func(r *http.Request) (any, error) { return s.DB.Home(r.Context()) }, 6000))
+	mux.HandleFunc("GET /protocol", s.wrap(s.protocolOverview, 600))
 	mux.HandleFunc("GET /listings/page", s.wrap(s.feedPage("listings"), 6000))
 	mux.HandleFunc("GET /market/activity-escrows", s.wrap(s.marketActivityEscrows, 60))
 	mux.HandleFunc("GET /offers/{id}/activity-escrows", s.wrap(s.activityEscrows, 60))

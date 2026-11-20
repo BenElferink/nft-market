@@ -7,6 +7,7 @@ export function createAPIClient(base: string, options: RequestOptions & { fetche
  return {
  publicConfig(input: RequestOptions & {  } = {}) { return transport<operations["publicConfig"]["responses"][200]["content"]["application/json"]>("GET", "/config", input); },
  home(input: RequestOptions & {  } = {}) { return transport<operations["home"]["responses"][200]["content"]["application/json"]>("GET", "/home", input); },
+ protocolOverview(input: RequestOptions & {  } = {}) { return transport<operations["protocolOverview"]["responses"][200]["content"]["application/json"]>("GET", "/protocol", input); },
  listings(input: RequestOptions & {  } = {}) { return transport<operations["listings"]["responses"][200]["content"]["application/json"]>("GET", "/listings", input); },
  offers(input: RequestOptions & {  } = {}) { return transport<operations["offers"]["responses"][200]["content"]["application/json"]>("GET", "/offers", input); },
  collections(input: RequestOptions & { query?: operations["collections"]["parameters"]["query"] } = {}) { return transport<operations["collections"]["responses"][200]["content"]["application/json"]>("GET", "/collections", input); },
