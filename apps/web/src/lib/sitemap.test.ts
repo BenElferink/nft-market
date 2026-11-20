@@ -46,6 +46,6 @@ it("rejects malformed backend keys and serves static paths without a backend rea
   expect((await sitemapPage(new Request("https://aggro.pro/sitemap-page.xml?through=x"))).status).toBe(503);
   vi.mocked(publicAPI.sitemapPage).mockClear();
   const response = await sitemapPage(new Request("https://aggro.pro/sitemap-page.xml?static=1"));
-  expect(locations(await response.text())).toEqual(["https://aggro.pro/", "https://aggro.pro/collections", "https://aggro.pro/activity"]);
+  expect(locations(await response.text())).toEqual(["https://aggro.pro/", "https://aggro.pro/collections", "https://aggro.pro/protocol"]);
   expect(publicAPI.sitemapPage).not.toHaveBeenCalled();
 });

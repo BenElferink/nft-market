@@ -178,8 +178,8 @@ test.describe("page geometry", () => {
     await page.setViewportSize({ width: 1280, height: 800 });
     await openDesign(page, "/");
     const nav = page.getByRole("contentinfo").getByRole("navigation", { name: "Footer" });
-    await expect(nav.getByRole("link")).toHaveCount(4);
-    for (const [label, href] of [["Market", "/"], ["Collections", "/collections"], ["Favorites", "/favorites"], ["Fee benefits", "/discounts"]]) {
+    await expect(nav.getByRole("link")).toHaveCount(5);
+    for (const [label, href] of [["Market", "/"], ["Collections", "/collections"], ["Protocol", "/protocol"], ["Favorites", "/favorites"], ["Fee benefits", "/discounts"]]) {
       await expect(nav.getByRole("link", { name: label, exact: true })).toHaveAttribute("href", href);
     }
     await expect(nav.getByRole("link", { name: "Market" })).toBeVisible();

@@ -23,6 +23,7 @@ const stake = catalog.collections[0].ownerStakeKey;
 // the captured asks. Every asset in the captured market is currently listed.
 const holding = { unit: `${catalog.collections[0].policyId}48656c64`, policyId: catalog.collections[0].policyId, assetName: "48656c64", quantity: "1" };
 let failures = [];
+let releaseVisible = false;
 let policyMode = "captured";
 let largeCatalog = false;
 let activityMode = "captured";
@@ -217,6 +218,49 @@ function browseAssets(rows, query) {
     .sort((a, b) => (sort === "name" ? a.name.localeCompare(b.name) : money(a.priceLovelace, b.priceLovelace)) * sign || a.id.localeCompare(b.id));
 }
 
+/** Realistic protocol facts: a live tip with large slots, a merged JPG Store pair and two disabled venues. */
+function protocolOverview() {
+  const sales = (count, ada) => ({ count, volumeLovelace: String(BigInt(ada) * 1_000_000n) });
+  const liquidity = (listingCount, d1, d7, d30) => ({ listingCount, sales: { "1d": d1, "7d": d7, "30d": d30 } });
+  const none = sales(0, 0);
+  const profile = (id, role, paymentHash, actions) => ({ id, role, paymentHash, actions });
+  const venue = (name, status, actions, profiles, liquidityRow) => ({ venue: name, status, actions, profiles, liquidity: liquidityRow });
+  const observedAt = new Date(Date.now() - 12_000).toISOString();
+  return {
+    generatedAt: new Date().toISOString(),
+    chains: [{
+      chain: "cardano",
+      network: "mainnet",
+      tip: { status: "ok", observedSlot: "163450912", observedAt, stableTargetSlot: "163448752", coveredSlot: "163447000", distanceSlots: "1752", stabilitySlots: 2160 },
+      venues: [
+        venue("aggro", "pending", [], [], liquidity(42, sales(1, 120), sales(6, 900), sales(21, 4200))),
+        venue("jpg-v2", "pending", ["buy", "unlist", "migrate"], [profile("jpg-v2-ask", "ask", "a".repeat(56), ["buy", "unlist", "migrate"])], liquidity(5000, sales(40, 6000), sales(260, 41000), sales(900, 160000))),
+        venue("jpg-v3", "pending", ["buy", "unlist"], [profile("jpg-v3-ask", "ask", "b".repeat(56), ["buy", "unlist"])], liquidity(1200, sales(12, 900), sales(80, 7000), sales(300, 28000))),
+        venue("wayup", "pending", ["buy", "unlist", "acceptOffer"], [profile("wayup-ask", "ask", "c".repeat(56), ["buy", "unlist", "acceptOffer"])], liquidity(310, none, sales(4, 300), sales(18, 1500))),
+        venue("flipr", "pending", ["buy"], [profile("flipr-v2-ask", "ask", "d".repeat(56), ["buy"])], liquidity(20, none, none, sales(2, 90))),
+        venue("jamonbread", "pending", ["buy", "cancelOffer"], [profile("jamonbread-ib", "ask", "e".repeat(56), ["buy"])], liquidity(15, none, sales(1, 40), sales(3, 120))),
+        venue("crashr", "disabled", [], [profile("crashr-ask", "ask", "f".repeat(56), [])], liquidity(0, none, none, none)),
+        venue("tokhun", "disabled", [], [profile("tokhun-ask", "ask", "1".repeat(56), [])], liquidity(0, none, none, none)),
+        venue("cnftio", "pending", ["buy"], [profile("cnftio-v3", "ask", "2".repeat(56), ["buy"])], liquidity(8, none, none, sales(1, 55))),
+        venue("genesishouse", "pending", ["buy"], [profile("genesishouse-v4", "ask", "3".repeat(56), ["buy"])], liquidity(3, none, none, none)),
+        venue("tokenriot", "pending", ["buy"], [profile("tokenriot-market", "market", "4".repeat(56), ["buy"])], liquidity(2, none, none, none)),
+      ],
+    }],
+  };
+}
+
+function fixtureRelease() {
+  const script = (fill, address) => ({ cbor: "", hash: fill.repeat(56), address, language: "PlutusV3" });
+  return {
+    id: "release-2026-11",
+    network: "mainnet",
+    seed: "seed",
+    blueprintSha256: "9".repeat(64),
+    serviceAddress: "addr1service",
+    scripts: { ask: script("7", "addr1ask"), bid: script("8", "addr1bid"), registry: script("6", "addr1registry") },
+  };
+}
+
 function send(res, status, body) {
   res.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" });
   const decorated = mediaEnabled ? mediaResponse(body) : body;
@@ -255,6 +299,10 @@ const server = createServer(async (req, res) => {
       failures = Array.isArray(input.paths) ? input.paths.filter(item => typeof item === "string" && item.startsWith("/")).slice(0, 20) : [];
       return send(res, 200, { paths: failures });
     }
+    if (path === "/__fixture/release" && req.method === "POST") {
+      releaseVisible = (await body(req)).visible === true;
+      return send(res, 200, { visible: releaseVisible });
+    }
     if (path === "/__fixture/browse" && req.method === "POST") {
       largeCatalog = (await body(req)).large === true;
       return send(res, 200, { large: largeCatalog });
@@ -272,7 +320,8 @@ const server = createServer(async (req, res) => {
       return send(res, 200, { enabled: mediaEnabled });
     }
     if (failures.some(prefix => path.startsWith(prefix))) return send(res, 503, { error: "Public API fixture is temporarily unavailable." });
-    if (path === "/config") return send(res, 200, { network: "mainnet", networkMagic: 764824073, storefrontOrigin: "https://aggro.pro", apiOrigin: origin, tradingAvailable: false, release: null });
+    if (path === "/config") return send(res, 200, { network: "mainnet", networkMagic: 764824073, storefrontOrigin: "https://aggro.pro", apiOrigin: origin, tradingAvailable: false, release: releaseVisible ? fixtureRelease() : null });
+    if (path === "/protocol") return send(res, 200, protocolOverview());
     if (path === "/home") return send(res, 200, catalog);
     const sitemapKeys = [...new Set([...catalog.collections.map(row => `collection:${row.policyId}`), ...catalog.listings.filter(nft).map(row => `asset:${row.asset.unit}`)])].sort();
     if (path === "/sitemap/ranges") return send(res, 200, { ranges: ["asset:", "collection:"].flatMap(prefix => {

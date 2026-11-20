@@ -27,7 +27,7 @@ export async function sitemapPage(request: Request): Promise<Response> {
   try {
     const origin = await siteOrigin();
     let paths: string[];
-    if (query.get("static") === "1") paths = ["/", "/collections", "/activity"];
+    if (query.get("static") === "1") paths = ["/", "/collections", "/protocol"];
     else {
       const { entries } = await publicAPI.sitemapPage({ query: { after: query.get("after") ?? "", through: query.get("through") ?? "" }, deadlineMs: 5000 });
       paths = entries.map(({ key }) => {
