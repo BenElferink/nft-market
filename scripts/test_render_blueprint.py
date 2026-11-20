@@ -37,6 +37,10 @@ class BlueprintTest(unittest.TestCase):
                 self.assertEqual(env['UTXORPC_METERING_VERIFIED']['value'], 'false')
                 self.assertIs(env['UTXORPC_URL']['sync'], False)
             self.assertNotIn('AWS_KMS_KEY_ARN', env)
+            if service['dockerCommand'] == '/app/entrypoint api':
+                self.assertEqual(env['NFTCDN_KEY'], {'key': 'NFTCDN_KEY', 'sync': False})
+            else:
+                self.assertNotIn('NFTCDN_KEY', env)
             self.assertNotIn('RENDER_API_KEY', env)
         self.assertEqual([s['type'] for s in services], ['web', 'pserv', 'pserv', 'cron'])
 

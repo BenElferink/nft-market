@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/benelferink/nft-market/backend/internal/nftcdn"
 	"github.com/benelferink/nft-market/backend/registry"
 	"net/url"
 	"os"
@@ -58,6 +59,8 @@ type Config struct {
 	MediaBucket, Listen, ADAUSDOverride                             string
 	RequestTimeout                                                  time.Duration
 	AllowedOrigins                                                  map[string]bool
+	// NFTCDNKey is the nftcdn mainnet HMAC key; empty means the image proxy is off.
+	NFTCDNKey nftcdn.Key
 }
 
 func Load() (Config, error) { return load("") }
@@ -83,6 +86,9 @@ func load(command string) (Config, error) {
 		return c, activationErr
 	}
 	if err := c.loadBrokerMode(command); err != nil {
+		return c, err
+	}
+	if err := c.loadMediaCDN(); err != nil {
 		return c, err
 	}
 	var listenErr error

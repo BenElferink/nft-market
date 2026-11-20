@@ -23,6 +23,7 @@ import (
 	"github.com/benelferink/nft-market/backend/internal/feeauthorizer"
 	"github.com/benelferink/nft-market/backend/internal/indexer"
 	"github.com/benelferink/nft-market/backend/internal/media"
+	"github.com/benelferink/nft-market/backend/internal/nftcdn"
 	"github.com/benelferink/nft-market/backend/internal/provider"
 	"github.com/benelferink/nft-market/backend/internal/store"
 	"github.com/benelferink/nft-market/backend/registry"
@@ -43,6 +44,12 @@ type Server struct {
 	Provider   *provider.Client
 	Media      media.Service
 	IPFS       *media.IPFSProxy
+	// NFTCDN signs upstream image URLs; nil means /ipfs/asset is off (503).
+	NFTCDN *nftcdn.Signer
+	// AssetMedia and AssetGate default to production behaviour.
+	AssetMedia *media.AssetProxy
+	AssetGate  AssetGate
+	assetGate  assetGateCache
 	Config     config.Config
 	Engine     *indexer.Engine
 }
@@ -63,7 +70,12 @@ func (s *Server) Handler() http.Handler {
 	if ipfs == nil {
 		ipfs = &media.IPFSProxy{}
 	}
+	assets := s.AssetMedia
+	if assets == nil {
+		assets = &media.AssetProxy{}
+	}
 	mux.HandleFunc("GET /ipfs/{content...}", s.ipfsDelivery(ipfs))
+	mux.HandleFunc("GET /ipfs/asset/{unit}/{variant}", s.assetImage(assets))
 	mux.HandleFunc("GET /health/live", func(w http.ResponseWriter, r *http.Request) { respond(w, 200, store.Document{"ok": true}) })
 	mux.HandleFunc("GET /health/ready", s.wrap(func(r *http.Request) (any, error) {
 		if err := s.DB.Pool.Ping(r.Context()); err != nil {
@@ -154,11 +166,29 @@ func (s *Server) middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Cache-Control", "no-store")
+		// The edge caches only responses that opt in; JSON never does.
+		w.Header().Set("CDN-Cache-Control", "no-store")
 		w.Header().Set("Referrer-Policy", "no-referrer")
-		if strings.HasPrefix(r.URL.EscapedPath(), "/ipfs/") {
+		origin := r.Header.Get("Origin")
+		if strings.HasPrefix(r.URL.EscapedPath(), assetMediaPrefix) {
+			// Edge-cacheable images carry one constant CORS identity and no
+			// Vary: Origin, so the edge keeps a single copy per URL.
+			if origin != "" && origin != assetMediaOrigin {
+				respond(w, 403, store.Document{"error": "Origin is not allowed."})
+				return
+			}
+			w.Header().Set("Access-Control-Allow-Origin", assetMediaOrigin)
+			if r.Method == "OPTIONS" {
+				w.Header().Set("Access-Control-Allow-Methods", "GET, HEAD, OPTIONS")
+				w.Header().Set("Access-Control-Allow-Headers", "Range, If-None-Match")
+				w.Header().Set("Access-Control-Max-Age", "600")
+				w.WriteHeader(204)
+				return
+			}
+			origin = ""
+		} else if strings.HasPrefix(r.URL.EscapedPath(), "/ipfs/") {
 			w.Header().Set("Vary", "Origin")
 		}
-		origin := r.Header.Get("Origin")
 		if origin != "" {
 			if !s.Config.AllowsOrigin(origin) && !sandboxedIPFSRead(r) {
 				respond(w, 403, store.Document{"error": "Origin is not allowed."})

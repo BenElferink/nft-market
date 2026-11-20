@@ -75,6 +75,59 @@ caches do not store as a complete response.
 Public gateway availability remains best effort. Streaming also consumes the
 API service's bandwidth and resources.
 
+## NFT images through nftcdn: `/ipfs/asset`
+
+`GET|HEAD /ipfs/asset/{unit}/{variant}` serves a catalogued NFT's image from
+[nftcdn.io](https://nftcdn.io/doc) without touching IPFS gateways. The browser
+loads images only from the API; the API fetches from nftcdn server-side. The
+literal `asset` segment takes precedence over the `/ipfs/{content...}` wildcard.
+
+| Variant | Upstream |
+| --- | --- |
+| `thumb256`, `thumb512`, `large` | `/image?size=256`, `512`, `1024` |
+| `original` | `/image` |
+
+GIF assets (a `files[].mime` of `image/gif`, or an image path ending `.gif`)
+serve the three sized variants from `/preview?size=N`; `original` stays on
+`/image`. Any other variant is 404. `unit` must be a valid Cardano unit; CIP-68
+reference tokens (`000643b0`) are 404 because nftcdn serves the user token.
+
+**Gate.** The unit must exist in `catalogue.assets` (`chain='cardano'`) with a
+nonempty `image`. The verdict, positive or negative, is cached in-process
+(50,000 entries, 10 minutes) because the API pool holds two connections. Unknown
+units are 404 without any upstream request, so the route cannot proxy arbitrary
+assets. A catalogue lookup failure is 503.
+
+**Signing.** nftcdn URLs are `https://{CIP-14 fingerprint}.{host}/{path}?{params}tk={token}`,
+where the token is the base64url (unpadded) HMAC-SHA256 over the full URL with
+an empty `tk`, parameters in final order. The host and key follow `NETWORK`:
+mainnet uses `aggro.nftcdn.io` with `NFTCDN_KEY`; preprod uses `preprod.nftcdn.io`
+with nftcdn's published public sample key; preview uses `preview.nftcdn.io`
+unsigned. Mainnet without `NFTCDN_KEY` answers 503 `no-store`. The signed URL,
+the key and the upstream host never appear in a response body, header, log or
+error; transport errors are replaced by a constant error before use.
+
+**Proxy rules.** The stream machinery is shared with `/ipfs/{content}`: per-IP
+admission of 600 requests/minute, 80 admitted and 16 concurrent upstream
+transfers (a separate pool from IPFS), single byte ranges, a 64 MiB cap, bounded
+streaming with truncation abort, and a MIME allowlist (here `image/*` only).
+The upstream request has an 8 second header timeout inside the 25 second request
+deadline, forwards only a validated `Range` and `If-None-Match`, sends no client
+cookie, Referer, Origin or User-Agent, and never follows redirects. A 304 passes
+through with its ETag. Only `Content-Type`, `Content-Length`, `Content-Range`,
+`Accept-Ranges` and a valid `ETag` survive from nftcdn; the API sets its own
+sandbox CSP, `nosniff` and `Referrer-Policy: no-referrer`.
+
+**Status and caching.** nftcdn 404 becomes 404; any other upstream failure,
+timeout or invalid response becomes a generic 502; both are `no-store`. Success
+carries `Cache-Control` and `CDN-Cache-Control: public, max-age=86400`. Every
+other API response now carries `CDN-Cache-Control: no-store`, so only responses
+that opt in can be cached at the edge.
+
+**CORS.** Responses on this prefix carry a constant
+`Access-Control-Allow-Origin: https://aggro.pro` and no `Vary: Origin`, so the
+edge stores one copy per URL. A request with any other `Origin` is 403.
+
 ## Configuration and rollout
 
 Vercel still needs only `NEXT_PUBLIC_API_URL` and `NEXT_PUBLIC_NETWORK`. No Pinata

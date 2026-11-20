@@ -46,7 +46,7 @@ def blueprint(image, credential, database_host):
         if role in ('api', 'broker', 'fee-authorizer', 'backup'):
             env.extend([fixed('AWS_REGION', 'us-east-2'), secret('AWS_ROLE_ARN')])
         if role == 'api':
-            env.extend([fixed('STOREFRONT_ORIGIN', 'https://aggro.pro'), secret('API_ORIGIN'), secret('MEDIA_BUCKET')])
+            env.extend([fixed('STOREFRONT_ORIGIN', 'https://aggro.pro'), secret('API_ORIGIN'), secret('MEDIA_BUCKET'), secret('NFTCDN_KEY')])
         elif role == 'broker':
             env.extend([fixed('BROKER_MODE', 'standby'), fixed('HISTORY_SOURCE', 'adder'), secret('UTXORPC_URL'), secret('UTXORPC_API_KEY'),
                         fixed('UTXORPC_ORIGINAL_CBOR_VERIFIED', 'false'),

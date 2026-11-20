@@ -187,6 +187,23 @@ CLI or dashboard/Blueprint for those resources. Secrets marked `sync: false` are
 at initial creation; later changes require explicit service configuration. Add
 the service secret files before expecting startup to succeed.
 
+### Image CDN key (`NFTCDN_KEY`)
+
+`NFTCDN_KEY` is the mainnet nftcdn HMAC key (base64, 32 bytes) for the API's
+`/ipfs/asset` image route; see [media delivery](media-delivery.md). It is an
+API-only secret (`sync: false` in the Blueprint): the broker, authorizer, backup
+and operator workloads refuse to start if it is set, and the API refuses a
+malformed key or one set with `NETWORK` other than `mainnet`. Leaving it unset
+turns the route off (503). Preprod and preview need no key.
+
+Rotate it without exposing the value in chat, logs or commits:
+
+1. Create a new key in the nftcdn dashboard.
+2. Set `NFTCDN_KEY` on the API service in Render to the new value.
+3. Redeploy the API; confirm a mainnet `/ipfs/asset/{unit}/thumb256` request returns
+   200 `image/*` and that no response carries a nftcdn URL or `tk=`.
+4. Revoke the old key in the nftcdn dashboard.
+
 ## Verify before routing traffic
 
 Verify native baseline identity/grants, mandatory private SQL TLS, exact mTLS

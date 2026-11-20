@@ -20,6 +20,7 @@ import (
 	"github.com/benelferink/nft-market/backend/internal/indexer"
 	"github.com/benelferink/nft-market/backend/internal/loyalty"
 	"github.com/benelferink/nft-market/backend/internal/media"
+	"github.com/benelferink/nft-market/backend/internal/nftcdn"
 	"github.com/benelferink/nft-market/backend/internal/objectstore"
 	"github.com/benelferink/nft-market/backend/internal/provider"
 	"github.com/benelferink/nft-market/backend/internal/queue"
@@ -97,7 +98,7 @@ func runRender(ctx context.Context, command string, c config.Config) (result err
 			return err
 		}
 		defer authorizer.Close()
-		service := &api.Server{DB: db, Provider: p, Config: c, Authorizer: authorizer, Engine: engine, Media: media.Service{DB: db, Origin: c.Public.APIOrigin}}
+		service := &api.Server{DB: db, Provider: p, Config: c, Authorizer: authorizer, Engine: engine, Media: media.Service{DB: db, Origin: c.Public.APIOrigin}, NFTCDN: nftcdn.ForNetwork(c.Public.Network, c.NFTCDNKey)}
 		if c.MediaBucket != "" {
 			objects, closeObjects, err := objectstore.Open(startup, c.MediaBucket, "cardano/")
 			if err != nil {
