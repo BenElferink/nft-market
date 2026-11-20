@@ -73,6 +73,8 @@ jobs:
           git diff --exit-code -- packages/api/src/schema.ts packages/api/src/client.ts backend/registry/releases.json
       - name: No Mesh WASM in the lockfile
         run: node scripts/check-no-mesh.mjs
+      - name: Test nftcdn benchmark tooling
+        run: node --test scripts/nftcdn.test.mjs
       - run: pnpm lint
       - run: pnpm typecheck
       # Go/Aiken-backed *.integration.test.ts files run in the Integration workflow.

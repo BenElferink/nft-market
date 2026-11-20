@@ -119,3 +119,16 @@ sequential direct downloads with discarded bytes. Samples contain an `id` and an
 `original` HTTPS URL. Use returned cache evidence; a fast error is not a successful
 image, and an immediate repeat does not by itself prove a cache hit. Record work
 history and real measurements in Linear.
+
+To compare the `/ipfs` path with nftcdn.io on real catalogue assets, build a sample from
+the public API and run the benchmark; both scripts only issue GET requests.
+`node scripts/nftcdn-sample.mjs /path/to/samples.json` writes public metadata and CIP-14
+fingerprints (add `--policy <id>` to cover missing categories such as CIP-68).
+`NFTCDN_KEY="$(security find-generic-password -s nftcdn-aggro-mainnet -w)" NFTCDN_SUBDOMAIN=aggro node scripts/benchmark-nftcdn.mjs /path/to/samples.json /path/to/results.csv`
+reads the base64 signing key only from the environment, signs URLs in memory and never
+prints or stores keys, `tk` values or signed URLs. `--baseline-only` measures just the
+API path and needs no key. The benchmark and the sampler both cap API requests at 300 per
+minute (at most 8 in flight for the benchmark, 4 for the sampler). The benchmark records
+connection setup per request, shuffles variant order with a printed `--seed`, and reports
+latency with and without setup.
+Keep samples and results outside the repository and record findings in Linear.
