@@ -458,19 +458,36 @@ func TestConsoleRetirementPostStateTamperingFailsVerification(t *testing.T) {
 func TestConsoleRetirementRestoredGroupIsTemporary(t *testing.T) {
 	c := fixture(t)
 	apply(t, c)
-	if created, err := baseline.ProvisionRetiredConsoleGroup(context.Background(), c); err != nil || !created {
-		t.Fatal(created, err)
-	}
-	if created, err := baseline.ProvisionRetiredConsoleGroup(context.Background(), c); err != nil || created {
-		t.Fatal("not idempotent", created, err)
-	}
-	// With the group present again, verification must refuse until it is dropped.
+	// A recreated console group must make verification refuse until dropped.
+	exec(t, c, "CREATE ROLE aggro_render_console NOLOGIN")
 	if err := baseline.VerifyForwardUpgrade(context.Background(), c); err == nil {
 		t.Fatal("recreated console group admitted")
 	}
 	exec(t, c, "DROP ROLE aggro_render_console")
 	if err := baseline.VerifyForwardUpgrade(context.Background(), c); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestProvisionRetiredConsoleGroupIsIdempotentAndRefusesRetired(t *testing.T) {
+	c := fixture(t)
+	// An empty target has neither identity nor receipt table.
+	for _, created := range []bool{true, false} {
+		if got, err := baseline.ProvisionRetiredConsoleGroup(context.Background(), c); err != nil || got != created {
+			t.Fatal(created, got, err)
+		}
+	}
+	exec(t, c, "ALTER ROLE aggro_render_console LOGIN")
+	if _, err := baseline.ProvisionRetiredConsoleGroup(context.Background(), c); err == nil {
+		t.Fatal("unsafe existing group accepted")
+	}
+	exec(t, c, "DROP ROLE aggro_render_console")
+	apply(t, c)
+	_, err := baseline.ProvisionRetiredConsoleGroup(context.Background(), c)
+	wantRefusal(t, err, "already-retired")
+	var exists bool
+	if err := c.QueryRow(context.Background(), "SELECT EXISTS(SELECT FROM pg_roles WHERE rolname='aggro_render_console')").Scan(&exists); err != nil || exists {
+		t.Fatal("retired database regained the group", err)
 	}
 }
 

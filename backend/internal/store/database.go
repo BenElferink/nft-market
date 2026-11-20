@@ -70,9 +70,44 @@ func OpenOwnerOperator(ctx context.Context, c config.Config) (*DB, error) {
 	if c.Runtime.Workload != "operator" || c.DatabaseMaxConnections != 1 {
 		return nil, errors.New("owner operator requires its explicit single-connection workload")
 	}
-	return openPool(ctx, c, verifyOwnerOperator)
+	pc, err := databasePoolConfig(c)
+	if err != nil {
+		return nil, err
+	}
+	return StartOwnerPool(ctx, c, pc, true)
 }
+
+// StartOwnerPool opens the owner pool from a validated pool configuration. With
+// identity=false only the owner and PG18 checks run (empty restore targets).
+func StartOwnerPool(ctx context.Context, c config.Config, pc *pgxpool.Config, identity bool) (*DB, error) {
+	if identity {
+		return startPool(ctx, c, pc, verifyOwnerOperator)
+	}
+	return startPool(ctx, c, pc, verifyOwnerBootstrap)
+}
+
+// OpenOwnerBootstrap is OpenOwnerOperator without the baseline identity check,
+// for the single fixed command that prepares an EMPTY restore target (which has
+// no operations.database_identity yet). It still requires the actual PG18 owner.
+func OpenOwnerBootstrap(ctx context.Context, c config.Config) (*DB, error) {
+	if c.Runtime.Workload != "operator" || c.DatabaseMaxConnections != 1 {
+		return nil, errors.New("owner operator requires its explicit single-connection workload")
+	}
+	pc, err := databasePoolConfig(c)
+	if err != nil {
+		return nil, err
+	}
+	return StartOwnerPool(ctx, c, pc, false)
+}
+
 func verifyOwnerOperator(ctx context.Context, conn *pgx.Conn) error {
+	if err := verifyOwnerBootstrap(ctx, conn); err != nil {
+		return err
+	}
+	return baseline.VerifyIdentity(ctx, conn)
+}
+
+func verifyOwnerBootstrap(ctx context.Context, conn *pgx.Conn) error {
 	var safe bool
 	err := conn.QueryRow(ctx, `SELECT current_user=session_user AND pg_get_userbyid(datdba)=current_user AND current_setting('server_version_num')::integer BETWEEN 180000 AND 189999 FROM pg_database WHERE datname=current_database()`).Scan(&safe)
 	if err != nil || !safe {
@@ -83,7 +118,7 @@ func verifyOwnerOperator(ctx context.Context, conn *pgx.Conn) error {
 			return errors.New("runtime identity cannot act as operator")
 		}
 	}
-	return baseline.VerifyIdentity(ctx, conn)
+	return nil
 }
 
 func openPool(ctx context.Context, c config.Config, verify func(context.Context, *pgx.Conn) error) (*DB, error) {
@@ -91,6 +126,10 @@ func openPool(ctx context.Context, c config.Config, verify func(context.Context,
 	if err != nil {
 		return nil, err
 	}
+	return startPool(ctx, c, pc, verify)
+}
+
+func startPool(ctx context.Context, c config.Config, pc *pgxpool.Config, verify func(context.Context, *pgx.Conn) error) (*DB, error) {
 	startup := c.Runtime.StartupTimeout
 	if startup == 0 {
 		startup = 20 * time.Second

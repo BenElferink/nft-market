@@ -145,7 +145,7 @@ repairs, and never terminates sessions or uses `DROP OWNED`:
 A refusal reports a stable reason code only, never catalog text: for example
 `console-sessions-present`, `inventory-mismatch`, `external-dependency`,
 `external-privileges`, `digest-changed`, `fence-busy`, `receipt-mismatch`,
-`missing-admin-option` (SQLSTATE 42501, usually no ADMIN on the console roles),
+`insufficient-privilege` (SQLSTATE 42501; the likely cause is a missing ADMIN option on the console roles),
 `lock-timeout` and `sqlstate-<code>` for anything else. The operator prints
 `fixed owner upgrade refused: <code>`.
 
@@ -170,7 +170,10 @@ Output fields are `upgrade`, `artifactSHA256`, `applied` or `wouldApply`,
 `/app/entrypoint operator provision-retired-console-group-v1` (no arguments, same
 owner inputs) prepares an older dump restore: it idempotently creates only the
 NOLOGIN NOINHERIT `aggro_render_console` group, refuses an unsafe existing one and
-prints `group`, `created` and `tradingEnabled:false`.
+prints `group`, `created` and `tradingEnabled:false`. It connects with the
+owner and PostgreSQL 18 checks only, so it also works on an empty restore target with
+no baseline identity yet; every other command still requires the identity. It
+refuses with `already-retired` once the retirement receipt exists.
 
 Runtime verification accepts exactly two states: receipts `{recovery}`, or
 `{recovery, console-retirement}` with the console schemas and roles absent and

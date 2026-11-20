@@ -109,7 +109,12 @@ func runOperator(ctx context.Context, c config.Config, args []string) (result er
 	}
 	operation, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
-	db, err := store.OpenOwnerOperator(operation, c)
+	open := store.OpenOwnerOperator
+	if args[0] == "provision-retired-console-group-v1" {
+		// An empty restore target has no baseline identity yet.
+		open = store.OpenOwnerBootstrap
+	}
+	db, err := open(operation, c)
 	if err != nil {
 		return err
 	}

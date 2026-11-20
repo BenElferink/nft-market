@@ -52,7 +52,7 @@ func refusalOf(err error) *Refusal {
 		case pg.Code == "P0001" && artifactCodes[pg.Message]:
 			return &Refusal{pg.Message}
 		case pg.Code == "42501":
-			return &Refusal{"missing-admin-option"}
+			return &Refusal{"insufficient-privilege"}
 		case pg.Code == "55P03":
 			return &Refusal{"lock-timeout"}
 		case pg.Code == "57014":
@@ -118,6 +118,19 @@ func ProvisionRetiredConsoleGroup(ctx context.Context, conn *pgx.Conn) (bool, er
 	}
 	if _, err = tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", lockKey); err != nil {
 		return false, refusalOf(err)
+	}
+	// A retired database must never regain the group; every runtime would refuse.
+	var retired, table bool
+	if err = tx.QueryRow(ctx, `SELECT to_regclass('operations.forward_upgrades') IS NOT NULL`).Scan(&table); err != nil {
+		return false, refusalOf(err)
+	}
+	if table {
+		if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM operations.forward_upgrades WHERE id=$1)`, ConsoleRetirementUpgrade).Scan(&retired); err != nil {
+			return false, refusalOf(err)
+		}
+	}
+	if retired {
+		return false, &Refusal{"already-retired"}
 	}
 	created, err := ensureConsoleGroup(ctx, tx)
 	if err != nil {

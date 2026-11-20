@@ -233,8 +233,8 @@ reference. An older dump still grants the retired console group: create the
 temporary group with the fixed owner command
 `/app/entrypoint operator provision-retired-console-group-v1` (no arguments,
 same owner inputs as the other fixed upgrades; idempotent; it creates only the
-NOLOGIN NOINHERIT `aggro_render_console` group and refuses an unsafe existing
-one), restore (a base-only
+NOLOGIN NOINHERIT `aggro_render_console` group, works on an empty target and refuses
+an unsafe existing group or an already retired database), restore (a base-only
 dump also needs the provider recovery upgrade first), then run
 `operator upgrade-retire-console-v1`, which removes the group again. Verify the
 restored database against the same two-receipt runtime check as a fresh install.

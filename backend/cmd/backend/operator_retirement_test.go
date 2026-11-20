@@ -142,13 +142,9 @@ func TestRetirementCommandsReportFieldsAndStableReasons(t *testing.T) {
 		t.Fatal(err)
 	}
 	expect(decode(again), map[string]any{"upgrade": baseline.ConsoleRetirementUpgrade, "artifactSHA256": sha, "applied": false, "committed": false, "baseIdentity": baseline.Identity, "tradingEnabled": false})
-	// Provisioning the temporary group for an older dump restore is idempotent.
-	for _, created := range []bool{true, false} {
-		doc, err := runFixedUpgrade(ctx, "provision-retired-console-group-v1", owner)
-		if err != nil {
-			t.Fatal(err)
-		}
-		expect(decode(doc), map[string]any{"group": "aggro_render_console", "created": created, "tradingEnabled": false})
+	// A retired database never regains the temporary restore group.
+	if _, err = runFixedUpgrade(ctx, "provision-retired-console-group-v1", owner); err == nil || code(err) != "already-retired" {
+		t.Fatal("retired database accepted the restore group", err)
 	}
 	if _, err = runFixedUpgrade(ctx, "unknown-v1", owner); err == nil {
 		t.Fatal("unknown fixed command accepted")
