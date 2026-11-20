@@ -176,7 +176,12 @@ func TestPostgreSQL18SnapshotBackupAndRestore(t *testing.T) {
 		}
 		return pgDump(ctx, filepath.Join(bin, "pg_dump"), c, snapshot, w, true)
 	}}
+	// The dump streams in chunks: it must not need any writable temp directory.
+	opts.chunkBytes = 16 << 10
+	tmp := os.Getenv("TMPDIR")
+	t.Setenv("TMPDIR", filepath.Join(t.TempDir(), "missing"))
 	result, e := Run(ctx, pool, objects, opts)
+	t.Setenv("TMPDIR", tmp)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -186,6 +191,9 @@ func TestPostgreSQL18SnapshotBackupAndRestore(t *testing.T) {
 	}
 	if len(m.References) != 1 || m.References[0].VersionID != "before+version" || m.References[0].Bucket != "fixture-media" {
 		t.Fatal("object references did not share snapshot")
+	}
+	if len(m.Chunks) < 2 {
+		t.Fatal("streamed dump did not exercise multiple chunks", len(m.Chunks))
 	}
 	again, e := Run(ctx, pool, objects, opts)
 	if e != nil || !again.AlreadyComplete || again.ID != result.ID || dumps != 1 {
@@ -251,8 +259,8 @@ func TestPostgreSQL18SnapshotBackupAndRestore(t *testing.T) {
 	// Failed uploads cannot produce complete receipts or retention proof.
 	_, _ = owner.Exec(ctx, `UPDATE operations.backup_runs SET started_at=started_at-interval '1 day' WHERE id=$1`, result.ID)
 	objects.fail = true
-	if _, e = Run(ctx, pool, objects, opts); e == nil {
-		t.Fatal("upload failure accepted")
+	if _, e = Run(ctx, pool, objects, opts); e == nil || !strings.Contains(e.Error(), "chunk 0 upload failed") {
+		t.Fatal("upload failure accepted or unclassified", e)
 	}
 	objects.fail = false
 	opts.VerifyReference = nil
@@ -261,8 +269,8 @@ func TestPostgreSQL18SnapshotBackupAndRestore(t *testing.T) {
 	}
 	opts.VerifyReference = func(context.Context, objectstore.Locator) error { return nil }
 	opts.MaxBytes = 1
-	if _, e = Run(ctx, pool, objects, opts); e == nil {
-		t.Fatal("oversized dump accepted")
+	if _, e = Run(ctx, pool, objects, opts); e == nil || !strings.Contains(e.Error(), "exceeded the 1 byte output bound") {
+		t.Fatal("oversized dump accepted or unclassified", e)
 	}
 	var complete, failed int
 	if e = owner.QueryRow(ctx, `SELECT count(*) FILTER(WHERE state='complete'),count(*) FILTER(WHERE state='failed') FROM operations.backup_runs`).Scan(&complete, &failed); e != nil || complete != 1 || failed != 3 {
