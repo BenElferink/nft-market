@@ -10,28 +10,36 @@ import (
 func (s *Server) ipfsDelivery(proxy *media.IPFSProxy) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Security-Policy", "sandbox; default-src 'none'")
-		allowed, err := s.allow(r, 600)
-		if err != nil {
-			w.Header().Set("Cache-Control", "no-store")
-			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-			w.WriteHeader(503)
-			if r.Method != "HEAD" {
-				_, _ = w.Write([]byte("Service unavailable\n"))
-			}
-			return
-		}
-		if !allowed {
-			w.Header().Set("Retry-After", "60")
-			w.Header().Set("Cache-Control", "no-store")
-			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-			w.WriteHeader(429)
-			if r.Method != "HEAD" {
-				_, _ = w.Write([]byte("Too many requests\n"))
-			}
+		if !s.admitMedia(w, r) {
 			return
 		}
 		proxy.ServeHTTP(w, r)
 	}
+}
+
+// admitMedia applies the per-IP media admission; it writes the rejection.
+func (s *Server) admitMedia(w http.ResponseWriter, r *http.Request) bool {
+	allowed, err := s.allow(r, 600)
+	if err != nil {
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.WriteHeader(503)
+		if r.Method != "HEAD" {
+			_, _ = w.Write([]byte("Service unavailable\n"))
+		}
+		return false
+	}
+	if !allowed {
+		w.Header().Set("Retry-After", "60")
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.WriteHeader(429)
+		if r.Method != "HEAD" {
+			_, _ = w.Write([]byte("Too many requests\n"))
+		}
+		return false
+	}
+	return true
 }
 
 // Sandboxed IPFS HTML has an opaque origin. Only immutable IPFS reads may

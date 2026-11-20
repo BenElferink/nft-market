@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base32"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
 	"math/big"
@@ -32,9 +33,40 @@ const ipfsSandbox = "sandbox allow-scripts; default-src 'none'; script-src 'unsa
 // Client credentials, hosts, cookies and upstream errors never cross this boundary.
 type IPFSProxy struct {
 	Transport http.RoundTripper
+	admission
+}
+
+// admission bounds concurrent upstream streams: 80 admitted, 16 fetching.
+type admission struct {
 	active    atomic.Int32
 	slotsOnce sync.Once
 	slots     chan struct{}
+}
+
+// enter admits one request or writes the rejection. The release func must run
+// when the response is finished.
+func (a *admission) enter(w http.ResponseWriter, r *http.Request) (release func(), ok bool) {
+	if a.active.Add(1) > 80 {
+		a.active.Add(-1)
+		w.Header().Set("Retry-After", "1")
+		ipfsError(w, r, 429)
+		return nil, false
+	}
+	a.slotsOnce.Do(func() { a.slots = make(chan struct{}, 16) })
+	select {
+	case a.slots <- struct{}{}:
+	case <-r.Context().Done():
+		a.active.Add(-1)
+		ipfsError(w, r, 502)
+		return nil, false
+	}
+	if r.Context().Err() != nil {
+		<-a.slots
+		a.active.Add(-1)
+		ipfsError(w, r, 502)
+		return nil, false
+	}
+	return func() { <-a.slots; a.active.Add(-1) }, true
 }
 
 // ValidIPFSReference validates original encoded paths and optional filenames
@@ -209,25 +241,11 @@ func (p *IPFSProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		ipfsError(w, r, 416)
 		return
 	}
-	if p.active.Add(1) > 80 {
-		p.active.Add(-1)
-		w.Header().Set("Retry-After", "1")
-		ipfsError(w, r, 429)
+	release, admitted := p.enter(w, r)
+	if !admitted {
 		return
 	}
-	defer p.active.Add(-1)
-	p.slotsOnce.Do(func() { p.slots = make(chan struct{}, 16) })
-	select {
-	case p.slots <- struct{}{}:
-		defer func() { <-p.slots }()
-	case <-r.Context().Done():
-		ipfsError(w, r, 502)
-		return
-	}
-	if r.Context().Err() != nil {
-		ipfsError(w, r, 502)
-		return
-	}
+	defer release()
 	content := strings.TrimPrefix(raw, "/ipfs/")
 	if r.URL.RawQuery != "" {
 		content += "?" + r.URL.RawQuery
@@ -239,8 +257,14 @@ func (p *IPFSProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	defer cancel()
 	defer response.Body.Close()
+	streamUpstream(w, r, response, first, mediaType, contentRange, func(h http.Header) { h.Set("Cache-Control", ipfsImmutableCache) })
+}
+
+// streamUpstream commits the validated headers and streams the body, aborting
+// the connection on truncation so clients never cache a short representation.
+func streamUpstream(w http.ResponseWriter, r *http.Request, response *http.Response, first []byte, mediaType, contentRange string, cache func(http.Header)) {
 	w.Header().Set("Content-Type", mediaType)
-	w.Header().Set("Cache-Control", ipfsImmutableCache)
+	cache(w.Header())
 	// Some gateways report zero for HEAD even when GET returns a nonempty
 	// representation. Omit that unproven length rather than cache it as empty.
 	if response.ContentLength >= 0 && (r.Method != http.MethodHead || response.ContentLength > 0) {
@@ -259,18 +283,18 @@ func (p *IPFSProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.Method == "HEAD" {
 		return
 	}
-	if _, err = w.Write(first); err != nil {
+	if _, err := w.Write(first); err != nil {
 		return
 	}
 	remaining := maxIPFSBytes - int64(len(first))
 	if response.ContentLength >= 0 {
 		remaining = response.ContentLength - int64(len(first))
-		if _, err = io.CopyN(w, response.Body, remaining); err != nil {
+		if _, err := io.CopyN(w, response.Body, remaining); err != nil {
 			panic(http.ErrAbortHandler)
 		}
 	} else {
 		// One byte lookahead detects oversized chunked bodies without forwarding it.
-		if _, err = io.Copy(w, io.LimitReader(response.Body, remaining)); err != nil {
+		if _, err := io.Copy(w, io.LimitReader(response.Body, remaining)); err != nil {
 			panic(http.ErrAbortHandler)
 		}
 		var extra [1]byte
@@ -283,49 +307,117 @@ func (p *IPFSProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 // prepare never commits client headers. Failures close the body and context.
 func (p *IPFSProxy) prepare(r *http.Request, requested ipfsRange, content string, timeout time.Duration) (response *http.Response, first []byte, mediaType, contentRange string, cancel context.CancelFunc, err error) {
-	ctx, stop := context.WithTimeout(r.Context(), timeout)
-	cancel = stop
+	got, err := fetchUpstream(r, requested, upstreamSpec{url: publicIPFSUpstream + content, transport: p.Transport, timeout: timeout, allowMIME: allowedIPFSMIME})
+	return got.response, got.first, got.mediaType, got.contentRange, got.cancel, err
+}
+
+// upstreamSpec describes one fixed upstream fetch. The URL may carry a signature
+// and therefore never appears in an error, log or response.
+type upstreamSpec struct {
+	url           string
+	transport     http.RoundTripper
+	timeout       time.Duration // whole fetch, including the first body chunk
+	headerTimeout time.Duration // zero means none
+	allowMIME     func(string) bool
+	userAgent     string
+	ifNoneMatch   string // a validated ETag; enables passing a 304 through
+
+	distinguishNotFound bool
+}
+
+type upstreamResult struct {
+	response            *http.Response
+	first               []byte
+	mediaType           string
+	contentRange        string
+	cancel              context.CancelFunc
+	notModified         bool
+	upstreamStatus      int
+	upstreamFailureKind string
+}
+
+var errUpstreamNotFound = errors.New("upstream asset not found")
+var errUpstreamUnavailable = errors.New("upstream delivery unavailable")
+var errUpstreamTimeout = fmt.Errorf("upstream delivery timed out: %w", context.DeadlineExceeded)
+
+func fetchUpstream(r *http.Request, requested ipfsRange, spec upstreamSpec) (res upstreamResult, err error) {
+	whole, stopWhole := context.WithTimeout(r.Context(), spec.timeout)
+	ctx, stopRequest := context.WithCancel(whole)
+	res.cancel = func() { stopRequest(); stopWhole() }
 	defer func() {
 		if err != nil {
-			if response != nil && response.Body != nil {
-				response.Body.Close()
+			if res.response != nil && res.response.Body != nil {
+				res.response.Body.Close()
 			}
-			stop()
+			res.cancel()
 		}
 	}()
-	upstream, e := http.NewRequestWithContext(ctx, r.Method, publicIPFSUpstream+content, nil)
+	upstream, e := http.NewRequestWithContext(ctx, r.Method, spec.url, nil)
 	if e != nil {
-		err = e
+		err = errUpstreamUnavailable
+		res.upstreamFailureKind = "request"
 		return
 	}
 	upstream.Header.Set("Accept-Encoding", "identity")
+	if spec.userAgent != "" {
+		upstream.Header.Set("User-Agent", spec.userAgent)
+	}
 	if value := r.Header.Get("Range"); value != "" {
 		upstream.Header.Set("Range", value)
 	}
-	transport := p.Transport
+	if spec.ifNoneMatch != "" {
+		upstream.Header.Set("If-None-Match", spec.ifNoneMatch)
+	}
+	transport := spec.transport
 	if transport == nil {
 		transport = http.DefaultTransport
 	}
 	client := http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	response, err = client.Do(upstream)
-	if err != nil {
+	var headerTimer *time.Timer
+	if spec.headerTimeout > 0 {
+		headerTimer = time.AfterFunc(spec.headerTimeout, stopRequest)
+	}
+	res.response, e = client.Do(upstream)
+	if headerTimer != nil {
+		headerTimer.Stop()
+	}
+	if e != nil {
+		// *url.Error embeds the full request URL, and nested errors can embed
+		// the upstream host. Keep only a coarse, constant classification.
+		res.response = nil
+		err = errUpstreamUnavailable
+		res.upstreamFailureKind = "network"
+		if ctx.Err() != nil && r.Context().Err() == nil {
+			err = errUpstreamTimeout
+			res.upstreamFailureKind = "timeout"
+		}
 		return
 	}
-	bad := func() { err = fmt.Errorf("IPFS delivery unavailable") }
+	response := res.response
+	bad := func(kind string) { err = errUpstreamUnavailable; res.upstreamFailureKind = kind }
+	res.upstreamStatus = response.StatusCode
+	if response.StatusCode == http.StatusNotModified && spec.ifNoneMatch != "" {
+		res.notModified = true
+		return
+	}
+	if response.StatusCode == http.StatusNotFound && spec.distinguishNotFound {
+		err = errUpstreamNotFound
+		return
+	}
 	if response.StatusCode != 200 && response.StatusCode != 206 {
-		bad()
+		bad("status")
 		return
 	}
-	mediaType, _, err = mime.ParseMediaType(response.Header.Get("Content-Type"))
-	if err != nil || !allowedIPFSMIME(mediaType) || response.ContentLength > maxIPFSBytes || response.ContentLength < -1 || (response.Header.Get("Content-Encoding") != "" && response.Header.Get("Content-Encoding") != "identity") {
-		bad()
+	res.mediaType, _, e = mime.ParseMediaType(response.Header.Get("Content-Type"))
+	if e != nil || !spec.allowMIME(res.mediaType) || response.ContentLength > maxIPFSBytes || response.ContentLength < -1 || (response.Header.Get("Content-Encoding") != "" && response.Header.Get("Content-Encoding") != "identity") {
+		bad("content")
 		return
 	}
 	if response.StatusCode == 206 {
-		contentRange = response.Header.Get("Content-Range")
+		res.contentRange = response.Header.Get("Content-Range")
 		var start, end, total int64
-		if r.Header.Get("Range") == "" || !validContentRange(contentRange, &start, &end, &total) || response.ContentLength != end-start+1 {
-			bad()
+		if r.Header.Get("Range") == "" || !validContentRange(res.contentRange, &start, &end, &total) || response.ContentLength != end-start+1 {
+			bad("range")
 			return
 		}
 		expectedStart, expectedEnd := requested.start, requested.end
@@ -336,11 +428,11 @@ func (p *IPFSProxy) prepare(r *http.Request, requested ipfsRange, content string
 			expectedEnd = total - 1
 		}
 		if start != expectedStart || end != expectedEnd {
-			bad()
+			bad("range")
 			return
 		}
 	} else if response.Header.Get("Content-Range") != "" {
-		bad()
+		bad("range")
 		return
 	}
 	if r.Method != "HEAD" {
@@ -348,15 +440,18 @@ func (p *IPFSProxy) prepare(r *http.Request, requested ipfsRange, content string
 		if response.ContentLength >= 0 {
 			size = min(size, response.ContentLength)
 		}
-		first = make([]byte, size)
+		res.first = make([]byte, size)
 		var n int
-		n, err = io.ReadFull(response.Body, first)
-		first = first[:n]
-		if response.ContentLength < 0 && (err == io.ErrUnexpectedEOF || err == io.EOF) {
-			err = nil
+		n, e = io.ReadFull(response.Body, res.first)
+		res.first = res.first[:n]
+		if response.ContentLength < 0 && (e == io.ErrUnexpectedEOF || e == io.EOF) {
+			e = nil
 		}
-		if err == nil && len(first) == 0 {
-			bad()
+		if e != nil {
+			err = errUpstreamUnavailable
+			res.upstreamFailureKind = "body"
+		} else if len(res.first) == 0 {
+			bad("empty")
 		}
 	}
 	return

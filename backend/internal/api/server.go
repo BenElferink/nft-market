@@ -23,9 +23,11 @@ import (
 	"github.com/benelferink/nft-market/backend/internal/feeauthorizer"
 	"github.com/benelferink/nft-market/backend/internal/indexer"
 	"github.com/benelferink/nft-market/backend/internal/media"
+	"github.com/benelferink/nft-market/backend/internal/nftcdn"
 	"github.com/benelferink/nft-market/backend/internal/provider"
 	"github.com/benelferink/nft-market/backend/internal/store"
 	"github.com/benelferink/nft-market/backend/registry"
+	"golang.org/x/sync/singleflight"
 )
 
 type Server struct {
@@ -43,8 +45,18 @@ type Server struct {
 	Provider   *provider.Client
 	Media      media.Service
 	IPFS       *media.IPFSProxy
-	Config     config.Config
-	Engine     *indexer.Engine
+	// NFTCDN signs upstream image URLs; nil means /ipfs/asset is off (503).
+	NFTCDN *nftcdn.Signer
+	// AssetMedia and AssetGate default to production behaviour.
+	AssetMedia *media.AssetProxy
+	AssetGate  AssetGate
+	assetGate  assetGateCache
+	// assetFlight coalesces cold lookups; assetSem allows one database lookup at a time.
+	assetFlight  singleflight.Group
+	assetSem     chan struct{}
+	assetSemOnce sync.Once
+	Config       config.Config
+	Engine       *indexer.Engine
 }
 type publicError struct {
 	Status  int
@@ -63,7 +75,12 @@ func (s *Server) Handler() http.Handler {
 	if ipfs == nil {
 		ipfs = &media.IPFSProxy{}
 	}
+	assets := s.AssetMedia
+	if assets == nil {
+		assets = &media.AssetProxy{}
+	}
 	mux.HandleFunc("GET /ipfs/{content...}", s.ipfsDelivery(ipfs))
+	mux.HandleFunc("GET /ipfs/asset/{unit}/{variant}", s.assetImage(assets))
 	mux.HandleFunc("GET /health/live", func(w http.ResponseWriter, r *http.Request) { respond(w, 200, store.Document{"ok": true}) })
 	mux.HandleFunc("GET /health/ready", s.wrap(func(r *http.Request) (any, error) {
 		if err := s.DB.Pool.Ping(r.Context()); err != nil {
@@ -155,10 +172,28 @@ func (s *Server) middleware(next http.Handler) http.Handler {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Referrer-Policy", "no-referrer")
-		if strings.HasPrefix(r.URL.EscapedPath(), "/ipfs/") {
+		origin := r.Header.Get("Origin")
+		if strings.HasPrefix(r.URL.Path, assetMediaPrefix) {
+			// Decided on the decoded path: the mux matches decoded segments, so
+			// /ipfs/%61sset/... reaches the asset handler too.
+			// Edge-cacheable images carry one constant CORS identity and no
+			// Vary: Origin, so the edge keeps a single copy per URL.
+			if origin != "" && origin != assetMediaOrigin {
+				respond(w, 403, store.Document{"error": "Origin is not allowed."})
+				return
+			}
+			w.Header().Set("Access-Control-Allow-Origin", assetMediaOrigin)
+			if r.Method == "OPTIONS" {
+				w.Header().Set("Access-Control-Allow-Methods", "GET, HEAD, OPTIONS")
+				w.Header().Set("Access-Control-Allow-Headers", "Range, If-None-Match")
+				w.Header().Set("Access-Control-Max-Age", "600")
+				w.WriteHeader(204)
+				return
+			}
+			origin = ""
+		} else if strings.HasPrefix(r.URL.EscapedPath(), "/ipfs/") {
 			w.Header().Set("Vary", "Origin")
 		}
-		origin := r.Header.Get("Origin")
 		if origin != "" {
 			if !s.Config.AllowsOrigin(origin) && !sandboxedIPFSRead(r) {
 				respond(w, 403, store.Document{"error": "Origin is not allowed."})

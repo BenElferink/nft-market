@@ -72,6 +72,9 @@ func (c Config) validateRenderWorkload(command string) error {
 	if command != "fee-authorizer" && (os.Getenv("AWS_KMS_KEY_ARN") != "" || os.Getenv("FEE_AUTHORIZER_KMS_KEY_VERSION") != "") {
 		return errors.New("signing key configuration belongs only to the private authorizer")
 	}
+	if command != "api" && os.Getenv("NFTCDN_KEY") != "" {
+		return errors.New("image CDN key belongs only to the public API")
+	}
 	if command == "api" || command == "broker" || command == "fee-authorizer" {
 		if os.Getenv("PORT") == "" {
 			return errors.New("Render HTTP workload requires PORT")
