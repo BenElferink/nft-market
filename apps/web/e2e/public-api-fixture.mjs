@@ -319,6 +319,13 @@ const server = createServer(async (req, res) => {
       mediaInteractiveIpfs = mediaEnabled && input.interactiveIpfs === true;
       return send(res, 200, { enabled: mediaEnabled });
     }
+    const assetMedia = path.match(/^\/ipfs\/asset\/([0-9a-f]+)\/(thumb256|thumb512|large|original)$/);
+    if (assetMedia) {
+      // Mirrors the API route: catalogued image units serve bytes, everything else is a no-store 404.
+      if (!mediaEnabled || assetMedia[1] !== mediaUnit) { res.writeHead(404, { "cache-control": "no-store", "access-control-allow-origin": "https://aggro.pro" }); return res.end(); }
+      res.writeHead(200, { "content-type": "image/svg+xml", "cache-control": "public, max-age=60", "access-control-allow-origin": "https://aggro.pro" });
+      return res.end(`<svg xmlns="http://www.w3.org/2000/svg" width="384" height="384"><rect width="384" height="384" fill="#7c3aed"/><text x="12" y="40" fill="#fff">${assetMedia[2]}</text></svg>`);
+    }
     if (failures.some(prefix => path.startsWith(prefix))) return send(res, 503, { error: "Public API fixture is temporarily unavailable." });
     if (path === "/config") return send(res, 200, { network: "mainnet", networkMagic: 764824073, storefrontOrigin: "https://aggro.pro", apiOrigin: origin, tradingAvailable: false, release: releaseVisible ? fixtureRelease() : null });
     if (path === "/protocol") return send(res, 200, protocolOverview());

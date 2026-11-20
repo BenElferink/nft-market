@@ -50,3 +50,14 @@ describe("AssetMediaGallery", () => {
     expect(thumbs[0]).toHaveClass("ring-border");
   });
 });
+
+describe("AssetMediaGallery asset route", () => {
+  it("uses the large asset route for the catalogue image only", () => {
+    const cid = "QmSRFNTxHizrcoXuNb2oKbkSgKpt6npXw8PN7WEh6hLSbQ";
+    const { container } = render(<AssetMediaGallery listing={{ ...listing, image: `ipfs://${cid}/one.png`, files: [{ src: `ipfs://${cid}/two.png`, mime: "image/png", name: "Alternate" }] }} />);
+    const hero = () => container.querySelector('[data-testid="asset-media"] img')!;
+    expect(hero().getAttribute("src")).toMatch(new RegExp(`/ipfs/asset/${listing.asset.unit}/large$`));
+    fireEvent.click(screen.getAllByTestId("asset-media-thumb")[1]!);
+    expect(hero().getAttribute("src")).toMatch(new RegExp(`/ipfs/${cid}/two.png$`));
+  });
+});

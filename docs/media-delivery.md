@@ -23,6 +23,26 @@ keyboard-usable Retry media and Open original actions; retry repeats the same
 API URL. Cards and thumbnails contain no nested controls. Source changes and
 retries isolate late events. Failed stock artwork hides without another retry.
 
+Catalogued NFT images (home, collection, wallet and desk cards, activity rows and
+the asset gallery) load from the API asset route, never from a provider URL:
+`GET {API}/ipfs/asset/{unit}/{variant}`, built by `apiMediaUrl` in
+`apps/web/src/lib/api-media.ts` from `NEXT_PUBLIC_API_URL`. Cards use
+`thumb256` as `src` with `thumb256 256w, thumb512 512w` as `srcset` and the
+layout's `sizes`; activity rows use `thumb256`; the asset detail view uses
+`large`, and Open original links to `original`. Animated GIF previews come from
+the API. The route is used only for image media with a unit; HTML, audio, video
+and files, collection logos and banners, owner `/media/{id}` uploads, `data:` URIs
+and anything without a unit keep their existing paths. Asset OG and Twitter
+metadata point at the absolute `thumb512` URL. Elements never set `crossorigin`
+(foreign-origin requests are rejected with 403).
+
+A failed card image goes straight to stock art: no retry and no second path.
+Detail Retry repeats the same `large` URL, then stock art returns. The storefront
+never sees signed nftcdn URLs, and `next.config.ts` fails the build or dev server
+(`apps/web/env-guard.mjs`) if any variable name matches `NFTCDN` or
+`NEXT_PUBLIC_*(KEY|TOKEN|SECRET)`. Vercel preview deployments still load images:
+the API admits plain `<img>` loads that carry no `Origin` header.
+
 Audio/video use one API URL, native metadata preload and explicit retry after a
 terminal error. Non-image thumbnails remain stock previews with a type badge.
 HTML uses a sandboxed iframe; files and models expose a single API file link.
@@ -147,9 +167,17 @@ The fixed NFT preview-origin policy is described in [Render operations](render-r
 Deploy the public-only API image and remove `PINATA_GATEWAY_TOKEN` from
 `public/backend-api` as part of a reviewed API-only rollout for an existing cluster.
 The general Secret loader can roll other workloads. Preserve contract release,
-trading state, indexers and database. No storefront rollout, schema migration or
-new infrastructure is required for the API upstream change; shared URL defaults
-are included in the next storefront build.
+trading state, indexers and database.
+
+**Storefront image rollout order (`/ipfs/asset`).** The storefront has no switch
+back to the old image path. Before promoting a storefront build that loads NFT
+images from `/ipfs/asset`, deploy the API image that contains the route, set
+`NFTCDN_KEY` on the API service only, and verify in production that
+`GET {API}/ipfs/asset/{catalogued unit}/thumb256` returns 200 `image/webp`.
+If the route answers 503 (key missing, gate lookup failing), every catalogued
+card, activity row and detail hero shows stock art until the API is fixed.
+Shells that export `NFTCDN_KEY` for `scripts/benchmark-nftcdn.mjs` will also
+trip the storefront env guard, so unset it before running web builds.
 
 ## Verification
 

@@ -34,6 +34,7 @@ export function SaleTile({ sale, rank }: { sale: Sale; rank?: number }) {
     title={sale.name || "Unnamed asset"}
     mediaSeed={sale.asset.unit}
     image={sale.image}
+    unit={sale.asset.unit}
     sizes="(max-width: 639px) 50vw, 280px"
     badge={<ActivityKindBadge kind="sale" size="s" />}
     cornerBadge={rank !== undefined ? <Badge size="s" variant="accent" className="tabular">#{rank}</Badge> : undefined}
@@ -63,7 +64,7 @@ function SaleListRow({
         {rank}
       </span>
       <span className="relative h-10 w-10 shrink-0 overflow-hidden rounded-lg">
-        <NftMedia seed={sale.asset.unit} name={sale.name} image={sale.image} sizes="40px" compact />
+        <NftMedia seed={sale.asset.unit} name={sale.name} image={sale.image} unit={sale.asset.unit} sizes="40px" compact />
       </span>
       <span className="min-w-0 flex-1">
         <span data-testid="sale-row-title" className="block min-w-0 truncate text-sm font-medium">

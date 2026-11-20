@@ -9,6 +9,8 @@ export function AssetMediaGallery({ listing }: { listing: Listing }) {
   const files = listingFiles(listing);
   const [index, setIndex] = useState(0);
   const active = files[Math.min(index, Math.max(files.length - 1, 0))];
+  // The asset route serves the catalogue image only, never alternate files.
+  const unitFor = (src?: string) => (src === listing.image ? listing.asset.unit : undefined);
 
   return (
     <div className="min-w-0 w-full space-y-3" data-testid="asset-media-gallery">
@@ -19,6 +21,7 @@ export function AssetMediaGallery({ listing }: { listing: Listing }) {
               seed={listing.asset.unit}
               name={active.name ?? listing.name}
               image={active.src}
+              unit={unitFor(active.src)}
               sizes="(max-width: 767px) 100vw, 50vw"
               priority
               mime={active.mime}
@@ -26,7 +29,7 @@ export function AssetMediaGallery({ listing }: { listing: Listing }) {
               controls
             />
           ) : (
-            <NftMedia seed={listing.asset.unit} name={listing.name} image={listing.image} sizes="(max-width: 767px) 100vw, 50vw" priority fit="contain" controls />
+            <NftMedia seed={listing.asset.unit} name={listing.name} image={listing.image} unit={listing.asset.unit} sizes="(max-width: 767px) 100vw, 50vw" priority fit="contain" controls />
           )}
         </MediaWell>
       </div>
@@ -51,6 +54,7 @@ export function AssetMediaGallery({ listing }: { listing: Listing }) {
                     seed={listing.asset.unit}
                     name={file.name ?? listing.name}
                     image={file.src}
+                    unit={unitFor(file.src)}
                     sizes="64px"
                     mime={file.mime}
                     fit="cover"
