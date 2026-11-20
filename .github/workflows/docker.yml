@@ -3,7 +3,6 @@ name: Docker images
 on:
   pull_request:
     paths:
-      - apps/console/**
       - patches/**
       - package.json
       - pnpm-lock.yaml
@@ -16,7 +15,6 @@ on:
   push:
     branches: [main]
     paths:
-      - apps/console/**
       - patches/**
       - package.json
       - pnpm-lock.yaml
@@ -38,8 +36,8 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}${{ github.event_name == 'workflow_dispatch' && format('-{0}', github.run_id) || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
 
-# Compile-only: one immutable image contains backend, isolated Adder executable,
-# console assets and the independent database backup helper. Nothing is pushed.
+# Compile-only: one immutable image contains backend, isolated Adder executable
+# and the independent database backup helper. Nothing is pushed.
 jobs:
   build:
     name: Build service images (linux/amd64 + linux/arm64)

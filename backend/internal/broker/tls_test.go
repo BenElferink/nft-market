@@ -98,7 +98,7 @@ func TestPrivateBrokerTLSClientAndRedirectRefusal(t *testing.T) {
 	if f.calls != 1 {
 		t.Fatal("provider not reached", f.calls)
 	}
-	wrong := start(serviceauth.Console, (&Server{Provider: f}).Handler())
+	wrong := start(serviceauth.Authorizer, (&Server{Provider: f}).Handler())
 	bad, e := NewClient(wrong.URL, api)
 	if e != nil {
 		t.Fatal(e)
@@ -118,7 +118,7 @@ func TestPrivateBrokerTLSClientAndRedirectRefusal(t *testing.T) {
 	if _, e = moved.Protocol(context.Background()); e == nil || f.calls != 1 {
 		t.Fatal("redirect followed", e)
 	}
-	for _, role := range []serviceauth.Role{serviceauth.Console, serviceauth.Broker} {
+	for _, role := range []serviceauth.Role{serviceauth.Broker} {
 		if _, e = NewClient(server.URL, credentials(role)); e == nil {
 			t.Fatal("client role accepted", role)
 		}

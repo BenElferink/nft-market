@@ -55,8 +55,6 @@ def blueprint(image, credential, database_host):
                         secret('KUPO_URL'), secret('KUPO_API_KEY'),
                         fixed('EVIDENCE_ARCHIVE_ENABLED', 'true'), fixed('EVIDENCE_ARCHIVE_EVICTION_ENABLED', 'false'),
                         secret('EVIDENCE_ARCHIVE_BUCKET'), fixed('EVIDENCE_ARCHIVE_PREFIX', 'evidence/')])
-        elif role == 'admin':
-            env.extend([secret('CONSOLE_ORIGIN'), secret('CONSOLE_PASSWORD_HASH')])
         elif role == 'backup':
             result['schedule'] = '0 3 * * *'
             env.extend([secret('BACKUP_BUCKET'), fixed('BACKUP_PREFIX', 'database/'),
@@ -67,7 +65,6 @@ def blueprint(image, credential, database_host):
         service('api', 'nft-market-api', 'web', 'starter', 2),
         service('broker', 'nft-market-broker', 'pserv', 'standard', 4),
         service('fee-authorizer', 'nft-market-authorizer', 'pserv', 'starter', 2),
-        service('admin', 'nft-market-console', 'web', 'starter', 2),
         service('backup', 'nft-market-backup', 'cron', 'starter', 1),
     ]}
 

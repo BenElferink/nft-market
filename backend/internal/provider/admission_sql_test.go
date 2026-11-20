@@ -278,9 +278,9 @@ func TestFailedReleaseAutomaticallyRecoversAfterBackoff(t *testing.T) {
 		t.Fatal("lost SQL release did not recover after persisted backoff", e)
 	}
 	defer next.Close()
-	metrics, e := db.ProviderSessionRecoveryMetrics(context.Background())
-	if e != nil || len(metrics) != 1 || store.Number(metrics[0], "openEpisodes") != 0 || store.Number(metrics[0], "resolved") != 1 {
-		t.Fatal("recovered release failure not visible", metrics, e)
+	var open, resolved int
+	if e = db.Pool.QueryRow(context.Background(), `SELECT count(*) FILTER (WHERE resolved_at IS NULL),count(*) FILTER (WHERE resolved_at IS NOT NULL) FROM provider_session_recovery_episodes`).Scan(&open, &resolved); e != nil || open != 0 || resolved != 1 {
+		t.Fatal("recovered release failure not visible", open, resolved, e)
 	}
 }
 func TestUnconfirmedTransportCloseDoesNotReleaseSQLLease(t *testing.T) {

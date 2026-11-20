@@ -13,7 +13,7 @@ its guides in `apps/web/node_modules/next/dist/docs/`.
   Database, provider and signing credentials remain in their backend roles.
   The canonical storefront origin is versioned in `apps/web/src/lib/site.ts`.
 - The Render runtime defines the public API, private broker/indexing runtime,
-  private fee authorizer, operator console and backup cron from the shared image.
+  private fee authorizer and backup cron from the shared image.
   PostgreSQL owns durable state; scoped AWS services provide KMS and S3.
   Follow [Render runtime operations](render-runtime.md), the
   [database baseline](render-database-baseline.md),
@@ -114,7 +114,6 @@ Common commands from the repository root:
 | Browser/Go and release integration | `pnpm test:integration` (requires Go and Aiken) |
 | Contracts and browser compatibility | `pnpm contracts:check`, `pnpm contracts:parity`; rebuild and inspect blueprint drift for contract changes |
 | Backend | `go -C backend test -race ./...` |
-| Operator console | `pnpm --filter @aggro/console lint`, `pnpm --filter @aggro/console typecheck`, `pnpm --filter @aggro/console test`, `pnpm --filter @aggro/console build` |
 | Browser fixtures | `pnpm test:e2e`; `PLAYWRIGHT_PUBLIC_RUNTIME=production pnpm test:e2e` uses the production runtime |
 | Real Go API browser fixtures | `pnpm test:e2e:go` with its guarded local database fixture |
 

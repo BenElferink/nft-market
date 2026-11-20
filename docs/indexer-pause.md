@@ -2,8 +2,7 @@
 
 The Render broker owns chain ingestion and market projection. Suspending that
 service also makes private provider reads unavailable; the public API retains
-only behavior that its committed SQL state can safely serve. The console has no
-cloud suspension or replica-control endpoint.
+only behavior that its committed SQL state can safely serve.
 
 Use a separately authorized, exact-service Render operation to stop or resume
 that broker. Verify termination and provider-session recovery independently;

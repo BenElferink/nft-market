@@ -33,7 +33,7 @@ rename a required check without verifying the repository's branch policy.
 
 ## Source-only Vercel delivery
 
-The native `Vercel` status remains required. A backend or standalone console
+The native `Vercel` status remains required. A backend
 change may use the declared source-only branch policy in
 `scripts/vercel-source-only.mjs`. Its ignored-build command first runs the
 focused Node policy tests, then verifies a frozen fingerprint of the complete
@@ -42,8 +42,7 @@ those tests before admission and dependency installation, so failed policy tests
 cannot fall through into an application build.
 The fingerprint covers cumulative changes, shared packages, root configuration,
 registry/cache contracts and unknown paths; it does not rely on the previous
-commit or shallow checkout history. Exclusions are `apps/console/**`, its
-`backend/console.openapi.json` contract, `docs/**`, `deploy/**`, backend Go files,
+commit or shallow checkout history. Exclusions are `docs/**`, `deploy/**`, backend Go files,
 historical flat `backend/migrations/*.sql` paths and the policy helper/test
 themselves. That historical exclusion preserves the frozen tree fingerprint;
 the removed migration runtime is not supported. New `backend/baseline` SQL stays
@@ -81,7 +80,7 @@ storefront changes must use that preview workflow instead.
 
 Read back the current-head native Vercel status and required-check source before
 merging. An ignored-build success means the declared storefront inputs are
-unchanged; it does not prove backend/console tests or application deployment.
+unchanged; it does not prove backend tests or application deployment.
 Those checks and review remain required for their affected scope. A canceled
 Vercel record can retain a generated URL and terminal timestamps without a READY
 application; verify its actual state and publication metadata separately.
@@ -98,7 +97,7 @@ bounds remain unchanged.
 The new job installs matching PG18 dump/restore clients and creates separate
 loopback `aggro_baseline_ci`, `aggro_backup_ci` and `aggro_object_ci` databases.
 It runs the baseline's actual restricted-login callers, non-superuser owner
-checks, console/broker observations, real snapshot dump/restore, immutable object,
+checks, real snapshot dump/restore, immutable object,
 archive/media and guarded API flows. The job sets each required test database
 variable explicitly so these checks cannot silently skip. Role-changing suites
 run sequentially. The isolated Adder and Dingo compatibility graphs remain
@@ -113,9 +112,9 @@ and [backup qualification](render-backups.md). Ordinary package fixtures use `TE
 `aggro_go_ci` database and install that same fresh baseline.
 
 `docker.yml` builds the single `render-runtime` target for `linux/amd64` and
-`linux/arm64`, including Go commands, the isolated Adder bridge, console assets
+`linux/arm64`, including Go commands, the isolated Adder bridge
 and PG18 backup clients. It does not push an image. Explicit publication uses a
-private Docker Hub repository; all four continuous Render roles and the backup
+private Docker Hub repository; all three continuous Render roles and the backup
 cron consume the same reviewed immutable digest. `deploy-tools.yml` runs Render Blueprint boundary tests, entrypoint shell syntax
 and qualification-helper compilation.
 
@@ -158,16 +157,6 @@ runs refresh compiler output without publishing a new cache for every source
 commit. Within one day, changed source still recompiles through Go's own content
 validation. A successful cache hit is not proof that all required compiler output
 was present. Check cache logs and actual compile times before claiming savings.
-
-## Operator console
-
-`console.yml` independently checks console API generation, TypeScript, unit tests
-and the production Vite assets. Its separate browser job runs the console
-against the real Go handlers and an isolated PostgreSQL 18 `aggro_console_ci` database. Console source and workspace dependency changes
-also select the shared `render-runtime` Docker build. The backend race
-job covers console Go packages on the fresh baseline; the restricted PG18 job
-separately exercises restricted console sessions and broker SQL observations.
-Publication and native Render console verification remain explicit release stages.
 
 ## Browser verification
 

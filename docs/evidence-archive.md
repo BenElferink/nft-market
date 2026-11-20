@@ -83,7 +83,7 @@ transaction. A different preimage fails closed. This preserves dormant wake and
 signed-resync behavior during an object-store outage.
 
 The metadata projector's direct SQL datum lookup concerns unspent reference
-outputs; those are held hot. Queue/console availability predicates retain the
+outputs; those are held hot. Queue availability predicates retain the
 source-cache row and its locator link when bytes go cold. They do not establish
 that a corrupt or missing archive is usable. The datum reader propagates archive
 failure rather than hiding it with remote-provider fallback.

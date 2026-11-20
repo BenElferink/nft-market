@@ -11,7 +11,6 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/service/kms"
 	"github.com/benelferink/nft-market/backend/baseline"
-	"github.com/benelferink/nft-market/backend/internal/admin"
 	"github.com/benelferink/nft-market/backend/internal/api"
 	"github.com/benelferink/nft-market/backend/internal/awsidentity"
 	"github.com/benelferink/nft-market/backend/internal/broker"
@@ -167,9 +166,9 @@ func renderPrivateHTTP(address string, handler http.Handler, credentials service
 
 func runRenderBroker(ctx, startup context.Context, db *store.DB, c config.Config) (result error) {
 	// Standby returns before constructing any provider, source, archive or AWS
-	// client. The existing restricted pool is used only for SQL observations.
+	// client.
 	if c.BrokerMode == config.BrokerStandby {
-		return runRenderStandbyBroker(ctx, db, c)
+		return runRenderStandbyBroker(ctx, c)
 	}
 	if c.BrokerMode == config.BrokerRequests {
 		return runRenderRequestBroker(ctx, db, c)
@@ -219,19 +218,6 @@ func runRenderBroker(ctx, startup context.Context, db *store.DB, c config.Config
 		chain.Evidence, market.Evidence = archive, archive
 		chain.ArchiveMaintenance = archive.RunArchiveOnce
 	}
-	observerConfig := c
-	observerConfig.DatabaseMaxConnections = 1
-	observer, err := store.Open(startup, observerConfig)
-	if err != nil {
-		return err
-	}
-	defer func() {
-		if !errors.Is(result, indexer.ErrWorkerDrainTimeout) {
-			closeCtx, cancel := context.WithTimeout(context.Background(), time.Second)
-			defer cancel()
-			result = errors.Join(result, observer.CloseContext(closeCtx))
-		}
-	}()
 	credentials := renderCredentials(serviceauth.Broker)
 	handler := (&broker.Server{Provider: requestProvider, Activation: c.Activation, Network: c.Public.Network}).Handler()
 	server, err := renderPrivateHTTP(c.Listen, handler, credentials)
@@ -242,14 +228,13 @@ func runRenderBroker(ctx, startup context.Context, db *store.DB, c config.Config
 		func(ctx context.Context) error {
 			return indexer.RunContinuousWithDrain(ctx, chain, market, 30*time.Second)
 		},
-		func(ctx context.Context) error { return admin.RunSQLCollector(ctx, observer) },
 		func(ctx context.Context) error {
 			return serverruntime.Run(ctx, server, serverruntime.Options{DrainTimeout: 30 * time.Second, TLSCert: credentials.CertFile, TLSKey: credentials.KeyFile})
 		},
 	)
 }
 
-func runRenderStandbyBroker(ctx context.Context, db *store.DB, c config.Config) error {
+func runRenderStandbyBroker(ctx context.Context, c config.Config) error {
 	if c.BrokerMode != config.BrokerStandby || c.Activation.MarketIsLive || c.HistorySource != "adder" {
 		return errors.New("standby broker requires explicit disarmed Adder configuration")
 	}
@@ -259,7 +244,6 @@ func runRenderStandbyBroker(ctx context.Context, db *store.DB, c config.Config) 
 		return err
 	}
 	return superviseRender(ctx, 35*time.Second,
-		func(ctx context.Context) error { return admin.RunSQLCollector(ctx, db) },
 		func(ctx context.Context) error {
 			return serverruntime.Run(ctx, server, serverruntime.Options{DrainTimeout: 30 * time.Second, TLSCert: credentials.CertFile, TLSKey: credentials.KeyFile})
 		},

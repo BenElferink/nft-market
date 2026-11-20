@@ -21,7 +21,7 @@ func WorkerDatabasePoolLimit() (int32, error) {
 }
 
 func (c Config) DatabasePoolLimit() (int32, error) {
-	maximum := map[string]int32{"api": 2, "authorizer": 2, "console": 2, "worker": 4, "migration": 1, "operator": 1, "backup": 1}[c.Runtime.Workload]
+	maximum := map[string]int32{"api": 2, "authorizer": 2, "worker": 4, "migration": 1, "operator": 1, "backup": 1}[c.Runtime.Workload]
 	if maximum == 0 {
 		return 0, errors.New("explicit database workload is required")
 	}

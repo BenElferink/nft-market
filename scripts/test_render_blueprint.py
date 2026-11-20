@@ -14,10 +14,10 @@ class BlueprintTest(unittest.TestCase):
         self.assertNotIn('databases', result)
         self.assertEqual(result['previews']['generation'], 'off')
         services = result['services']
-        self.assertEqual(len(services), 5)
+        self.assertEqual(len(services), 4)
         self.assertEqual([s['dockerCommand'] for s in services], [
             '/app/entrypoint ' + role for role in
-            ('api', 'broker', 'fee-authorizer', 'admin', 'backup')])
+            ('api', 'broker', 'fee-authorizer', 'backup')])
         for service in services:
             self.assertEqual(service['image']['url'], image)
             self.assertEqual(service['region'], 'ohio')
@@ -38,7 +38,7 @@ class BlueprintTest(unittest.TestCase):
                 self.assertIs(env['UTXORPC_URL']['sync'], False)
             self.assertNotIn('AWS_KMS_KEY_ARN', env)
             self.assertNotIn('RENDER_API_KEY', env)
-        self.assertEqual([s['type'] for s in services], ['web', 'pserv', 'pserv', 'web', 'cron'])
+        self.assertEqual([s['type'] for s in services], ['web', 'pserv', 'pserv', 'cron'])
 
     def test_rejects_mutable_or_wrong_registry_and_database(self):
         for image in ['docker.io/example/nft-market:latest', 'ghcr.io/example/nft-market@sha256:' + '1' * 64]:

@@ -74,10 +74,6 @@ func (db *DB) ProviderSessionOutcome(ctx context.Context, r ProviderSessionReque
 	return nil
 }
 
-func (db *DB) ProviderSessionRecoveryMetrics(ctx context.Context) ([]Document, error) {
-	return db.Documents(ctx, `SELECT row_to_json(m) FROM (SELECT network,provider,open_episodes AS "openEpisodes",connecting,retrying,escalated,resolved,attempts,"physical_closure_proved" AS "physicalClosureProved",billing_known AS "billingKnown" FROM provider_session_recovery_metrics()) m`)
-}
-
 // RecordProviderStreamFrame checks the exact UTxORPC owner/token and records
 // both frame counters in one SQL statement. The check holds the port row lock
 // through both writes; a statement error rolls both metrics back together.
@@ -104,13 +100,6 @@ func (db *DB) RecordProviderMetric(ctx context.Context, p AdmissionPort, kind st
 func (db *DB) ProviderCooldown(ctx context.Context, p AdmissionPort, d time.Duration) error {
 	_, err := db.Pool.Exec(ctx, `SELECT provider_admission_cooldown($1,$2,$3,$4)`, p.Network, p.Provider, p.ID, d.Milliseconds())
 	return err
-}
-
-// ProviderAdmissionMetrics intentionally excludes private port identities and
-// endpoint text. Calls, wire messages and stream events remain separate; false
-// billingKnown means that no billing coefficients/period have been qualified.
-func (db *DB) ProviderAdmissionMetrics(ctx context.Context) ([]Document, error) {
-	return db.Documents(ctx, `SELECT row_to_json(m) FROM (SELECT network,provider,requests_admitted AS "requestsAdmitted",requests_rejected AS "requestsRejected",sessions_admitted AS "sessionsAdmitted",sessions_rejected AS "sessionsRejected",active_sessions AS "activeSessions",waiting_sessions AS "waitingSessions",blocked_expired_sessions AS "blockedExpiredSessions",protocol_calls AS "protocolCalls",protocol_messages AS "protocolMessages",stream_events AS "streamEvents",billing_known AS "billingKnown" FROM provider_admission_metrics()) m`)
 }
 
 // ConfirmProviderSessionTerminated is an owner-only recovery operation. Runtime

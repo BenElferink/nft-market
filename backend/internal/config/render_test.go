@@ -18,7 +18,7 @@ func cleanRenderEnv(t *testing.T) {
 
 func TestRenderWorkloadIsolation(t *testing.T) {
 	cleanRenderEnv(t)
-	for _, command := range []string{"api", "broker", "fee-authorizer", "admin", "baseline", "backup"} {
+	for _, command := range []string{"api", "broker", "fee-authorizer", "baseline", "backup"} {
 		if err := (&Config{HistorySource: "adder"}).ConfigureRuntime(command); err != nil {
 			t.Fatalf("%s: %v", command, err)
 		}
@@ -59,7 +59,7 @@ func TestRenderRequiresExplicitRuntimeAndPort(t *testing.T) {
 }
 
 func TestRenderPoolCapsIncludeDeploymentOverlap(t *testing.T) {
-	for command, maximum := range map[string]int32{"api": 2, "broker": 4, "fee-authorizer": 2, "admin": 2, "baseline": 1, "backup": 1} {
+	for command, maximum := range map[string]int32{"api": 2, "broker": 4, "fee-authorizer": 2, "baseline": 1, "backup": 1} {
 		t.Run(command, func(t *testing.T) {
 			cleanRenderEnv(t)
 			t.Setenv("DATABASE_MAX_CONNECTIONS", strconv.Itoa(int(maximum)))

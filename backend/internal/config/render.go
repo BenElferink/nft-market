@@ -50,7 +50,7 @@ func (c Config) validateRenderWorkload(command string) error {
 		return err
 	}
 	switch command {
-	case "api", "broker", "fee-authorizer", "admin", "baseline", "backup", "operator", "console-password-hash":
+	case "api", "broker", "fee-authorizer", "baseline", "backup", "operator":
 	default:
 		return errors.New("unsupported Render workload")
 	}
@@ -72,7 +72,7 @@ func (c Config) validateRenderWorkload(command string) error {
 	if command != "fee-authorizer" && (os.Getenv("AWS_KMS_KEY_ARN") != "" || os.Getenv("FEE_AUTHORIZER_KMS_KEY_VERSION") != "") {
 		return errors.New("signing key configuration belongs only to the private authorizer")
 	}
-	if command == "api" || command == "broker" || command == "fee-authorizer" || command == "admin" {
+	if command == "api" || command == "broker" || command == "fee-authorizer" {
 		if os.Getenv("PORT") == "" {
 			return errors.New("Render HTTP workload requires PORT")
 		}

@@ -2,14 +2,13 @@
 
 Cardano NFT marketplace at [aggro.pro](https://aggro.pro), with a Next.js storefront on Vercel and a Go backend on Render. Wallet transaction construction uses Evolution; CIP-30 signing stays in the wallet. Mainnet trading requires the separate [operator activation gate](docs/market-activation.md).
 
-The backend uses one private immutable image for the API, provider broker/indexer, fee authorizer, operator console and daily backup job. PostgreSQL 18 owns durable state; scoped AWS KMS and versioned S3 support authorization and recovery. Blink Labs components supply chain interfaces, with Maestro designs informing Aggro's own projections. See the [architecture and data contract](docs/market-projection-contract.md) and [Render runtime](docs/render-runtime.md).
+The backend uses one private immutable image for the API, provider broker/indexer, fee authorizer and daily backup job. PostgreSQL 18 owns durable state; scoped AWS KMS and versioned S3 support authorization and recovery. Blink Labs components supply chain interfaces, with Maestro designs informing Aggro's own projections. See the [architecture and data contract](docs/market-projection-contract.md) and [Render runtime](docs/render-runtime.md).
 
 ## Workspace
 
 | Path | Responsibility |
 | --- | --- |
 | `apps/web` | Storefront, public reads, wallet connection and signing |
-| `apps/console` | Authenticated operator UI served by the isolated Go console |
 | `backend` | REST API, indexing, persistence, queues, media and transaction validation |
 | `backend/baseline` | PostgreSQL schemas, restricted roles and admission checks |
 | `packages/api` | Generated OpenAPI TypeScript contracts and client |
@@ -41,7 +40,7 @@ Provider, database and signing credentials belong to the backend roles. The stor
 - [Catalogue, metadata, NFT supply and owner reads](docs/catalogue-api.md), [activity API](docs/activity-api.md) and [public read caching](docs/public-read-cache.md)
 - [Indexing pipelines](docs/indexer-pipelines.md), [provider evidence](docs/chain-provider-evidence.md) and [recovery](docs/indexer-recovery.md)
 - [Venue capabilities and protocol limits](docs/third-party-venues.md), [service fees](docs/service-fees.md) and [contract releases](packages/contracts/README.md)
-- [Operator console](docs/console.md) and [storefront design](docs/storefront-design.md)
+- [Storefront design](docs/storefront-design.md)
 - [Storefront deployment](docs/deploy.md), [Render operations](docs/render-runtime.md), [database qualification](docs/render-database-baseline.md) and [backups](docs/render-backups.md)
 
 Source, tests, architecture and operator runbooks live here. Plans, progress, audit evidence and handoffs live in Linear's **Aggro (NFT Market)** team: [project directory](https://linear.app/yulegent/document/aggro-project-directory-and-organization-record-5530c931d106) and [engineering evidence index](https://linear.app/yulegent/document/engineering-handoff-and-evidence-index-284651b93400).

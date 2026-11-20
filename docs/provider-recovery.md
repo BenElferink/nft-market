@@ -80,21 +80,12 @@ hash; recovery never rebuilds/re-signs or blindly replays them.
 
 Use `provider_session_recovery_metrics()` for redacted aggregate states/attempts
 and the existing `provider_admission_metrics()` for admission/cooldown pressure.
-The collector can read these fixed metrics without opening a provider session.
+These fixed metrics do not open a provider session.
 `physicalClosureProved=false` and `billingKnown=false` mean those claims have not
 been established. They do not establish a physical outage or zero cost.
 
-On the fresh baseline, the owner console's Providers workspace
-expose a sanitized collector-cached recovery summary, episode states, recent
-fixed outcomes and retry deadlines. An observed empty sample, stale history and
-unavailable evidence remain separate. Escalation continues automatic retries;
-the console cannot release sessions, reset backoff or retry a job manually.
-The collector executes the bounded helper; the console request path reads stored
-observations and has no direct recovery-table access. See
-[console recovery evidence](console.md#pipeline-and-provider-workspaces) for sample
-limits, clocks and rollout requirements. The owner bootstrap installs these
-functions and indexes with the fresh baseline; runtime admission verifies its
-identity and checksum before the collector starts.
+The owner bootstrap installs these functions and indexes with the fresh baseline;
+runtime admission verifies its identity and checksum at startup.
 
 ## Local crash and reconnect fixtures
 
@@ -157,7 +148,7 @@ Generic/UTxORPC and the Adder relay retain conservative release/confirmed-recove
 semantics. The schema-owner physical-confirmation procedure remains privileged
 and refuses an open automatic Ogmios episode. It is an exceptional separately
 authorized operation with exact physical observations, not the ordinary automatic
-job-retry path. Runtime API/indexer/authorizer/operator/console roles cannot execute
+job-retry path. Runtime API/indexer/authorizer/operator roles cannot execute
 it or mutate the episode tables directly. See
 [provider admission](provider-admission.md#expired-owners-and-confirmed-recovery).
 

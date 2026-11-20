@@ -16,11 +16,10 @@ const (
 	API        Role = "api"
 	Broker     Role = "broker"
 	Authorizer Role = "authorizer"
-	Console    Role = "console"
 )
 
 func (r Role) valid() bool {
-	return r == API || r == Broker || r == Authorizer || r == Console
+	return r == API || r == Broker || r == Authorizer
 }
 
 func (r Role) URI() string { return "spiffe://aggro.internal/" + string(r) }
@@ -35,7 +34,7 @@ func Identity(state *tls.ConnectionState) (Role, error) {
 	if len(leaf.URIs) != 1 {
 		return "", errors.New("exactly one private service URI SAN required")
 	}
-	for _, role := range []Role{API, Broker, Authorizer, Console} {
+	for _, role := range []Role{API, Broker, Authorizer} {
 		if leaf.URIs[0].String() == role.URI() {
 			return role, nil
 		}

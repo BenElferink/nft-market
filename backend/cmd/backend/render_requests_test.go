@@ -198,7 +198,7 @@ func TestRenderRequestsRestrictedPG18OwnerWithoutIngestion(t *testing.T) {
 	if readErr != nil || resp.StatusCode != 503 || string(raw) != "{\"mode\":\"requests\",\"ok\":false,\"ready\":false}\n" {
 		t.Fatalf("request mode overstated readiness: status=%d body=%s", resp.StatusCode, raw)
 	}
-	denied := standbyClient(t, credentials(serviceauth.Console))
+	denied := standbyClient(t, credentials(serviceauth.Broker))
 	defer denied.CloseIdleConnections()
 	resp, err = denied.Get(origin + "/health/live")
 	if err != nil {
@@ -206,7 +206,7 @@ func TestRenderRequestsRestrictedPG18OwnerWithoutIngestion(t *testing.T) {
 	}
 	resp.Body.Close()
 	if resp.StatusCode != 403 {
-		t.Fatal("request mode admitted console identity")
+		t.Fatal("request mode admitted broker identity")
 	}
 	if calls.Load() != 0 {
 		t.Fatal("request-only startup contacted providers")

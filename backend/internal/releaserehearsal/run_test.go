@@ -156,14 +156,6 @@ func TestInitialLatencyGateRequiresReadySignalAndNewTurnOnce(t *testing.T) {
 	}
 }
 
-func TestAnonymousConsoleAccessCannotBecomeAuthenticatedProof(t *testing.T) {
-	c := &controller{client: responseClient(`{"schemaVersion":1,"platform":"render","readOnly":true,"sources":{}}`)}
-	_, authenticated, actual, _, _, _ := c.consoleChecks(context.Background())
-	if authenticated || actual || c.cookie != nil {
-		t.Fatal("anonymous runtime response bypassed actual login proof")
-	}
-}
-
 func TestWatchHashIncludesExactEmbeddedVenueIdentity(t *testing.T) {
 	actual, err := fixtureWatchHash(registry.Venues)
 	if err != nil || !hex64(actual) || actual == digest("historical-references-and-body-signers-v2\nmainnet") {

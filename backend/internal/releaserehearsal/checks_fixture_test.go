@@ -2,18 +2,11 @@ package releaserehearsal
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"fmt"
-
-	"io"
-	"net/http"
 	"strconv"
 	"strings"
-
 	"time"
-
-	"github.com/benelferink/nft-market/backend/internal/admin"
 )
 
 type recoveryAttempt struct {
@@ -35,27 +28,24 @@ type jobState struct {
 	claim                   int64
 }
 type observation struct {
-	cohort                                                                        cohort
-	height, slot                                                                  int64
-	hash, watch, quantity                                                         string
-	mintRows, transactionRows                                                     int
-	apiStatus, apiItems                                                           int
-	apiShapeKnown                                                                 bool
-	sourceOwner                                                                   string
-	sourceFence                                                                   int64
-	sourceUntil                                                                   *time.Time
-	workerReady                                                                   bool
-	workerAt                                                                      *time.Time
-	marketFinished                                                                bool
-	portOwner, portToken                                                          string
-	portUsable                                                                    *time.Time
-	recovery                                                                      recoveryState
-	jobs                                                                          []jobState
-	apiReady, apiExact, apiDisarmed, consoleReady, authenticated, collectorActual bool
-	collectorSample, collectorChecked                                             *time.Time
-	collectorRecoveryState                                                        string
-	observerLive                                                                  bool
-	disconnected                                                                  bool
+	cohort                          cohort
+	height, slot                    int64
+	hash, watch, quantity           string
+	mintRows, transactionRows       int
+	apiStatus, apiItems             int
+	apiShapeKnown                   bool
+	sourceOwner                     string
+	sourceFence                     int64
+	sourceUntil                     *time.Time
+	workerReady                     bool
+	workerAt                        *time.Time
+	marketFinished                  bool
+	portOwner, portToken            string
+	portUsable                      *time.Time
+	recovery                        recoveryState
+	jobs                            []jobState
+	apiReady, apiExact, apiDisarmed bool
+	disconnected                    bool
 }
 type backendIdentity struct {
 	pid               int32
@@ -66,17 +56,12 @@ type backendIdentity struct {
 type controller struct {
 	fixture             *fixture
 	peer                *fixturePeer
-	client              *http.Client
-	cookie              *http.Cookie
-	anonymousDenied     bool
-	cachedEpisode       string
 	apiStatus, apiItems int
 	apiShapeKnown       bool
 	initial             *observation
 	failed              *recoveryState
 	restarted           bool
 	crashed             bool
-	initialCollector    *time.Time
 	disconnectAt        *time.Time
 	targets             []backendIdentity
 	terminated          int
@@ -92,8 +77,6 @@ func (c *controller) assess(phase string, sample observation) Receipt {
 		{"exact-checkpoint-and-single-mint-effect", sample.height == 2 && sample.slot == fixtureSlot+1 && sample.hash == mintedHash && sample.watch == c.fixture.watchHash && sample.quantity == "1" && sample.mintRows == 1},
 		{"unwatched-mint-transaction-not-retained", sample.transactionRows == 0},
 		{"api-readiness", sample.apiReady}, {"api-exact-economic-selector", sample.apiExact && sample.apiStatus == 200 && sample.apiShapeKnown && sample.apiItems == 1}, {"api-signing-and-trading-disarmed", sample.apiDisarmed},
-		{"console-readiness-and-served-assets", sample.consoleReady}, {"actual-console-authentication", sample.authenticated},
-		{"actual-collector-cache-clocks", sample.collectorActual && sample.observerLive},
 		{"local-provider-session-cap", c.peer.peak.Load() <= 1},
 	}
 	if c.initial != nil {
@@ -118,7 +101,6 @@ func (c *controller) assess(phase string, sample observation) Receipt {
 		if out.Passed && c.initial == nil {
 			copy := sample
 			c.initial = &copy
-			c.initialCollector = sample.collectorSample
 		}
 	case "crashed":
 		out.Checks = append(out.Checks, Check{"initial-baseline-established", c.initial != nil}, Check{"old-physical-fixture-socket-gone", c.peer.active.Load() == 0})
@@ -138,8 +120,7 @@ func (c *controller) assess(phase string, sample observation) Receipt {
 		failure, hasFailure := transportFailure(sample.recovery)
 		matches := c.initial != nil && sample.recovery.predecessor == c.initial.portOwner && sample.recovery.predecessorToken == c.initial.portToken
 		out.Checks = append(out.Checks, Check{"one-journaled-upgrade-failure", c.crashed && c.peer.injected.Load() == 1}, Check{"native-durable-transport-failure", hasFailure && matches && sample.recovery.resolved == nil && sample.recovery.state == "retrying"},
-			Check{"native-one-second-backoff-preserved", hasFailure && failure.finished != nil && !sample.recovery.retry.Before(failure.finished.Add(time.Second))},
-			Check{"collector-observed-unresolved-recovery", sample.collectorRecoveryState == "retrying" && later(sample.collectorSample, c.initialCollector)})
+			Check{"native-one-second-backoff-preserved", hasFailure && failure.finished != nil && !sample.recovery.retry.Before(failure.finished.Add(time.Second))})
 		out = finish(out)
 		if out.Passed && c.failed == nil {
 			copy := sample.recovery
@@ -147,7 +128,7 @@ func (c *controller) assess(phase string, sample observation) Receipt {
 		}
 	case "restarted":
 		out.Checks = append(out.Checks, Check{"native-source-fence-takeover", c.initial != nil && workerLive(sample) && sample.sourceOwner != c.initial.sourceOwner && sample.sourceFence > c.initial.sourceFence},
-			Check{"same-recovery-lineage-and-deadline", recoveryContinued(c.failed, sample.recovery)}, Check{"collector-observed-resolution", sample.collectorRecoveryState == "resolved" && later(sample.collectorSample, c.initialCollector)})
+			Check{"same-recovery-lineage-and-deadline", recoveryContinued(c.failed, sample.recovery)})
 		out = finish(out)
 		if out.Passed {
 			c.restarted = true
@@ -155,7 +136,7 @@ func (c *controller) assess(phase string, sample observation) Receipt {
 	case "sql-disconnected", "final":
 		out.Checks = append(out.Checks, Check{"one-owned-connection-loss-operation", c.restarted && c.disconnectAt != nil && len(c.targets) >= 4 && c.terminated > 0},
 			Check{"exact-old-backend-identities-gone", sample.disconnected}, Check{"worker-reconnected-or-journaled-replacement-ready", workerLive(sample) && later(sample.workerAt, c.disconnectAt)},
-			Check{"collector-resampled-after-connection-loss", sample.collectorActual && later(sample.collectorSample, c.disconnectAt)}, Check{"first-recovery-history-and-deadline-retained", recoveryContinued(c.failed, sample.recovery)})
+			Check{"first-recovery-history-and-deadline-retained", recoveryContinued(c.failed, sample.recovery)})
 		out = finish(out)
 	default:
 		out.Code = "invalid-phase"
@@ -243,7 +224,7 @@ func (c *controller) facts(sample observation) Facts {
 	f := Facts{BaselineIdentity: c.fixture.baselineID, PreservedRows: sample.cohort.rows, CohortSHA256: sample.cohort.hash, CheckpointHeight: sample.height, CheckpointSlot: sample.slot, CheckpointHash: sample.hash, WatchHash: sample.watch, MintQuantity: sample.quantity, MintRows: sample.mintRows, TransactionRows: sample.transactionRows, APIListingStatus: sample.apiStatus, APIListingItems: sample.apiItems, APIListingShapeKnown: sample.apiShapeKnown,
 		SourceOwnerSHA256: digest(sample.sourceOwner), SourceFenceSHA256: digest(fmt.Sprint(sample.sourceFence)), SourceLeaseUntil: sample.sourceUntil, WorkerReady: sample.workerReady, WorkerObservedAt: sample.workerAt,
 		RecoveryEpisodeID: sample.recovery.id, RecoveryState: sample.recovery.state, RecoveryAttempts: sample.recovery.attempts,
-		ActiveSessions: c.peer.active.Load(), PeakSessions: c.peer.peak.Load(), InjectedUpgradeFailures: c.peer.injected.Load(), SyntheticInitialGate: c.peer.gating.Load(), SyntheticOverlapRejections: c.peer.overlapRejections.Load(), CollectorSampledAt: sample.collectorSample, CollectorCheckedAt: sample.collectorChecked, ObserverLeaseLive: sample.observerLive,
+		ActiveSessions: c.peer.active.Load(), PeakSessions: c.peer.peak.Load(), InjectedUpgradeFailures: c.peer.injected.Load(), SyntheticInitialGate: c.peer.gating.Load(), SyntheticOverlapRejections: c.peer.overlapRejections.Load(),
 		DisconnectedTargets: len(c.targets), DisconnectionProved: sample.disconnected}
 	if sample.recovery.id != "" {
 		f.RecoveryRetryAt = &sample.recovery.retry
@@ -260,36 +241,6 @@ func (c *controller) facts(sample observation) Facts {
 		}
 	}
 	return f
-}
-
-func (c *controller) request(ctx context.Context, method, url string, body []byte, cookie *http.Cookie) (int, []byte, *http.Cookie) {
-	req, err := http.NewRequestWithContext(ctx, method, url, bytes.NewReader(body))
-	if err != nil {
-		return 0, nil, nil
-	}
-	if method == http.MethodPost {
-		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("Origin", "http://"+consoleAddress)
-	}
-	if cookie != nil {
-		req.AddCookie(cookie)
-	}
-	response, err := c.client.Do(req)
-	if err != nil {
-		return 0, nil, nil
-	}
-	defer response.Body.Close()
-	raw, err := io.ReadAll(io.LimitReader(response.Body, maxResponse+1))
-	if err != nil || len(raw) > maxResponse {
-		return 0, nil, nil
-	}
-	var session *http.Cookie
-	for _, candidate := range response.Cookies() {
-		if candidate.Name == "console_dev_session" && len(candidate.Value) == 64 {
-			session = candidate
-		}
-	}
-	return response.StatusCode, raw, session
 }
 
 func exactListingPage(raw []byte) (bool, int, bool) {
@@ -334,75 +285,4 @@ func disarmedAPIConfig(raw []byte) bool {
 		Release json.RawMessage `json:"release"`
 	}
 	return json.Unmarshal(raw, &config) == nil && config.Network == "mainnet" && config.Magic == 764824073 && config.Trading != nil && !*config.Trading && bytes.Equal(bytes.TrimSpace(config.Release), []byte("null"))
-}
-
-func (c *controller) consoleChecks(ctx context.Context) (bool, bool, bool, *time.Time, *time.Time, string) {
-	c.cachedEpisode = ""
-	status, raw, _ := c.request(ctx, http.MethodGet, "http://"+consoleAddress+"/health/ready", nil, nil)
-	var health struct {
-		OK bool `json:"ok"`
-	}
-	ready := status == 200 && json.Unmarshal(raw, &health) == nil && health.OK
-	ready = ready && c.consoleAssets(ctx)
-	if c.cookie == nil {
-		status, _, _ = c.request(ctx, http.MethodGet, "http://"+consoleAddress+"/api/v1/runtime", nil, nil)
-		if status != http.StatusUnauthorized {
-			return ready, false, false, nil, nil, ""
-		}
-		c.anonymousDenied = true
-		status, _, cookie := c.request(ctx, http.MethodPost, "http://"+consoleAddress+"/api/v1/session", []byte(`{"password":"`+fixturePassword+`"}`), nil)
-		if status == 200 {
-			c.cookie = cookie
-		}
-	}
-	if c.cookie == nil || !c.anonymousDenied {
-		return ready, false, false, nil, nil, ""
-	}
-	status, raw, _ = c.request(ctx, http.MethodGet, "http://"+consoleAddress+"/api/v1/runtime", nil, c.cookie)
-	var runtime admin.RuntimeDiagnostics
-	if status != 200 || json.Unmarshal(raw, &runtime) != nil || !runtime.ReadOnly || runtime.SchemaVersion != 1 || runtime.Platform != "render" {
-		return ready, false, false, nil, nil, ""
-	}
-	source, ok := runtime.Sources["providerRecovery"]
-	if !ok || !freshClock(source.SampledAt) || !freshClock(&source.CheckedAt) || (source.SampledAt != nil && source.CheckedAt.Before(*source.SampledAt)) || (source.Status != "ok" && source.Status != "partial") {
-		return ready, true, false, source.SampledAt, &source.CheckedAt, ""
-	}
-	var cached struct {
-		SampledAt *time.Time      `json:"sampledAt"`
-		CheckedAt time.Time       `json:"checkedAt"`
-		Status    string          `json:"status"`
-		Data      json.RawMessage `json:"data"`
-	}
-	var cache []byte
-	if c.fixture.pool.QueryRow(ctx, `SELECT data->'providerRecovery' FROM console_observe.snapshots WHERE section='pipeline'`).Scan(&cache) != nil || json.Unmarshal(cache, &cached) != nil {
-		return ready, true, false, source.SampledAt, &source.CheckedAt, ""
-	}
-	actual := cached.SampledAt != nil && source.SampledAt.Equal(*cached.SampledAt) && source.CheckedAt.Equal(cached.CheckedAt) && source.Status == cached.Status
-	selectedID, state, safe := safeRecoveryProjection(source.Data, c.failed)
-	if !safe {
-		actual = false
-	} else {
-		c.cachedEpisode = selectedID
-	}
-	return ready, true, actual, source.SampledAt, &source.CheckedAt, state
-}
-
-func safeRecoveryProjection(raw json.RawMessage, selected *recoveryState) (string, string, bool) {
-	var payload struct {
-		Episodes []struct {
-			ID    string `json:"id"`
-			State string `json:"state"`
-		} `json:"episodes"`
-		Physical *bool `json:"physicalClosureProved"`
-		Billing  *bool `json:"billingKnown"`
-	}
-	if json.Unmarshal(raw, &payload) != nil || payload.Physical == nil || *payload.Physical || payload.Billing == nil || *payload.Billing || payload.Episodes == nil || len(payload.Episodes) > 20 {
-		return "", "", false
-	}
-	for _, episode := range payload.Episodes {
-		if selected == nil || episode.ID == selected.id {
-			return episode.ID, episode.State, true
-		}
-	}
-	return "", "", selected == nil
 }

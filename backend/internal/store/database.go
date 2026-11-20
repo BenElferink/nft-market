@@ -43,7 +43,7 @@ func databasePoolConfig(c config.Config) (*pgxpool.Config, error) {
 	if err != nil {
 		return nil, err
 	}
-	max := map[string]int32{"api": 2, "worker": 4, "authorizer": 2, "console": 2, "backup": 1, "migration": 1, "operator": 1}[c.Runtime.Workload]
+	max := map[string]int32{"api": 2, "worker": 4, "authorizer": 2, "backup": 1, "migration": 1, "operator": 1}[c.Runtime.Workload]
 	if max == 0 || pc.MaxConns > max {
 		return nil, errors.New("database pool exceeds workload allocation")
 	}
@@ -57,7 +57,7 @@ func databasePoolConfig(c config.Config) (*pgxpool.Config, error) {
 	return pc, nil
 }
 func Open(ctx context.Context, c config.Config) (*DB, error) {
-	group := map[string]string{"api": "aggro_render_api", "worker": "aggro_render_broker", "authorizer": "aggro_render_authorizer", "console": "aggro_render_console", "backup": "aggro_render_backup"}[c.Runtime.Workload]
+	group := map[string]string{"api": "aggro_render_api", "worker": "aggro_render_broker", "authorizer": "aggro_render_authorizer", "backup": "aggro_render_backup"}[c.Runtime.Workload]
 	if group == "" {
 		return nil, errors.New("database pool requires a runtime workload identity")
 	}

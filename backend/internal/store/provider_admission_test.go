@@ -233,32 +233,6 @@ func TestProviderSessionTurnsAreFairAndPublicQueueIsBounded(t *testing.T) {
 		t.Fatal("public work never receives a turn", d, e)
 	}
 }
-func TestProviderAdmissionMetricsAreSeparateAndBillingUnknown(t *testing.T) {
-	db, _, p := admissionFixture(t)
-	ctx := context.Background()
-	if _, e := db.ReserveProviderRequest(ctx, p, 0, 5); e != nil {
-		t.Fatal(e)
-	}
-	for _, kind := range []string{"call", "message", "message", "stream_event", "stream_event", "stream_event"} {
-		if e := db.RecordProviderMetric(ctx, p, kind, 1); e != nil {
-			t.Fatal(e)
-		}
-	}
-	metrics, e := db.ProviderAdmissionMetrics(ctx)
-	if e != nil || len(metrics) != 1 {
-		t.Fatal(metrics, e)
-	}
-	m := metrics[0]
-	if Number(m, "protocolCalls") != 2 || Number(m, "protocolMessages") != 2 || Number(m, "streamEvents") != 3 || m["billingKnown"] != false {
-		t.Fatal("calls/messages/events or unknown billing conflated", m)
-	}
-	for _, key := range []string{"port_id", "portId", "hostname", "url", "credential"} {
-		if _, ok := m[key]; ok {
-			t.Fatal("private provider identity exposed", key)
-		}
-	}
-}
-
 func TestProviderAdmissionServiceRolesCannotRewriteOrRecoverLeases(t *testing.T) {
 	db, _, p := admissionFixture(t)
 	ctx := context.Background()

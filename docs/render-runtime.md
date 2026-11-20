@@ -1,8 +1,8 @@
 # Render runtime and release operations
 
-The replacement backend uses one immutable private Docker Hub image for four
+The replacement backend uses one immutable private Docker Hub image for three
 continuously running roles: public API, private provider broker and background
-runtime, private fee authorizer, and authenticated operator console. A separate
+runtime, and private fee authorizer. A separate
 daily cron uses the same image for independent SQL backups. The storefront
 remains on Vercel. Source and local tests do not establish deployment readiness;
 record deployment and native acceptance evidence in the mapped Linear project.
@@ -19,9 +19,8 @@ or workspace billing, so syncing application services cannot replace the DB.
 | Role | Compute | SQL pool / login cap | Other authority |
 | --- | --- | --- | --- |
 | API | Starter | 2 / 4 | API mTLS identity; S3 media prefix read/write |
-| Broker | Standard | 4 plus observer 1 / 10 | Broker mTLS identity; provider credentials/admission; S3 evidence prefix |
+| Broker | Standard | 4 / 10 | Broker mTLS identity; provider credentials/admission; S3 evidence prefix |
 | Authorizer | Starter | 2 / 4 | Authorizer mTLS identity; exact AWS KMS key only |
-| Console | Starter | 2 / 4 | Console authentication and filtered SQL observations |
 | Backup cron | Starter | 1 plus pg_dump 1 / 2 | Separate S3 backup prefix; read-only media/evidence version verification |
 
 Continuous login caps include two overlapping revisions. Never autoscale or
@@ -64,7 +63,7 @@ requires Adder and target-specific native-byte/metering qualification. Blueprint
 qualification flags remain false until that evidence exists.
 
 The initial Blueprint sets `BROKER_MODE=standby`. This mode starts the restricted
-SQL connection, SQL observer and private mTLS listener, but does not construct
+SQL connection and private mTLS listener, but does not construct
 provider clients, open archive storage or run background jobs or ingestion.
 Authenticated `GET /health/live` identifies standby mode; readiness and provider
 operations return HTTP 503. Named operations use the normal broker
@@ -90,7 +89,7 @@ Continuous workers retain their existing startup network proof. Its outer bound
 allows one configured SQL queue wait plus one session hold (20 seconds by default,
 at most 23); actual dialing/proof remains subject to the at-most-eight-second
 granted lease and any shorter caller deadline. A typed shared-admission deferral keeps the
-process, SQL observer and metrics publisher alive while that pipeline waits at
+process and metrics publisher alive while that pipeline waits at
 least thirty seconds, or its longer bounded admission delay, before retrying.
 Queues and readiness remain gated on successful proof. Wrong-network,
 authorization and configuration failures remain fatal; standalone worker runs
@@ -100,7 +99,7 @@ platform telemetry feature.
 ### Owner reads before ingestion
 
 `BROKER_MODE=requests` is an explicit non-ingesting broker composition. It starts
-only the existing restricted SQL pool, SQL observer and authenticated named
+only the existing restricted SQL pool and authenticated named
 provider operations. It does not construct chain engines, Adder, evidence
 archive clients, AWS clients or workers. It requires `HISTORY_SOURCE=adder`,
 `MARKET_IS_LIVE=false`, configured Ogmios/Kupo endpoints and the normal durable
@@ -129,14 +128,14 @@ flags false and do not switch to `active` merely to repair owner display. After
 native read verification, record that evidence separately from ingestion or
 trading readiness.
 
-1. Run the relevant backend, fresh-PG18, console, compatibility and deployment
+1. Run the relevant backend, fresh-PG18, compatibility and deployment
    checks and review the final change. All SQL fixtures use the fresh PG18
    baseline. Do not bypass required hosted
    checks when Actions billing or access prevents them.
 2. GitHub builds once from the reviewed merged revision. For local qualification
    only, the equivalent non-publishing build is:
    `docker buildx build --platform linux/amd64 --target render-runtime -f backend/Dockerfile --load -t NAMESPACE/nft-market:REVISION .`.
-   The target contains the backend, isolated Adder bridge, console assets and
+   The target contains the backend, isolated Adder bridge and
    PostgreSQL18 dump/restore clients. It runs as UID 65532 with GID 1000 so Render-mounted secret files are
    readable without root privileges. The named `aggro` user has `/bin/sh` and a
    private home/`.ssh` directory for Render-managed operator shells; no SSH daemon
@@ -162,7 +161,8 @@ trading readiness.
 5. Bootstrap once from a dedicated temporary operator workload inside the
    private network. Set the Render Docker Command to `/app/entrypoint baseline`
    with the actual DB owner URL,
-   exact TLS settings and the five `BASELINE_*_PASSWORD_FILE` secret files.
+   exact TLS settings and the five `BASELINE_*_PASSWORD_FILE` secret files
+   (including the unused console role until NFT-382).
    It accepts no arguments, refuses populated/legacy databases and prints no
    credentials. Remove owner access and bootstrap password files from that
    workload afterward. Never put owner credentials on a runtime service or
@@ -173,7 +173,7 @@ trading readiness.
    The offline CA private key must never enter Render. Resolve actual private
    hostnames first; bind DNS SANs and exact HTTPS `BROKER_ORIGIN` and
    `FEE_AUTHORIZER_URL` to those hosts and ports. The authorizer validates its
-   own origin too. The console requires no private-service certificate.
+   own origin too.
 7. Bind the AWS OIDC trust to each exact Render workload subject, and restrict
    resource permissions to its own prefix/key. No static AWS keys, Google
    credentials or Render management tokens belong in these services. See
@@ -195,11 +195,10 @@ peer and role denials, rotating OIDC token refresh, immutable S3 version reads,
 wallet authentication, and activation-off submission/signing denial. Public
 web services use `/health/ready`; private service port checks do not establish
 authenticated application readiness, so probe them with the authorized mTLS
-client identity. Verify console authentication/secure cookies on its actual
-configured HTTPS origin before switching DNS.
+client identity.
 
 The legacy Google proxy suffix is not evidence of Render client-IP identity.
-The API and console reject the retired `TRUSTED_PROXY_CIDRS` and
+The API rejects the retired `TRUSTED_PROXY_CIDRS` and
 `TRUSTED_FRONTEND_IP` settings. Until native ingress identity is qualified, rate
 limits use the actual socket peer and may be shared by users behind a Render
 proxy. Forwarded headers cannot select a different rate-limit bucket.
@@ -227,7 +226,7 @@ without a signer while inactive. Follow the separate
 
 ### Forward upgrade verification after delivery
 
-GitHub delivery updates only the five existing role images; it does not read a
+GitHub delivery updates only the four existing role images; it does not read a
 database owner credential or create a temporary owner workload. The one-use
 provider recovery installation stage is not repeated on later releases.
 

@@ -17,12 +17,6 @@
       "deployId": null,
       "config": null
     },
-    "console": {
-      "image": null,
-      "platform": null,
-      "deployId": null,
-      "config": null
-    },
     "authorizer": {
       "image": null,
       "platform": null,

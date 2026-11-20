@@ -18,7 +18,6 @@ func TestMutualTLSAuthorizerContextAndCaller(t *testing.T) {
 	}{
 		{"API", serviceauth.API.URI(), "", "", true, true},
 		{"broker denied", serviceauth.Broker.URI(), "", "", true, false},
-		{"console denied", serviceauth.Console.URI(), "", "", true, false},
 		{"unverified API denied", serviceauth.API.URI(), "", "", false, false},
 		{"bearer cannot override", serviceauth.API.URI(), "Authorization", "Bearer synthetic", true, false},
 		{"browser origin denied", serviceauth.API.URI(), "Origin", "https://aggro.pro", true, false},

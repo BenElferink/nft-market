@@ -21,11 +21,9 @@ const SHA = /^[a-f0-9]{40}$/;
 const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 
 export function excludedInput(path) {
-  return path.startsWith("apps/console/") || path.startsWith("docs/") || path.startsWith("deploy/") ||
+  return path.startsWith("docs/") || path.startsWith("deploy/") ||
     (path.startsWith("backend/") && path.endsWith(".go")) ||
     /^backend\/migrations\/[^/]+\.sql$/.test(path) ||
-    // Standalone console contract; the storefront's backend/openapi.json stays protected.
-    path === "backend/console.openapi.json" ||
     path === "scripts/vercel-source-only.mjs" || path === "scripts/vercel-source-only.test.mjs";
 }
 

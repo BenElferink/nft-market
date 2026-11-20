@@ -114,7 +114,7 @@ func TestPrivateServiceTLSAndOperationAuthorization(t *testing.T) {
 		{"API reads", API, Broker, "broker.internal", "/read", 204, false, false},
 		{"API cannot submit", API, Broker, "broker.internal", "/submit", 403, false, false},
 		{"authorizer submits", Authorizer, Broker, "broker.internal", "/submit", 204, false, false},
-		{"console denied", Console, Broker, "broker.internal", "/read", 403, false, false},
+		{"broker denied", Broker, Broker, "broker.internal", "/read", 403, false, false},
 		{"wrong peer", API, Authorizer, "broker.internal", "/read", 0, false, false},
 		{"wrong hostname", API, Broker, "other.internal", "/read", 0, false, false},
 		{"untrusted caller", API, Broker, "broker.internal", "/read", 0, true, false},

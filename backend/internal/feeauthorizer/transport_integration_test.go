@@ -101,7 +101,7 @@ func privateTLSClient(t *testing.T, s *Server, handler http.Handler) (*Client, *
 }
 
 func TestMutualTLSCryptographicRoleAdmissionPreservesIntent(t *testing.T) {
-	for _, role := range []serviceauth.Role{serviceauth.API, serviceauth.Broker, serviceauth.Console} {
+	for _, role := range []serviceauth.Role{serviceauth.API, serviceauth.Broker} {
 		t.Run(string(role), func(t *testing.T) {
 			f := newTLSFixture(t)
 			s := &Server{}

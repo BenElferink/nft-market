@@ -21,7 +21,7 @@ func TestOfflineMaterialAuthenticatesExactServiceAndHostname(t *testing.T) {
 		t.Fatal(err)
 	}
 	creds := map[serviceauth.Role]serviceauth.Credentials{}
-	for _, role := range []serviceauth.Role{serviceauth.API, serviceauth.Authorizer, serviceauth.Broker, serviceauth.Console} {
+	for _, role := range []serviceauth.Role{serviceauth.API, serviceauth.Authorizer, serviceauth.Broker} {
 		dir := filepath.Join(base, string(role))
 		if err := createLeaf(ca, dir, role, []string{string(role) + ".internal"}, 30, now); err != nil {
 			t.Fatal(err)
@@ -63,7 +63,7 @@ func TestOfflineMaterialAuthenticatesExactServiceAndHostname(t *testing.T) {
 	server.TLS = serverTLS
 	server.StartTLS()
 	defer server.Close()
-	for _, role := range []serviceauth.Role{serviceauth.API, serviceauth.Broker, serviceauth.Console} {
+	for _, role := range []serviceauth.Role{serviceauth.API, serviceauth.Broker} {
 		cfg, err := creds[role].ClientTLS("authorizer.internal", serviceauth.Authorizer)
 		if err != nil {
 			t.Fatal(err)

@@ -55,8 +55,8 @@ codec. The isolated module is not a production approval for either approach.
 The backend pins `golang.org/x/net` 0.62.0, the first fixed version for
 [GO-2026-6866](https://pkg.go.dev/vuln/GO-2026-6866) (`html.Render`) and
 [GO-2026-6860](https://pkg.go.dev/vuln/GO-2026-6860) (`html.Parse` and its
-variants). Production imports use HTTP header validation/IDNA; the local console
-fixture uses the bounded HTML tokenizer, not those affected functions. Keep the
+variants). Production imports use HTTP header validation/IDNA, not those affected
+functions. Keep the
 patch even though the affected functions are not called by the current backend.
 
 `golang.org/x/crypto` 0.58.0 remains required for supported cryptographic
@@ -233,7 +233,7 @@ The original freeze added no migration. Transactional 024–026, concurrent
 indexes remain byte-identical; `evidence/testdata/pr51.json` pins their SHA-256s.
 The later implementation adds 030 for global provider admission, 031–032 for
 archive/retention, 033 for worker leases and observations, and 034 for bounded
-console stream views plus its concurrent ordered index. The migration
+stream views plus its concurrent ordered index. The migration
 runner's applied-checksum checks and transactional-before-concurrent ordering
 remain unchanged. Reinspect current main before allocating another identifier;
 never modify an already-applied migration. The linked implementation references

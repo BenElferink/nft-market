@@ -123,13 +123,13 @@ that the forward upgrade was installed or exercised in a native restore.
 | Capability group | Scope |
 | --- | --- |
 | `aggro_render_api` | Catalogue reads, authenticated collection CMS columns, media/rate-limit/write-receipt state; fail-closed loyalty suspension. Signed resync can insert only the four required job columns and read idempotency/completion fields; it cannot claim or update jobs. No provider admission, private authorization state or signing authority. |
-| `aggro_render_broker` | Catalogue projections, jobs/checkpoints/leases/schedules, provider admission and recovery, archive outbox and SQL observations. Restricted loyalty confirmation fields. No private authorization envelopes, activation, operator repair authority or backup/restore evidence fabrication. |
+| `aggro_render_broker` | Catalogue projections, jobs/checkpoints/leases/schedules, provider admission and recovery, archive outbox and unused `console_observe` write grants. Restricted loyalty confirmation fields. No private authorization envelopes, activation, operator repair authority or backup/restore evidence fabrication. |
 | `aggro_render_authorizer` | Private wallet authentication, quote/candidate/authorization state and required read evidence. No program activation or general operational writes. |
-| `aggro_render_console` | Console sessions and safe observation views/functions. No raw authorizer state, queue mutation or provider credentials. |
+| `aggro_render_console` | Unused. The operator console was removed; the role, its grants and password file remain in the baseline until NFT-382 drops them through a forward upgrade. |
 | `aggro_render_backup` | Whole-database SELECT, including private state required for recovery; writes only backup receipts and retained object-version references. No operational mutation or signing authority. |
 
-Login caps are API 4, broker 10, authorizer 4, console 4 and backup 2. These
-include two deployment revisions (broker main pool 4 plus observer 1 per revision).
+Login caps are API 4, broker 10, authorizer 4, console 4 (unused) and backup 2. These
+include two deployment revisions (broker main pool 4 per revision).
 The backup runs one snapshot SQL session plus one pg_dump connection. Provisioning
 requires at least 30 usable server connections: 24 runtime slots plus 6 operator
 slots, after PostgreSQL's reserved slots.
@@ -140,16 +140,13 @@ contain private state and require independently scoped private object storage.
 
 The retained `console_observe.database_diagnostics()` and `database_activity()`
 functions are owned by the database owner and expose only their safe projections.
-They do not grant `pg_read_all_stats` to runtime roles. When the native owner lacks
-statistics authority, unavailable activity counts remain NULL and diagnostic
-capabilities report partial coverage. PostgreSQL18 vacuum-byte/item and WAL I/O
-fields are used explicitly; missing authority never becomes a fabricated zero.
+Nothing in the backend calls them; they remain until NFT-382.
 
 ## Object mapping and preserved semantics
 
 `backend/baseline/object-map.json` maps every retained former-public table,
 sequence and function to its new schema. Existing `console_auth` and
-`console_observe` names remain. Most unqualified domain statements can use the
+`console_observe` names remain (unused; see NFT-382). Most unqualified domain statements can use the
 trusted path above; explicit `public.<object>` references and schema-filtering
 queries must be changed to the map. Do not rewrite arbitrary caller SQL at
 runtime. Namespace qualification and role admission belong in the reviewed
@@ -165,8 +162,10 @@ source and pool setup.
   authentication itself remains available while activation is off.
 - `operations`: jobs, work windows, queue failures, discovery/checkpoint state,
   leases, provider quotas/recovery, evidence outbox/retention and operator fences.
-- `console_auth` and `console_observe`: existing isolated admin authentication and
-  filtered observation contracts. Google capacity-controller views are absent.
+- `console_auth` and `console_observe`: unused objects of the removed operator console.
+  They remain in the baseline, and runtime verification still checks them, until
+  NFT-382 drops them through a forward upgrade. Google capacity-controller views
+  are absent.
 
 The final baseline preserves the previously reviewed market member triggers,
 price-scope classification, exact fee bounds, original CBOR strings, nullable

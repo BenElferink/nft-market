@@ -38,7 +38,7 @@ func run(args []string) error {
 	flags := flag.NewFlagSet("servicecert", flag.ContinueOnError)
 	out := flags.String("out-dir", "", "new directory; never overwritten")
 	ca := flags.String("ca-dir", "", "offline CA directory (leaf only)")
-	role := flags.String("role", "", "api, broker, authorizer or console")
+	role := flags.String("role", "", "api, broker or authorizer")
 	dns := flags.String("dns", "", "comma-separated exact service DNS names; no wildcard")
 	days := flags.Int("days", 30, "leaf validity, 1 through 30 days")
 	if err := flags.Parse(args[1:]); err != nil {
@@ -92,7 +92,7 @@ func validDNS(host string) bool {
 }
 func createLeaf(caDir, out string, role serviceauth.Role, names []string, days int, now time.Time) error {
 	switch role {
-	case serviceauth.API, serviceauth.Broker, serviceauth.Authorizer, serviceauth.Console:
+	case serviceauth.API, serviceauth.Broker, serviceauth.Authorizer:
 	default:
 		return errors.New("invalid private service role")
 	}
