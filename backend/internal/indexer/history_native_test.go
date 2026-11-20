@@ -607,3 +607,28 @@ func TestNativeDecodeErrorNamesTransactionAndBlock(t *testing.T) {
 		t.Fatalf("got %q want prefix %q", decodeErr, want)
 	}
 }
+
+func TestMetadataRepairDecodeErrorNamesTransactionAndBlock(t *testing.T) {
+	_, b, raw := syntheticNativeFixture(t, false)
+	id := store.String(raw, "id")
+	for name, doc := range map[string]store.Document{"named": {"id": id, "outputs": 1}, "unnamed": {"id": "nope", "outputs": 1}} {
+		t.Run(name, func(t *testing.T) {
+			_, innerErr := decodeHistoryTransaction(doc, b, "mainnet")
+			if innerErr == nil {
+				t.Fatal("expected malformed transaction rejection")
+			}
+			_, err := decodeRepairTransaction(doc, b, "mainnet")
+			want := "invalid history transaction " + id + " in block "
+			if name == "unnamed" {
+				want = "invalid history transaction <unknown> in block "
+			}
+			want += strconv.FormatInt(b.Slot, 10) + "/" + b.Hash + ": "
+			if err == nil || !strings.HasPrefix(err.Error(), want) {
+				t.Fatalf("got %v want prefix %q", err, want)
+			}
+			if errors.Unwrap(err) == nil || errors.Unwrap(err).Error() != innerErr.Error() {
+				t.Fatalf("inner error lost: %v", err)
+			}
+		})
+	}
+}
