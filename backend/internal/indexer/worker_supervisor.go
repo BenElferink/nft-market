@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log/slog"
 	"sync/atomic"
 	"time"
 
@@ -171,8 +172,13 @@ func (e *Engine) sourceWorker(ctx context.Context, name string) error {
 	for ctx.Err() == nil {
 		acquireCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 		lease, err := e.DB.AcquireWorkerLease(acquireCtx, "chain-source:"+e.Provider.Config.Public.Network, e.ProcessID, sourceLeaseTTL)
+		timedOut := acquireCtx.Err() != nil && ctx.Err() == nil
 		cancel()
-		if errors.Is(err, store.ErrWorkerLeaseHeld) {
+		// A per-attempt timeout means the row is busy or held, not a failure.
+		if errors.Is(err, store.ErrWorkerLeaseHeld) || (err != nil && timedOut && errors.Is(err, context.DeadlineExceeded)) {
+			if err != nil && !errors.Is(err, store.ErrWorkerLeaseHeld) {
+				slog.Warn("chain source acquire timed out; retrying", "network", e.Provider.Config.Public.Network)
+			}
 			if !pause(ctx, idle.next()) {
 				return nil
 			}
@@ -187,6 +193,14 @@ func (e *Engine) sourceWorker(ctx context.Context, name string) error {
 			releaseCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 			_ = lease.Release(releaseCtx)
 			stop()
+			if store.IsLockTimeout(err) && ctx.Err() == nil {
+				// A stale backend still holds a job row; stay standby.
+				slog.Warn("chain source recovery blocked by lock timeout; retrying", "network", e.Provider.Config.Public.Network)
+				if !pause(ctx, idle.next()) {
+					return nil
+				}
+				continue
+			}
 			return err
 		}
 		renewResult := make(chan error, 1)
