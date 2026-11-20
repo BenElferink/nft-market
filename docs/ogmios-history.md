@@ -355,6 +355,21 @@ Discovery stops after a block reaches 48 distinct minted units;
 metadata-only repair uses 250 to amortize authenticated connections through dense
 mint segments without increasing concurrency. Both thresholds finish the whole
 block, so the last block can cross the unit threshold within the byte bounds.
+Each discovery pull logs one INFO line, `history pull`, whether it succeeds
+or fails: `source` (`native` or `ogmios`; a native outage that falls back to
+Ogmios logs both), `stop_reason`, `blocks`, `bytes`, `minted_units`,
+`from_height`/`from_slot`, `to_height`/`to_slot`, and millisecond durations
+`open_ms` (checkpoint proof plus process/session setup), `stream_ms`,
+`stability_ms` (native only), `decode_ms`, `commit_ms`, `ack_ms` and
+`total_ms`. Stop reasons: `unit_bound` (48 minted units), `byte_bound`,
+`block_bound` (5000), `response_bound` (10000), `stream_budget` (the 6 s native
+or 90 s Ogmios time budget), `tip` (stable-tip cutoff), `provider_yield`
+(source ended after buffering blocks), `yield` (no new block; logged at
+DEBUG and not kept as the last pull), `target`
+(metadata repair; not logged) and `error`. Failures add a fixed `error_class`
+and never the raw error text. Compare `total_ms` against `stream_ms` to see
+fixed per-pull overhead; the last pull is also in the worker snapshot
+([capacity snapshots](continuous-worker.md#private-capacity-snapshots)).
 Each batch authenticates the frozen
 target and its own exact resume point on one Ogmios connection, validates complete
 ancestry, and commits metadata plus its separate checkpoint under the queue lease.

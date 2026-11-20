@@ -29,6 +29,7 @@ func NewProcessID() (string, error) {
 
 type WorkerStatus struct {
 	chainTip           atomic.Pointer[WorkerChainTip]
+	lastPull           atomic.Pointer[WorkerLastPull]
 	chainReady         atomic.Bool
 	marketReady        atomic.Bool
 	archiveEnabled     bool
@@ -42,6 +43,14 @@ type WorkerStatus struct {
 func (s *WorkerStatus) observeChainTip(tip provider.Point) {
 	if s != nil {
 		s.chainTip.Store(&WorkerChainTip{Slot: tip.Slot, BlockHash: tip.Hash, ObservedAt: time.Now().UTC()})
+	}
+}
+
+// Cached by the indexer after every pull, so snapshots add no SQL load. Pulls
+// run only on the source-lease owner; other processes report none.
+func (s *WorkerStatus) observePull(p WorkerLastPull) {
+	if s != nil {
+		s.lastPull.Store(&p)
 	}
 }
 
