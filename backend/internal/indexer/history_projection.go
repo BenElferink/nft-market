@@ -3,9 +3,11 @@ package indexer
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sort"
 
 	"github.com/benelferink/nft-market/backend/internal/cardano"
+	"github.com/benelferink/nft-market/backend/internal/store"
 )
 
 // The source adapter owns transport, original bytes and chain identity. Decode
@@ -31,7 +33,13 @@ func decodeHistoryBlock(ctx context.Context, block Block, network string) (decod
 		}
 		transaction, err := decodeHistoryTransaction(raw, block, network)
 		if err != nil {
-			return decodedHistoryBlock{}, err
+			// Native blocks are decoded (and wrapped) in DecodeOriginalBlock first, so
+			// this wrap only names Ogmios-path transactions. The id may be absent.
+			id := store.String(raw, "id")
+			if !cardano.Hash.MatchString(id) {
+				id = "<unknown>"
+			}
+			return decodedHistoryBlock{}, fmt.Errorf("invalid history transaction %s in block %d/%s: %w", id, block.Slot, block.Hash, err)
 		}
 		if seenTransactions[transaction.ID] {
 			return decodedHistoryBlock{}, errors.New("duplicate transaction in history block")

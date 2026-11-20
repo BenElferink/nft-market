@@ -120,7 +120,9 @@ Within each block, ingestion decodes every transaction and fetches referenced
 retained outputs in one ordered, locked read. Blocks without inputs skip that
 read. A block-local map follows transaction order, adding retained outputs as
 they are created and marking them spent, including same-block continuations.
-Repeated consumption still rejects the entire commit. There is no cross-block
+Repeated consumption still rejects the entire commit. A reference input that is
+also spent by the same transaction is accepted, and its availability is checked
+before that transaction's own spends. There is no cross-block
 cache; transaction outputs, witness datums and canonical redeemer indices keep
 their existing evidence rules. This reduces database round-trips without changing
 the pull bounds, provider concurrency, queue leases or atomic cursor fences.

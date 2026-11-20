@@ -117,14 +117,19 @@ func decodeHistoryTransaction(raw store.Document, b Block, network string) (hist
 			if !ok || len(references) > 65535 {
 				return t, errors.New("invalid history reference inputs")
 			}
+			// A reference may also be a spent input: the ledger allows that at PV7-8
+			// and PV11+, and only PV9-10 enforce disjointness. History comes from
+			// node-served chain blocks the ledger already applied, so overlap is
+			// accepted in every era.
+			seenReferences := map[string]bool{}
 			for _, value := range references {
 				d := mapOf(value)
 				n, valid := strictInteger(d["index"])
 				ref := cardano.Ref{TxHash: strings.ToLower(store.String(mapOf(d["transaction"]), "id")), Index: uint32(n)}
-				if !valid || n < 0 || n > 65535 || !cardano.Hash.MatchString(ref.TxHash) || seen[ref.String()] || ref.TxHash == t.ID {
-					return t, errors.New("invalid or overlapping history reference input")
+				if !valid || n < 0 || n > 65535 || !cardano.Hash.MatchString(ref.TxHash) || seenReferences[ref.String()] || ref.TxHash == t.ID {
+					return t, errors.New("invalid or duplicate history reference input")
 				}
-				seen[ref.String()] = true
+				seenReferences[ref.String()] = true
 				t.References = append(t.References, ref)
 			}
 		}
