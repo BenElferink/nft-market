@@ -63,6 +63,9 @@ func TestPostgreSQL18QualificationBackup(t *testing.T) {
 	if _, err = baseline.Apply(ctx, owner); err != nil {
 		t.Fatal(err)
 	}
+	if _, err = baseline.ApplyProviderRecoveryUpgrade(ctx, owner); err != nil {
+		t.Fatal(err)
+	}
 	password := "backup_fixture_password_0123456789_ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 	if err = baseline.ProvisionLogin(ctx, owner, "aggro_render_backup", password); err != nil {
 		t.Fatal(err)

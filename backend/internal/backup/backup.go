@@ -10,10 +10,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash"
 	"io"
 	"os"
 	"path"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/benelferink/nft-market/backend/baseline"
@@ -55,6 +57,7 @@ type Options struct {
 	Bucket, Prefix  string
 	Dump            DumpFunc
 	MaxBytes        int64
+	chunkBytes      int64 // test-only override below ChunkBytes
 }
 type Manifest struct {
 	Version          int                   `json:"version"`
@@ -199,48 +202,36 @@ func Run(ctx context.Context, pool *pgxpool.Pool, objects Objects, options Optio
 	if e != nil {
 		return result, e
 	}
-	for _, reference := range manifest.References {
-		if options.VerifyReference == nil || options.VerifyReference(ctx, reference) != nil {
-			return result, errors.New("pinned source object verification failed")
-		}
+	if e = verifyReferences(ctx, manifest.References, options.VerifyReference); e != nil {
+		return result, e
 	}
-	f, e := os.CreateTemp("", "aggro-sql-backup-*")
-	if e != nil {
-		return result, errors.New("backup spool unavailable")
+	chunkSize := ChunkBytes
+	if options.chunkBytes > 0 && options.chunkBytes < ChunkBytes {
+		chunkSize = options.chunkBytes
 	}
-	defer func() { f.Close(); os.Remove(f.Name()) }()
-	hash := sha256.New()
-	bound := &boundedWriter{Writer: io.MultiWriter(f, hash), remaining: options.MaxBytes}
+	// The dump streams through one reusable chunk buffer; no full local spool exists.
+	sink := &chunkSink{ctx: ctx, objects: objects, bucket: options.Bucket, dir: path.Dir(key), buf: make([]byte, min(chunkSize, options.MaxBytes)), hash: sha256.New()}
+	bound := &boundedWriter{Writer: sink, remaining: options.MaxBytes}
 	if e = options.Dump(ctx, conn.Conn(), snapshot, bound); e != nil {
-		return result, errors.New("PostgreSQL 18 snapshot dump failed")
+		return result, dumpFailure(ctx, e, sink, bound, options.MaxBytes)
+	}
+	if sink.err != nil || bound.exceeded {
+		return result, dumpFailure(ctx, nil, sink, bound, options.MaxBytes)
 	}
 	manifest.DumpBytes = options.MaxBytes - bound.remaining
-	manifest.DumpSHA256 = hex.EncodeToString(hash.Sum(nil))
+	manifest.DumpSHA256 = hex.EncodeToString(sink.hash.Sum(nil))
 	if manifest.DumpBytes < 1 {
 		return result, errors.New("empty backup dump")
 	}
-	// Release the repeatable-read snapshot before object I/O; its exact references
-	// and SQL archive are already captured. GC is disabled for every object store.
+	// Release the repeatable-read snapshot before the final object I/O; its exact
+	// references and SQL archive are already captured. GC is disabled for every object store.
 	if e = tx.Commit(ctx); e != nil {
 		return result, errors.New("backup snapshot completion failed")
 	}
-	for offset := int64(0); offset < manifest.DumpBytes; offset += ChunkBytes {
-		size := min(ChunkBytes, manifest.DumpBytes-offset)
-		reader := io.NewSectionReader(f, offset, size)
-		h := sha256.New()
-		if _, e = io.Copy(h, reader); e != nil {
-			return result, errors.New("backup spool read failed")
-		}
-		_, _ = reader.Seek(0, io.SeekStart)
-		loc, e := objects.Put(ctx, path.Dir(key)+fmt.Sprintf("/part-%06d.dump", len(manifest.Chunks)), reader, size, hex.EncodeToString(h.Sum(nil)), "application/octet-stream")
-		if e != nil {
-			return result, errors.New("backup chunk upload failed")
-		}
-		if loc.Validate() != nil || loc.Bucket != options.Bucket || loc.Key != path.Dir(key)+fmt.Sprintf("/part-%06d.dump", len(manifest.Chunks)) || loc.Size != size || loc.SHA256 != hex.EncodeToString(h.Sum(nil)) {
-			return result, errors.New("backup chunk identity mismatch")
-		}
-		manifest.Chunks = append(manifest.Chunks, loc)
+	if e = sink.flush(); e != nil {
+		return result, dumpFailure(ctx, nil, sink, bound, options.MaxBytes)
 	}
+	manifest.Chunks = sink.chunks
 	body, e := json.Marshal(manifest)
 	if e != nil || len(body) > MaxManifestBytes {
 		return result, errors.New("backup manifest exceeds bound")
@@ -351,14 +342,18 @@ func references(ctx context.Context, tx pgx.Tx) ([]objectstore.Locator, error) {
 	return out, rows.Err()
 }
 
+var errByteBound = errors.New("backup byte bound exceeded")
+
 type boundedWriter struct {
 	io.Writer
 	remaining int64
+	exceeded  bool
 }
 
 func (w *boundedWriter) Write(p []byte) (int, error) {
 	if int64(len(p)) > w.remaining {
-		return 0, errors.New("backup byte bound exceeded")
+		w.exceeded = true
+		return 0, errByteBound
 	}
 	n, e := w.Writer.Write(p)
 	w.remaining -= int64(n)
@@ -476,4 +471,121 @@ func rollback(tx pgx.Tx) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	_ = tx.Rollback(ctx)
+}
+
+// chunkSink hashes the whole dump and uploads each full ChunkBytes buffer as an
+// immutable part, reusing one buffer. Its first error is sticky.
+type chunkSink struct {
+	ctx         context.Context
+	objects     Objects
+	bucket, dir string
+	buf         []byte
+	n           int
+	hash        hash.Hash
+	chunks      []objectstore.Locator
+	err         error
+}
+
+func (s *chunkSink) Write(p []byte) (int, error) {
+	if s.err != nil {
+		return 0, s.err
+	}
+	s.hash.Write(p)
+	written := 0
+	for len(p) > 0 {
+		c := copy(s.buf[s.n:], p)
+		s.n += c
+		written += c
+		p = p[c:]
+		if s.n == len(s.buf) {
+			if s.flush() != nil {
+				return written, s.err
+			}
+		}
+	}
+	return written, nil
+}
+
+func (s *chunkSink) flush() error {
+	if s.err != nil || s.n == 0 {
+		return s.err
+	}
+	data := s.buf[:s.n]
+	digest := sha256.Sum256(data)
+	sum := hex.EncodeToString(digest[:])
+	index := len(s.chunks)
+	key := s.dir + fmt.Sprintf("/part-%06d.dump", index)
+	loc, e := s.objects.Put(s.ctx, key, bytes.NewReader(data), int64(len(data)), sum, "application/octet-stream")
+	if errors.Is(e, objectstore.ErrConflict) {
+		s.err = fmt.Errorf("backup chunk %d identity conflict", index)
+	} else if e != nil {
+		s.err = fmt.Errorf("backup chunk %d upload failed", index)
+	} else if loc.Validate() != nil || loc.Bucket != s.bucket || loc.Key != key || loc.Size != int64(len(data)) || loc.SHA256 != sum {
+		s.err = fmt.Errorf("backup chunk %d identity mismatch", index)
+	} else {
+		s.chunks = append(s.chunks, loc)
+		s.n = 0
+	}
+	return s.err
+}
+
+// dumpFailure names the cause: an expired deadline or cancellation, then the sink
+// or byte bound, fail first; pg_dump's resulting EPIPE or kill is only the symptom.
+// Only sanitized DumpError text is shown.
+func dumpFailure(ctx context.Context, e error, sink *chunkSink, bound *boundedWriter, max int64) error {
+	switch {
+	case ctx.Err() != nil:
+		return errors.New("backup deadline exceeded or cancelled during snapshot dump")
+	case sink.err != nil:
+		return sink.err
+	case bound.exceeded:
+		return fmt.Errorf("PostgreSQL 18 snapshot dump exceeded the %d byte output bound", max)
+	}
+	var de *DumpError
+	if errors.As(e, &de) {
+		return fmt.Errorf("PostgreSQL 18 snapshot dump failed: %s", de.Reason)
+	}
+	return errors.New("PostgreSQL 18 snapshot dump failed")
+}
+
+const referenceConcurrency = 8
+
+// verifyReferences checks every pinned source object with bounded concurrency,
+// failing closed on the first error or cancellation.
+func verifyReferences(ctx context.Context, refs []objectstore.Locator, verify func(context.Context, objectstore.Locator) error) error {
+	fail := errors.New("pinned source object verification failed")
+	if len(refs) == 0 {
+		return nil
+	}
+	if verify == nil {
+		return fail
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	var wg sync.WaitGroup
+	var once sync.Once
+	var failed bool
+	sem := make(chan struct{}, referenceConcurrency)
+	for _, ref := range refs {
+		select {
+		case sem <- struct{}{}:
+		case <-ctx.Done():
+		}
+		if ctx.Err() != nil {
+			break
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			defer func() { <-sem }()
+			if verify(ctx, ref) != nil {
+				once.Do(func() { failed = true; cancel() })
+			}
+		}()
+	}
+	wg.Wait()
+	if failed || ctx.Err() != nil {
+		return fail
+	}
+	return nil
 }
