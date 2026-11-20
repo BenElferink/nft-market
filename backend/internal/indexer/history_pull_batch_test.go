@@ -63,8 +63,8 @@ func TestHistoryPullMintWindowsPreserveWholeBlocks(t *testing.T) {
 			}
 		})
 	}
-	if discoveryUnits != 48 {
-		t.Fatal("production pull window changed without acceptance evidence")
+	if discoveryUnits != 48 || nativeDiscoveryUnits != 250 {
+		t.Fatal("production pull window changed without acceptance evidence (NFT-375 pull timings, NFT-404 native commit-under-renewal measurement)")
 	}
 }
 func TestHistoryPullByteBoundaryAndFailures(t *testing.T) {

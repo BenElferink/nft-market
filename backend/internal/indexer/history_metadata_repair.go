@@ -67,7 +67,8 @@ type metadataRepair struct {
 }
 
 // Metadata repair only merges display fields and updates existing assets. It
-// does not enqueue the per-asset ledger work that limits discovery to 48 units.
+// does not enqueue the per-asset ledger work that limits Ogmios discovery to 48
+// units (native discovery uses nativeDiscoveryUnits).
 // Match the final projection page's budget to amortize authenticated handshakes
 // in dense mint segments. Whole blocks remain indivisible, so the last block
 // may cross this threshold; the byte, block and pull-time caps still apply.

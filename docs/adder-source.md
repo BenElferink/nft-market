@@ -61,6 +61,19 @@ slot/hash on each open.
 The application requests one event at a time. The native input has no application
 prefetch queue. Native messages and backend frames have byte bounds; a discovery
 pull is also bounded by total bytes, blocks, responses, mint units and time.
+The native mint-unit bound is 250, applied after whole blocks: the pull stops
+after the block that reaches 250 distinct minted units, so the last block may
+exceed it within the byte bounds. Native per-unit work is SQL only (no provider
+calls and no per-unit `sync-asset` jobs) and fixed per-pull proofs dominate, so
+a larger window amortizes them (NFT-375). The single atomic commit
+must stay well under the 10 s source-lease renewal window (NFT-404). Production
+pulls of 48-93 units fitted about 1.6 s plus 8.3 ms per unit with no measurable
+per-block term, which projects to about 3.7 s at 250. That is an extrapolation,
+not a guarantee: the whole last block can carry the commit past 250 units,
+CIP-68 references project four asset rows each, and per-policy media and
+collection refreshes grow with policy size. Watch `commit_ms` in the
+`history pull` log; lease-loss coupling is tracked in NFT-411. Ogmios and legacy
+discovery keep the 48-unit bound.
 The child owns a six-second cancellation deadline and a seven-second hard exit
 which survive backend death. An independently watched parent pipe cancels a
 stalled provider immediately on EOF. Cancellation also closes blocked output.

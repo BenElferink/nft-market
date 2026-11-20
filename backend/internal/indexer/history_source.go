@@ -27,7 +27,7 @@ func (e *Engine) sourceCheckpoint(ctx context.Context, j *queue.Job, height, slo
 // Pulls close every upstream connection and admission lease before returning
 // to SQL. The retained handle can only acknowledge the eventual durable commit.
 func (e *Engine) pullChainSource(ctx context.Context, cp provider.Checkpoint, blocks []Block) (historyPull, provider.ChainStream, error) {
-	return e.pullChainSourceBounded(ctx, cp, blocks, discoveryUnits, nil)
+	return e.pullChainSourceBounded(ctx, cp, blocks, nativeDiscoveryUnits, nil)
 }
 
 // Metadata replay uses its own durable checkpoint and frozen endpoint. Ordinary
