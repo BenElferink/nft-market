@@ -123,6 +123,9 @@ func TestOfflineHelperNeverOverwritesAndRefusesAmbiguousIdentities(t *testing.T)
 			t.Fatal("invalid lifetime accepted")
 		}
 	}
+	if createLeaf(ca, filepath.Join(base, "leaf"), serviceauth.Role("console"), []string{"console.internal"}, 30, now) == nil {
+		t.Fatal("retired console role accepted")
+	}
 	if createLeaf(ca, filepath.Join(base, "leaf"), serviceauth.Role("api/other"), []string{"api.internal"}, 30, now) == nil {
 		t.Fatal("unknown role accepted")
 	}

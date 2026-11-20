@@ -170,3 +170,23 @@ func TestAmbiguousAndUnverifiedIdentitiesFailClosed(t *testing.T) {
 		}
 	}
 }
+
+func TestRetiredConsoleIdentityIsRefused(t *testing.T) {
+	const console = "spiffe://aggro.internal/console"
+	u, err := url.Parse(console)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leaf := &x509.Certificate{URIs: []*url.URL{u}}
+	state := &tls.ConnectionState{PeerCertificates: []*x509.Certificate{leaf}, VerifiedChains: [][]*x509.Certificate{{leaf}}}
+	if role, err := Identity(state); err == nil || role != "" {
+		t.Fatalf("accepted retired console identity: %q", role)
+	}
+	if Role("console").valid() {
+		t.Fatal("console role is valid")
+	}
+	creds := newCA(t).credentials(t, Role("console"), console)
+	if _, err := creds.ServerTLS(); err == nil {
+		t.Fatal("console credentials accepted")
+	}
+}

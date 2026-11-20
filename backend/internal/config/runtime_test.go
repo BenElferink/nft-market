@@ -68,3 +68,14 @@ func TestRuntimePoolOverridesAndTimeoutBounds(t *testing.T) {
 		t.Setenv(key, "")
 	}
 }
+
+func TestRetiredConsoleWorkloadHasNoRuntime(t *testing.T) {
+	for _, command := range []string{"admin", "console", "console-password-hash"} {
+		if got := RuntimeWorkload(command); got != "" {
+			t.Fatalf("%s maps to workload %q", command, got)
+		}
+	}
+	if RuntimeWorkload("api") == "" {
+		t.Fatal("supported workload lost")
+	}
+}

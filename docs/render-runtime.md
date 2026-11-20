@@ -236,3 +236,13 @@ explicitly admitted restoration of older backups; see the
 [forward upgrade and restore procedure](render-database-baseline.md#explicit-provider-recovery-forward-upgrade).
 Removing delivery staging neither removes the SQL upgrade nor weakens runtime
 verification, and it does not enable trading or provider ingestion.
+
+## Decommission the console service
+
+The operator console is removed from source, the image and delivery. Once this
+change is merged and the four-role delivery is live, suspend and then delete the
+Render service `nft-market-console`, remove the `console.aggro.pro` DNS record and
+delete the `CONSOLE_ORIGIN` and `CONSOLE_PASSWORD_HASH` secrets. Keep
+`BASELINE_CONSOLE_PASSWORD_FILE` and the console database role until NFT-382
+removes them. Deleting the service is an operator action; it does not change
+the market activation boundary.

@@ -23,7 +23,7 @@ func TestRenderWorkloadIsolation(t *testing.T) {
 			t.Fatalf("%s: %v", command, err)
 		}
 	}
-	for _, command := range []string{"worker", "capacity-controller", "chain-indexer", "market-indexer", "migrate", "admin-collector", "loyalty-activate"} {
+	for _, command := range []string{"worker", "capacity-controller", "chain-indexer", "market-indexer", "migrate", "admin-collector", "loyalty-activate", "admin", "console", "console-password-hash"} {
 		if (&Config{}).ConfigureRuntime(command) == nil {
 			t.Fatalf("legacy command %s accepted", command)
 		}
