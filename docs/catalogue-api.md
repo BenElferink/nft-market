@@ -91,15 +91,22 @@ Unknown is always `null`, never `0`.
   `catalogue.sales.price_lovelace` per sale row (an order-scoped sale carries one
   price for the whole order and is not repeated per member). Rows with no venue
   are not attributed. `liquidity` is `null` for every venue when no aggregate has
-  ever been computed, or when the last good one is older than ten minutes.
+  ever been computed, or when the last good one is older than thirty minutes.
 
 Only chain data and registry facts are exposed: never process, lease, queue,
 provider-admission or raw error detail, and never the block hash. The request
-path performs no provider call and no table scan: the handler reads one
+path performs no table scan: the handler reads one
 `operations.home_rollups` row, scope `protocol:cardano`, that the broker keeps
 current (see [indexing pipelines](indexer-pipelines.md#protocol-rollup)), plus
-the same `tradingAvailable` value `/config` returns. If that read fails the
+the same `tradingAvailable` value `/config` returns. With a live market and an
+installed release that value may consult the chain provider
+(verify/lookup/resolve); the whole computation runs under a 3 s deadline, and
+if availability cannot be determined in time executable venues fail safe to
+`pending`. If the row read fails the
 endpoint returns the normal uncached API error; a missing or unreadable row
 yields `unavailable` and null liquidity with the venue list intact. Freshness is
-the broker's 15 s tip cadence plus the 5 s cache lifetime; liquidity is at most
-about 60 s old plus the cache lifetime. No new index, table or grant is used.
+the broker's 15 s tip cadence plus the 5 s cache lifetime; liquidity is
+recomputed every 10 min (the listings-by-venue count has no venue index; adding
+one is a tracked follow-up) and is at most about 10 min old plus the cache
+lifetime. Waiters of a computation that ignores its deadline give up after 3.5 s
+with the normal unavailable error and the next request recomputes. No new index, table or grant is used.

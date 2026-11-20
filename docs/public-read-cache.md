@@ -11,12 +11,14 @@ handler dependencies, origin behavior and gateway configuration together.
 Market browse representations have five seconds of shared freshness, as does
 `GET /protocol` (see [catalogue API](catalogue-api.md#protocol-overview)); the
 protocol handler reads one
-broker-maintained rollup row (no provider call, no scan) and additionally
-memoizes it with the `/config` availability value for five seconds per instance
-behind a single in-flight read, bounding work for credentialed or cache-bypassing
+broker-maintained rollup row (no scan) and additionally
+memoizes it with the `/config` availability value (which, with a live market
+and a release set, may call the chain provider, bounded by a 3 s deadline;
+undeterminable availability leaves executable venues `pending`) for five
+seconds per instance behind a single in-flight read, bounding work for credentialed or cache-bypassing
 requests. Tip status is derived per request from the stored observation, so the
 memo cannot make a tip look fresher. Tip freshness is the broker's 15 s cadence
-plus the cache TTL; liquidity is at most about a minute old plus the TTL. The public
+plus the cache TTL; liquidity is at most about ten minutes old plus the TTL. The public
 mint-image and sitemap metadata routes have 60 seconds. Successful anonymous
 responses use `public, max-age=0, s-maxage=N, must-revalidate`; `Date` and `Age`
 preserve the original expiry across warm-origin hits. There is no stale-on-error

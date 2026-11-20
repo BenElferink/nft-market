@@ -223,8 +223,13 @@ func TestProtocolMissingAndInvalidRowsBecomeUnknownNeverZero(t *testing.T) {
 	if c.Tip.Status != "stale" || c.Tip.StableTargetSlot != nil || c.Tip.ObservedSlot == nil {
 		t.Fatalf("stale: %+v", c.Tip)
 	}
-	// A last-good aggregate older than ten minutes is unknown.
+	// An aggregate one cadence (10 min) old, plus a missed refresh, is still shown.
 	c = build(&fakeProtocolSources{row: rollupRow(now, 50000, time.Second, i64(1), map[string]store.ProtocolVenueLiquidity{}, 11*time.Minute)})
+	if c.Venues[0].Liquidity == nil {
+		t.Fatalf("liquidity within the 30 minute cutoff must be served: %+v", c.Venues[0])
+	}
+	// A last-good aggregate older than thirty minutes is unknown.
+	c = build(&fakeProtocolSources{row: rollupRow(now, 50000, time.Second, i64(1), map[string]store.ProtocolVenueLiquidity{}, 31*time.Minute)})
 	if c.Venues[0].Liquidity != nil || c.Tip.Status != "ok" {
 		t.Fatalf("expired liquidity: %+v", c.Venues[0])
 	}
@@ -396,6 +401,26 @@ func TestProtocolMemoCanceledLeaderDoesNotFailWaiters(t *testing.T) {
 	close(release)
 	if err := <-waiter; err != nil {
 		t.Fatalf("waiter failed because the leader left: %v", err)
+	}
+}
+
+func TestProtocolMemoWedgedComputationDoesNotBlockLaterRequests(t *testing.T) {
+	var memo protocolMemo
+	block := make(chan struct{})
+	defer close(block)
+	wedged := func(context.Context) (*protocolSnapshot, error) { <-block; return &protocolSnapshot{}, nil }
+	start := time.Now()
+	if _, err := memo.get(context.Background(), time.Now, wedged); err == nil {
+		t.Fatal("a wedged computation must fail the waiter")
+	}
+	if elapsed := time.Since(start); elapsed < protocolComputeTimeout || elapsed > protocolComputeTimeout+protocolWaitMargin+2*time.Second {
+		t.Fatalf("waiter gave up after %v", elapsed)
+	}
+	// The next request starts a fresh computation instead of joining the wedge.
+	if snap, err := memo.get(context.Background(), time.Now, func(context.Context) (*protocolSnapshot, error) {
+		return &protocolSnapshot{generatedAt: time.Now()}, nil
+	}); err != nil || snap == nil {
+		t.Fatalf("later request blocked by the wedged flight: %v", err)
 	}
 }
 

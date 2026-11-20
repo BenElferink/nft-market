@@ -37,9 +37,13 @@ publishes (live `chain-source:<network>` lease, valid `chainTip`, heartbeat at
 most 45 s old) and the history cursor's covered slot; it opens no provider
 session. Every writer takes a transaction advisory lock and merges, so an older
 observation never replaces a newer one. The per-venue listing and 1d/7d/30d
-sales aggregates are recomputed at most once a minute cluster-wide (a try-only
-advisory lock plus a `computedAt` re-check), each query with its own 30 s bound;
-a failure keeps the last good aggregate. An unhealthy source leaves the stored
+sales aggregates are recomputed at most once every 10 minutes cluster-wide (a try-only
+advisory lock plus a `computedAt` re-check; a `computedAt` ahead of the local
+clock counts as fresh), each query with its own 30 s bound; a failure keeps the
+last good aggregate. The listings-by-venue count filters on an unindexed body
+key and reads every listing, hence the 10 minute cadence; a venue index is a
+tracked follow-up that would allow a shorter one. The API treats an aggregate
+older than 30 minutes as unknown. An unhealthy source leaves the stored
 head to age into `stale` on the read side. The standby and request-only brokers
 do not run it.
 

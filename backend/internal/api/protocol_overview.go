@@ -24,6 +24,9 @@ const (
 	protocolMemoTTL = 5 * time.Second
 	// protocolComputeTimeout is the whole-computation deadline.
 	protocolComputeTimeout = 3 * time.Second
+	// protocolWaitMargin is how long past protocolComputeTimeout a waiter keeps
+	// waiting for a computation that ignores its context before it gives up.
+	protocolWaitMargin = 500 * time.Millisecond
 	// protocolTipFreshness mirrors the console's two minute node-head bound.
 	protocolTipFreshness = 2 * time.Minute
 	// protocolTipFutureSkew tolerates small clock differences before an
@@ -66,6 +69,8 @@ type protocolFlight struct {
 	done  chan struct{}
 	value *protocolSnapshot
 	err   error
+	// abandoned is set under protocolMemo.mu when a waiter timed out.
+	abandoned bool
 }
 
 // get returns the memoized snapshot, joining or starting the single in-flight
@@ -96,20 +101,38 @@ func (m *protocolMemo) get(ctx context.Context, now func() time.Time, compute fu
 			}()
 			m.mu.Lock()
 			flight.value, flight.err = value, err
-			if err == nil {
-				m.value, m.at = value, now()
+			// A flight a waiter already gave up on was superseded: it neither
+			// stores a result nor clears its successor.
+			if !flight.abandoned {
+				if err == nil {
+					m.value, m.at = value, now()
+				}
+				m.flight = nil
 			}
-			m.flight = nil
 			m.mu.Unlock()
 			close(flight.done)
 		}()
 	}
 	m.mu.Unlock()
+	// A source that ignores its context must not block later requests: waiters
+	// stop at the compute deadline plus a margin and the flight is superseded so
+	// the next request starts a fresh computation.
+	timer := time.NewTimer(protocolComputeTimeout + protocolWaitMargin)
+	defer timer.Stop()
 	select {
 	case <-flight.done:
 		return flight.value, flight.err
 	case <-ctx.Done():
 		return nil, ctx.Err()
+	case <-timer.C:
+		m.mu.Lock()
+		flight.abandoned = true
+		if m.flight == flight {
+			m.flight = nil
+		}
+		m.mu.Unlock()
+		slog.Error("protocol computation exceeded its deadline")
+		return nil, unavailable("Protocol facts are temporarily unavailable.")
 	}
 }
 
@@ -265,7 +288,9 @@ func buildProtocolOverview(network string, snap *protocolSnapshot, now time.Time
 }
 
 // protocolSources is the seam between the read and its producers; production
-// uses the server, tests substitute fakes. Neither source calls a chain provider.
+// uses the server, tests substitute fakes. The rollup read touches only the
+// database; tradingAvailable shares /config's logic, which with a live market
+// and an installed release may consult the chain provider.
 type protocolSources interface {
 	rollup(context.Context) (*store.ProtocolRollup, error)
 	tradingAvailable(context.Context) bool
@@ -281,8 +306,11 @@ func (p serverProtocolSources) rollup(ctx context.Context) (*store.ProtocolRollu
 	return p.s.DB.ReadProtocolRollup(ctx)
 }
 
-// tradingAvailable is the value GET /config returns. Any failure leaves venues
-// pending: the read never implies trading is live when it is not established.
+// tradingAvailable is the value GET /config returns. With a live market and a
+// release set, publicConfig may call the chain provider (Verify/ByUnit/Resolve);
+// that runs under the computation's protocolComputeTimeout. Any failure,
+// including a timeout, leaves executable venues pending: the read never implies
+// trading is live when it is not established.
 func (p serverProtocolSources) tradingAvailable(ctx context.Context) bool {
 	value, err := p.s.publicConfig(p.r.Clone(ctx))
 	if err != nil {
@@ -310,8 +338,10 @@ func goContained(wg *sync.WaitGroup, fn func() error) *error {
 }
 
 // protocolLiquidityMaxAge bounds how stale a last-good aggregate may be before
-// the read reports it unknown (the broker normally refreshes it every minute).
-const protocolLiquidityMaxAge = 10 * time.Minute
+// the read reports it unknown. The broker refreshes it every
+// indexer.ProtocolLiquidityInterval (10 min), so three intervals of slack keep
+// a normal cadence, or a few missed or failed refreshes, from showing null.
+const protocolLiquidityMaxAge = 3 * indexer.ProtocolLiquidityInterval
 
 // collectProtocol reads the rollup row and trading availability concurrently.
 // Only chain data and registry facts leave this function. A missing row, a

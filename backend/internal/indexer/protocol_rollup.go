@@ -13,8 +13,11 @@ const (
 	// refresh of the public protocol rollup.
 	ProtocolFactsInterval = 15 * time.Second
 	// ProtocolLiquidityInterval is the minimum age before the per-venue
-	// aggregates are recomputed, cluster-wide.
-	ProtocolLiquidityInterval = 60 * time.Second
+	// aggregates are recomputed, cluster-wide. The listings-by-venue count
+	// filters on an unindexed body key and reads every listing, so it runs
+	// every ten minutes; a venue index is a tracked follow-up that would allow
+	// a shorter cadence.
+	ProtocolLiquidityInterval = 10 * time.Minute
 )
 
 // RunProtocolRollup keeps operations.home_rollups scope protocol:<chain> current

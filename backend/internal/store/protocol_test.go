@@ -216,6 +216,18 @@ func TestProtocolRollupLiquiditySingleWriterAndLastGoodRetention(t *testing.T) {
 	if row.Liquidity == nil || row.Liquidity.Venues["aggro"].ListingCount != 1 || row.Liquidity.ComputedAt.After(t0.Add(time.Second)) {
 		t.Fatalf("last good aggregate lost: %+v", row.Liquidity)
 	}
+	// A computedAt ahead of this clock (another broker's skew) counts as fresh:
+	// no aggregate is computed. Renaming the table would fail any computation.
+	if _, err = db.Pool.Exec(ctx, `ALTER TABLE catalogue.listings RENAME TO listings_gone`); err != nil {
+		t.Fatal(err)
+	}
+	wrote, err = db.RefreshProtocolLiquidity(ctx, "mainnet", time.Minute, t0.Add(-time.Hour))
+	if _, e := db.Pool.Exec(ctx, `ALTER TABLE catalogue.listings_gone RENAME TO listings`); e != nil {
+		t.Fatal(e)
+	}
+	if err != nil || wrote {
+		t.Fatalf("future computedAt must skip before any work: %v %v", wrote, err)
+	}
 	// An older computation never replaces a newer aggregate.
 	if wrote, err = db.RefreshProtocolLiquidity(ctx, "mainnet", time.Second, t0.Add(-time.Hour)); err != nil || wrote {
 		t.Fatalf("older writer overwrote: %v %v", wrote, err)

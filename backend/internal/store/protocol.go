@@ -219,7 +219,8 @@ func (db *DB) RefreshProtocolFacts(ctx context.Context, network string, now time
 // RefreshProtocolLiquidity recomputes the per-venue aggregates when the stored
 // ones are older than minInterval. At most one computation runs cluster-wide:
 // the transaction-scoped advisory lock is try-only (a losing replica skips), and
-// the age is re-checked under it. A failed computation leaves the last good
+// the age is re-checked under it. A computedAt ahead of this clock (another
+// broker's skew) counts as fresh, so no work is done. A failed computation leaves the last good
 // aggregate and its computedAt in place. It reports whether it wrote.
 func (db *DB) RefreshProtocolLiquidity(ctx context.Context, network string, minInterval time.Duration, now time.Time) (bool, error) {
 	tx, err := db.Pool.Begin(ctx)
@@ -235,7 +236,7 @@ func (db *DB) RefreshProtocolLiquidity(ctx context.Context, network string, minI
 	if err != nil && !errors.Is(err, ErrProtocolRollupInvalid) {
 		return false, err
 	}
-	if current != nil && current.Network == network && current.Liquidity != nil && now.Sub(current.Liquidity.ComputedAt) < minInterval && now.After(current.Liquidity.ComputedAt) {
+	if current != nil && current.Network == network && current.Liquidity != nil && now.Sub(current.Liquidity.ComputedAt) < minInterval {
 		return false, nil
 	}
 	venues, err := ProtocolLiquidityFrom(ctx, tx)
