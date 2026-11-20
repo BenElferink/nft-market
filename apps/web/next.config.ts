@@ -1,4 +1,7 @@
 import type { NextConfig } from "next";
+import { assertSafeEnv } from "./env-guard.mjs";
+
+assertSafeEnv();
 
 const nextConfig: NextConfig = {
   // Keep repository guidance centralized at the workspace root.

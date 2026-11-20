@@ -26,6 +26,7 @@ export function ActivityCard({ event }: { event: ActivityEvent }) {
     title={title}
     mediaSeed={event.unit || event.policyId || event.id}
     image={event.image}
+    unit={collectionOffer ? undefined : event.unit}
     mediaKind={collectionOffer ? "logo" : "token"}
     data-testid="activity-card"
     data-event-id={event.id}

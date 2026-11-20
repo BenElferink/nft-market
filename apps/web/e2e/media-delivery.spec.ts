@@ -4,6 +4,7 @@ import { UNIT_ALPHA, waitForHomeDesks } from "./design-lock";
 const apiURL = `http://127.0.0.1:${Number(process.env.PLAYWRIGHT_API_PORT ?? 43110)}`;
 const cid = "QmSRFNTxHizrcoXuNb2oKbkSgKpt6npXw8PN7WEh6hLSbQ";
 const source = (file: string) => `${apiURL}/ipfs/${cid}/${file}.png`;
+const assetMedia = (variant: "thumb256" | "thumb512" | "large" | "original") => `${apiURL}/ipfs/asset/${UNIT_ALPHA}/${variant}`;
 const mediaRequests = `${apiURL}/ipfs/**`;
 let directGatewayRequests: string[] = [];
 function observeDirectGatewayRequests(page: Page) {
@@ -46,7 +47,7 @@ for (const width of [320, 768, 1440]) test(`API media loads eagerly and fits the
   page.on("pageerror", error => errors.push(error.message));
   await page.route(mediaRequests, image);
   await open(page);
-  await expect(hero(page)).toHaveAttribute("src", source("one"));
+  await expect(hero(page)).toHaveAttribute("src", assetMedia("large"));
   await expect(hero(page)).toHaveAttribute("loading", "eager");
   await expect(hero(page)).toHaveAttribute("fetchpriority", "high");
   await expect(hero(page)).not.toHaveAttribute("srcset");
@@ -68,10 +69,10 @@ for (const width of [320, 768, 1440]) test(`pending media shows a skeleton witho
   const response = new Promise<void>(resolve => { release = resolve; });
   await page.route(mediaRequests, async route => { await response; await image(route); });
   try {
-    const requested = page.waitForRequest(source("one"));
+    const requested = page.waitForRequest(assetMedia("large"));
     await open(page);
     await requested;
-    await expect(hero(page)).toHaveAttribute("src", source("one"));
+    await expect(hero(page)).toHaveAttribute("src", assetMedia("large"));
     const skeleton = page.getByTestId("asset-media").getByTestId("media-skeleton");
     await expect(skeleton).toBeVisible();
     await expect(skeleton).toHaveAttribute("aria-hidden", "true");
@@ -89,10 +90,11 @@ for (const width of [320, 768, 1440]) test(`pending media shows a skeleton witho
   }
 });
 
-for (const width of [320, 768, 1440]) for (const surface of ["home", "asset"]) test(`API media preserves the content path and filename on ${surface} at ${width}px`, async ({ page, request }) => {
+for (const width of [320, 768, 1440]) for (const surface of ["home", "asset"]) test(`API media uses the asset route on ${surface} and the legacy path for other files at ${width}px`, async ({ page, request }) => {
   await page.setViewportSize({ width, height: 900 });
   expect((await request.post(`${apiURL}/__fixture/media`, { data: { enabled: true, filenameQuery: true } })).ok()).toBe(true);
-  const url = `${source("one")}?filename=Art%20One.png`;
+  const url = surface === "asset" ? assetMedia("large") : assetMedia("thumb256");
+  const legacy = `${source("two")}`;
   const attempts: string[] = [];
   const errors: string[] = [];
   page.on("pageerror", error => errors.push(error.message));
@@ -116,11 +118,19 @@ for (const width of [320, 768, 1440]) for (const surface of ["home", "asset"]) t
   await displayed.scrollIntoViewIfNeeded();
   await expect(displayed).not.toHaveAttribute("crossorigin");
   await expect.poll(() => displayed.evaluate((element: HTMLImageElement) => element.complete && element.naturalWidth > 0)).toBe(true);
-  expect(attempts).toContain(url);
+  // The browser chooses the 256w or 512w candidate for the card layout.
+  if (surface === "asset") expect(attempts).toContain(url);
+  else expect(attempts.some(requested => requested === assetMedia("thumb256") || requested === assetMedia("thumb512"))).toBe(true);
+  if (surface === "home") await expect(displayed).toHaveAttribute("srcset", `${assetMedia("thumb256")} 256w, ${assetMedia("thumb512")} 512w`);
   const settled = attempts.length;
   await twoFrames(page);
   expect(attempts).toHaveLength(settled);
   if (surface === "asset") {
+    await expect(hero(page)).toHaveAttribute("src", url);
+    await page.getByRole("button", { name: "Alternate", exact: true }).click();
+    await expect(hero(page)).toHaveAttribute("src", legacy);
+    await loaded(page);
+    await page.getByTestId("asset-media-thumb").first().click();
     await expect(hero(page)).toHaveAttribute("src", url);
     await expect(page.getByTestId("asset-media").getByRole("status")).toHaveCount(0);
     await expect(page.getByTestId("asset-media").getByTestId("media-skeleton")).toHaveCount(0);
@@ -137,7 +147,7 @@ test("native media sources are discoverable and load without JavaScript", async 
     observeDirectGatewayRequests(page);
     await page.route(mediaRequests, image);
     await page.goto(`${baseURL}/asset/cardano/${UNIT_ALPHA}`, { waitUntil: "domcontentloaded" });
-    await expect(hero(page)).toHaveAttribute("src", source("one"));
+    await expect(hero(page)).toHaveAttribute("src", assetMedia("large"));
     await expect(hero(page)).toHaveAttribute("loading", "eager");
     await loaded(page);
     await expect(page.getByTestId("asset-media").getByTestId("media-skeleton")).toHaveCount(0);
@@ -207,7 +217,7 @@ for (const width of [320, 768, 1440]) test(`media visual QA captures home and as
   await page.screenshot({ path: test.info().outputPath(`asset-${width}.png`), fullPage: true, animations: "disabled" });
 });
 
-for (const width of [320, 768, 1440]) test(`an API 403 shows stock artwork and keyboard retry at ${width}px`, async ({ page }) => {
+for (const width of [320, 768, 1440]) test(`an API 403 shows stock artwork and keyboard retry of the same large URL at ${width}px`, async ({ page }) => {
   await page.setViewportSize({ width, height: 900 });
   let recovering = false;
   const attempts: string[] = [];
@@ -229,20 +239,20 @@ for (const width of [320, 768, 1440]) test(`an API 403 shows stock artwork and k
   await page.screenshot({ path: test.info().outputPath(`failed-${width}.png`), fullPage: true, animations: "disabled" });
   const retry = media.getByRole("button", { name: "Retry media" });
   await expect(retry).toBeVisible();
-  await expect(media.getByRole("link", { name: "Open original" })).toHaveAttribute("href", source("one"));
+  await expect(media.getByRole("link", { name: "Open original" })).toHaveAttribute("href", assetMedia("original"));
   await expect(page.getByTestId("asset-media-thumb").locator("button, a")).toHaveCount(0);
-  expect(attempts).toContain(source("one"));
+  expect(attempts).toContain(assetMedia("large"));
   const settled = attempts.length;
   await twoFrames(page);
   expect(attempts).toHaveLength(settled);
   recovering = true;
   await retry.focus();
   await expect(retry).toBeFocused();
-  const apiRetry = page.waitForRequest(source("one"));
+  const apiRetry = page.waitForRequest(assetMedia("large"));
   await page.keyboard.press("Enter");
   await apiRetry;
   await loaded(page);
-  await expect(hero(page)).toHaveAttribute("src", source("one"));
+  await expect(hero(page)).toHaveAttribute("src", assetMedia("large"));
   await expect(media.getByRole("status")).toHaveCount(0);
   await noOverflow(page);
 });
@@ -252,7 +262,7 @@ test("switching gallery files ignores an earlier pending API request", async ({ 
   const oldResponse = new Promise<void>(resolve => { resolveOld = resolve; });
   let held = false;
   await page.route(mediaRequests, async route => {
-    if (route.request().url() === source("one")) {
+    if (route.request().url() === assetMedia("large")) {
       held = true;
       await oldResponse;
     }
@@ -261,7 +271,7 @@ test("switching gallery files ignores an earlier pending API request", async ({ 
   try {
     await open(page);
     await expect.poll(() => held).toBe(true);
-    await expect(hero(page)).toHaveAttribute("src", source("one"));
+    await expect(hero(page)).toHaveAttribute("src", assetMedia("large"));
     await page.getByRole("button", { name: "Alternate", exact: true }).click();
     await expect(hero(page)).toHaveAttribute("src", source("two"));
     await loaded(page);
@@ -282,4 +292,52 @@ test("the opt-in fixture restores original captured media when disabled", async 
   const disabled = await (await request.get(`${apiURL}/assets/cardano/${UNIT_ALPHA}`)).json();
   expect(disabled.resolved.listing.image).toBe("/api/art/aggro-chain?kind=token");
   expect(disabled.resolved.listing.files[0].src).toBe("/api/art/aggro-chain?kind=logo");
+});
+
+const alphaCard = (page: Page) => page.getByTestId("top-sold").getByRole("img", { name: "Alpha", exact: true });
+async function openHome(page: Page) {
+  await page.goto("/", { waitUntil: "domcontentloaded" });
+  await expect(page.locator("header")).toHaveAttribute("data-ready", "true", { timeout: 30_000 });
+  await waitForHomeDesks(page);
+}
+
+test("card images are lazy, carry thumb256/thumb512 and ship in the no-JS HTML", async ({ page, browser, baseURL }) => {
+  await page.route(mediaRequests, image);
+  await openHome(page);
+  const card = alphaCard(page);
+  await expect(card).toHaveAttribute("src", assetMedia("thumb256"));
+  await expect(card).toHaveAttribute("srcset", `${assetMedia("thumb256")} 256w, ${assetMedia("thumb512")} 512w`);
+  await expect(card).toHaveAttribute("loading", "lazy");
+  await expect(card).not.toHaveAttribute("crossorigin");
+  await card.scrollIntoViewIfNeeded();
+  await expect.poll(() => card.evaluate((element: HTMLImageElement) => element.complete && element.naturalWidth > 0)).toBe(true);
+  const context = await browser.newContext({ javaScriptEnabled: false });
+  try {
+    const plain = await context.newPage();
+    await plain.route(mediaRequests, image);
+    await plain.goto(`${baseURL}/`, { waitUntil: "domcontentloaded" });
+    await expect(plain.locator(`img[src="${assetMedia("thumb256")}"]`).first()).toHaveAttribute("srcset", /thumb512 512w/);
+  } finally {
+    await context.close();
+  }
+});
+
+for (const status of [502, 404]) test(`a card ${status} goes straight to stock art with no retry`, async ({ page }) => {
+  const attempts: string[] = [];
+  await page.route(mediaRequests, async route => {
+    attempts.push(route.request().url());
+    await route.fulfill({ status, headers: { "Access-Control-Allow-Origin": "*", "Cache-Control": "no-store" }, body: "" });
+  });
+  await openHome(page);
+  const row = page.getByTestId("top-sold");
+  await row.scrollIntoViewIfNeeded();
+  await expect(row.getByRole("status", { name: "Alpha unavailable" }).first()).toBeVisible();
+  await expect(row.getByRole("status", { name: "Alpha unavailable" }).first().locator("img")).toHaveAttribute("src", "/art/token.svg");
+  await expect(row.getByRole("status").first().locator("button, a")).toHaveCount(0);
+  await twoFrames(page);
+  const requested = attempts.filter(url => url.includes("/ipfs/asset/"));
+  expect(requested.length).toBeGreaterThan(0);
+  for (const url of requested) expect([assetMedia("thumb256"), assetMedia("thumb512")]).toContain(url);
+  expect(attempts.filter(url => url.includes(`/ipfs/${cid}`))).toEqual([]);
+  await noOverflow(page);
 });

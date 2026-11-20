@@ -1,0 +1,26 @@
+export type AssetMediaVariant = "thumb256" | "thumb512" | "large" | "original";
+
+const UNIT = /^[0-9a-f]+$/;
+
+/** Absolute API URL for a catalogued asset image; signed provider URLs never reach the browser. */
+export function apiMediaUrl(unit: string, variant: AssetMediaVariant): string {
+  const origin = new URL(process.env.NEXT_PUBLIC_API_URL ?? "https://api.aggro.pro").origin;
+  return `${origin}/ipfs/asset/${encodeURIComponent(unit.toLowerCase())}/${variant}`;
+}
+
+/** True for a hex Cardano unit the API route can serve. */
+export function isAssetUnit(unit: string | undefined): unit is string {
+  return typeof unit === "string" && UNIT.test(unit.toLowerCase()) && unit.length >= 56 && unit.length <= 120;
+}
+
+/** Card sources: 256 px default plus a 512 px candidate for dense displays. */
+export function apiMediaCardSources(unit: string): { src: string; srcSet: string } {
+  const small = apiMediaUrl(unit, "thumb256");
+  return { src: small, srcSet: `${small} 256w, ${apiMediaUrl(unit, "thumb512")} 512w` };
+}
+
+/** Crawler images for an asset page: the API 512 px thumbnail when catalogued, else the raw image. */
+export function assetOgImages(listing: { image?: string; asset: { unit: string } }): string[] | undefined {
+  if (!listing.image) return undefined;
+  return [isAssetUnit(listing.asset.unit) ? apiMediaUrl(listing.asset.unit, "thumb512") : listing.image];
+}

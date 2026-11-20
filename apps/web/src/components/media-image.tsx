@@ -21,6 +21,8 @@ type MediaImageProps = Omit<ComponentProps<"img">, "src" | "alt"> & {
   interactive?: boolean;
   compact?: boolean;
   fallbackSrc?: string;
+  /** Explicit Open original target when it differs from the displayed source. */
+  originalHref?: string;
 };
 
 export function MediaImage(props: MediaImageProps) {
@@ -28,8 +30,9 @@ export function MediaImage(props: MediaImageProps) {
   return <MediaImageSession key={JSON.stringify([props.src, retry])} {...props} onRetry={() => setRetry(value => value + 1)} />;
 }
 
-function MediaImageSession({ src: rawSrc, alt, priority = false, interactive = false, compact = false, fallbackSrc = artPath(rawSrc), onRetry, onError, onLoad, ...rest }: MediaImageProps & { onRetry: () => void }) {
+function MediaImageSession({ src: rawSrc, alt, priority = false, interactive = false, compact = false, fallbackSrc = artPath(rawSrc), originalHref, onRetry, onError, onLoad, ...rest }: MediaImageProps & { onRetry: () => void }) {
   const source = mediaSrc(rawSrc, rawSrc);
+  const openHref = originalHref ?? source;
   const [failed, setFailed] = useState(false);
   const [pending, setPending] = useState(false);
   const imageRef = useRef<HTMLImageElement>(null);
@@ -65,7 +68,7 @@ function MediaImageSession({ src: rawSrc, alt, priority = false, interactive = f
       <img src={fallbackSrc} alt="" className={rest.className ?? "absolute inset-0 h-full w-full object-cover"} style={rest.style} loading="eager" decoding="async" onError={event => { event.currentTarget.style.visibility = "hidden"; }} />
       {interactive ? <span className={`absolute inset-x-0 bottom-0 flex flex-wrap items-center justify-center bg-black/75 text-center text-xs text-white ${compact ? "gap-1 p-1" : "gap-x-4 gap-y-2 p-2"}`}>
         <button type="button" className="underline" onClick={onRetry}>Retry media</button>
-        <a href={source} target="_blank" rel="noopener noreferrer" className="underline">Open original</a>
+        <a href={openHref} target="_blank" rel="noopener noreferrer" className="underline">Open original</a>
       </span> : null}
     </span>
   );

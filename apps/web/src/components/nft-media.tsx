@@ -6,6 +6,7 @@ import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { ArtKind } from "@/lib/art";
 import { artPath, mediaSrc } from "@/lib/art";
 import { MediaImage, MediaSkeleton } from "@/components/media-image";
+import { apiMediaCardSources, apiMediaUrl, isAssetUnit } from "@/lib/api-media";
 import { classifyMedia, mediaKindLabel, type MediaKind } from "@/lib/media-kind";
 
 export function MediaWell({
@@ -144,6 +145,7 @@ export function NftMedia({
   sizes,
   priority = false,
   compact = kind === "logo",
+  unit,
 }: {
   seed: string;
   name: string;
@@ -157,6 +159,8 @@ export function NftMedia({
   sizes?: string;
   priority?: boolean;
   compact?: boolean;
+  /** Catalogue unit; image kinds then load through the API asset route. */
+  unit?: string;
 }) {
   const poster = artPath(seed, kind);
   const src = mediaSrc(image, seed, kind);
@@ -233,6 +237,14 @@ export function NftMedia({
         </div>
       </div>
     );
+  }
+
+  // Collection art, owner uploads, data URIs and unit-less media keep the legacy path.
+  const legacy = !image || kind !== "token" || /^data:/i.test(image) || image.startsWith("/");
+  if (!legacy && isAssetUnit(unit)) {
+    const cardSources = controls ? undefined : apiMediaCardSources(unit);
+    const assetSrc = controls ? apiMediaUrl(unit, "large") : cardSources!.src;
+    return <MediaImage src={assetSrc} srcSet={cardSources?.srcSet} originalHref={apiMediaUrl(unit, "original")} fallbackSrc={poster} alt={name} sizes={sizes} priority={priority} decoding="async" interactive={controls} compact={compact} className={`block bg-background ${fill} ${className}`} />;
   }
 
   return <MediaImage src={image || src} fallbackSrc={poster} alt={name} sizes={sizes} priority={priority} decoding={kind === "banner" && priority ? "auto" : "async"} interactive={controls} compact={compact} className={`block bg-background ${fill} ${className}`} />;

@@ -13,6 +13,7 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import type { Venue } from "@aggro/types";
 import { matchesChain, matchesVenue } from "@aggro/types";
 import { MediaImage } from "@/components/media-image";
+import { apiMediaUrl, isAssetUnit } from "@/lib/api-media";
 import { ChainFilter, ChainFilterScope } from "@/components/chain-filter";
 import { useFeedChainFilter } from "@/components/home-feed-filters";
 import { VenueFilter } from "@/components/venue-filter";
@@ -25,7 +26,9 @@ const PAGE = 36;
 const ROW = 76;
 const MIN_HEIGHT = 240;
 
-function ActivityThumb({ image }: { image?: string }) {
+function ActivityThumb({ image, unit }: { image?: string; unit?: string }) {
+  const asset = image && isAssetUnit(unit) && !/^data:/i.test(image) && !image.startsWith("/") ? apiMediaUrl(unit, "thumb256") : undefined;
+  const thumbSrc = asset ?? image ?? "";
   return (
     <div
       data-testid="activity-thumb"
@@ -34,7 +37,7 @@ function ActivityThumb({ image }: { image?: string }) {
     >
       {image ? (
         <MediaImage
-          src={image}
+          src={thumbSrc}
           sizes="40px"
           compact
           alt=""
@@ -54,7 +57,7 @@ export function ActivityRow({
 }) {
   const body = (
     <>
-      {showMedia ? <ActivityThumb image={event.image} /> : null}
+      {showMedia ? <ActivityThumb image={event.image} unit={event.offerKind === "collection" ? undefined : event.unit} /> : null}
       <div className="min-w-0 flex-1">
         <p className="truncate text-sm">
           <span className={`kind-dot kind-${event.kind}`} />

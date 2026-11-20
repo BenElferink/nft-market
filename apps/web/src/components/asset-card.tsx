@@ -11,6 +11,8 @@ type AssetCardProps = Omit<HTMLAttributes<HTMLElement>, "title" | "children"> & 
   href?: string;
   mediaSeed: string;
   image?: string;
+  /** Catalogue unit for API-served thumbnails. */
+  unit?: string;
   mediaKind?: ArtKind;
   sizes?: string;
   badge?: ReactNode;
@@ -29,6 +31,7 @@ export function AssetCard({
   href,
   mediaSeed,
   image,
+  unit,
   mediaKind = "token",
   sizes = "(max-width: 639px) 50vw, (max-width: 1023px) 33vw, 25vw",
   badge,
@@ -42,7 +45,7 @@ export function AssetCard({
   ...attributes
 }: AssetCardProps) {
   const media = <div className="relative aspect-square">
-    <NftMedia seed={mediaSeed} name={title} image={image} kind={mediaKind} compact={false} sizes={sizes} />
+    <NftMedia seed={mediaSeed} name={title} image={image} unit={unit} kind={mediaKind} compact={false} sizes={sizes} />
     {badge || cornerBadge ? <div className="badge-row absolute inset-x-2 top-2 z-10 items-start justify-between gap-1.5" data-testid="asset-card-badges">
       {badge ? <span className={`min-w-0 shrink-0 ${cornerBadge ? "max-w-[75%]" : "max-w-full"}`}>{badge}</span> : null}
       {cornerBadge ? <span className="ml-auto flex min-w-0 flex-1 justify-end">{cornerBadge}</span> : null}

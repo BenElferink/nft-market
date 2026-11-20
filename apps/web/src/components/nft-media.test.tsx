@@ -207,3 +207,76 @@ describe("NftMedia API delivery", () => {
     expect(queryByRole("button")).toBeNull();
   });
 });
+
+describe("NftMedia asset route", () => {
+  const unit = "b".repeat(56) + "48656c64";
+  const base = `https://api.aggro.pro/ipfs/asset/${unit}`;
+  const cid = "QmSRFNTxHizrcoXuNb2oKbkSgKpt6npXw8PN7WEh6hLSbQ";
+
+  it("serves cards from thumb256 with a 512 candidate and native lazy loading", () => {
+    const { container } = render(<NftMedia seed="u" name="Card" image={`ipfs://${cid}/one.png`} unit={unit} sizes="50vw" />);
+    const img = container.querySelector("img")!;
+    expect(img).toHaveAttribute("src", `${base}/thumb256`);
+    expect(img).toHaveAttribute("srcset", `${base}/thumb256 256w, ${base}/thumb512 512w`);
+    expect(img).toHaveAttribute("sizes", "50vw");
+    expect(img).toHaveAttribute("loading", "lazy");
+    expect(img).not.toHaveAttribute("crossorigin");
+  });
+
+  it("serves detail artwork from large with eager loading and no srcset", () => {
+    const { container } = render(<NftMedia seed="u" name="Hero" image={`ipfs://${cid}/one.png`} unit={unit} controls priority />);
+    const img = container.querySelector("img")!;
+    expect(img).toHaveAttribute("src", `${base}/large`);
+    expect(img).not.toHaveAttribute("srcset");
+    expect(img).toHaveAttribute("loading", "eager");
+  });
+
+  it.each([
+    ["video", { image: "ipfs://" + cid + "/a.mp4", mime: "video/mp4", controls: true }, "video"],
+    ["audio", { image: "ipfs://" + cid + "/a.mp3", mime: "audio/mpeg", controls: true }, "audio"],
+    ["html", { image: "ipfs://" + cid + "/a.html", mime: "text/html", controls: true }, "iframe"],
+  ])("keeps %s on the legacy IPFS path even with a unit", (_name, props, selector) => {
+    const { container } = render(<NftMedia seed="u" name="Rich" unit={unit} {...props} />);
+    const node = container.querySelector(selector)!;
+    expect(node.getAttribute("src")).toBe(`https://api.aggro.pro/ipfs/${cid}/${props.image.split("/").pop()}`);
+    expect(container.innerHTML).not.toContain("/ipfs/asset/");
+  });
+
+  it("keeps non-image thumbnails as stock previews", () => {
+    const { container } = render(<NftMedia seed="u" name="Clip" image={`ipfs://${cid}/a.mp4`} mime="video/mp4" unit={unit} />);
+    expect(container.innerHTML).not.toContain("/ipfs/asset/");
+  });
+
+  it.each([
+    ["no unit", { image: `ipfs://${cid}/one.png` }, `https://api.aggro.pro/ipfs/${cid}/one.png`],
+    ["a non-hex unit", { image: `ipfs://${cid}/one.png`, unit: "nope" }, `https://api.aggro.pro/ipfs/${cid}/one.png`],
+    ["collection art", { image: `ipfs://${cid}/one.png`, kind: "logo" as const }, `https://api.aggro.pro/ipfs/${cid}/one.png`],
+    ["an owner upload", { image: "/media/abc123" }, "/media/abc123"],
+    ["a data URI", { image: "data:image/png;base64,AAAA" }, "data:image/png;base64,AAAA"],
+  ])("keeps the legacy path for %s", (_name, props) => {
+    const withUnit = "unit" in props ? props : { ...props, unit: props.kind || props.image.startsWith("/") || props.image.startsWith("data:") ? unit : undefined };
+    const { container } = render(<NftMedia seed="u" name="Legacy" {...withUnit} />);
+    expect(container.querySelector("img")!.getAttribute("src")).not.toContain("/ipfs/asset/");
+    expect(container.querySelector("img")).not.toHaveAttribute("srcset");
+  });
+
+  it("sends a failed card straight to stock art without retry controls", () => {
+    const { container, getByRole, queryByRole } = render(<NftMedia seed="u" name="Card" image={`ipfs://${cid}/one.png`} unit={unit} />);
+    fireEvent.error(container.querySelector("img")!);
+    const status = getByRole("status", { name: "Card unavailable" });
+    expect(status.querySelector("img")).toHaveAttribute("src", "/art/token.svg");
+    expect(status.querySelector("img")).not.toHaveAttribute("srcset");
+    expect(queryByRole("button")).toBeNull();
+    expect(container.querySelectorAll(`img[src*="/ipfs/"]`)).toHaveLength(0);
+  });
+
+  it("retries the same large URL on detail and opens the original", () => {
+    const { container, getByRole } = render(<NftMedia seed="u" name="Hero" image={`ipfs://${cid}/one.png`} unit={unit} controls />);
+    fireEvent.error(container.querySelector("img")!);
+    expect(getByRole("link", { name: "Open original" })).toHaveAttribute("href", `${base}/original`);
+    fireEvent.click(getByRole("button", { name: "Retry media" }));
+    expect(getByRole("img", { name: "Hero" })).toHaveAttribute("src", `${base}/large`);
+    fireEvent.error(getByRole("img", { name: "Hero" }));
+    expect(getByRole("status", { name: "Hero unavailable" }).querySelector("img")).toHaveAttribute("src", "/art/token.svg");
+  });
+});

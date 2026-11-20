@@ -379,6 +379,7 @@ function WalletAsset({
         href={assetHref}
         mediaSeed={holding.unit}
         image={holding.image}
+        unit={holding.unit}
         badge={<ActivityKindBadge kind={listing && listingHasAsk(listing) ? "list" : "unlist"} size="s" data-testid="wallet-asset-status" />}
         cornerBadge={<AssetKindBadge quantity={holding.quantity} truncate />}
         subtitle={<Link href={collectionHref} className="block truncate tracking-tight" title={collectionLabel}>{collectionLabel}</Link>}

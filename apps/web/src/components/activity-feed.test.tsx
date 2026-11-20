@@ -235,3 +235,17 @@ describe("ActivityFeed", () => {
     expect(screen.getAllByTestId("venue-badge")).toHaveLength(2);
   });
 });
+
+describe("activity thumbnails", () => {
+  const unit = "c".repeat(56) + "01";
+  it("uses the API thumb256 route when the row has a unit and image", () => {
+    const { container } = render(<ActivityRow event={{ ...event(1), unit, image: "ipfs://QmSRFNTxHizrcoXuNb2oKbkSgKpt6npXw8PN7WEh6hLSbQ/a.png" }} />);
+    const img = container.querySelector('[data-testid="activity-thumb"] img')!;
+    expect(img.getAttribute("src")).toMatch(new RegExp(`/ipfs/asset/${unit}/thumb256$`));
+    expect(img).not.toHaveAttribute("srcset");
+  });
+  it("keeps the legacy source without a unit", () => {
+    const { container } = render(<ActivityRow event={{ ...event(1), unit: "", image: "https://files.example/a.png" }} />);
+    expect(container.querySelector('[data-testid="activity-thumb"] img')).toHaveAttribute("src", "https://files.example/a.png");
+  });
+});

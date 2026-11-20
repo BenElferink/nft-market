@@ -18,6 +18,7 @@ import { NativeAssets, ListingNativeConsideration } from "@/components/native-as
 import { assetOwnerAddress } from "@/lib/asset-owner";
 import { onDesk, requireUrlChain } from "@/lib/chain-route";
 import { pageMetadata } from "@/lib/site";
+import { assetOgImages } from "@/lib/api-media";
 import { marketAssetRouteAvailable,rawOfferTargetRequests,rawTokenRiotPeerOffers,rawOrderHistoryForUnit } from "@/lib/market-asset-route";
 import Link from "next/link";
 
@@ -35,7 +36,7 @@ export async function generateMetadata({
     title: resolved.listing.name,
     description: resolved.listing.description || SITE_DESCRIPTION,
     path: assetPath(resolved.listing.asset.unit, chain),
-    images: resolved.listing.image ? [resolved.listing.image] : undefined,
+    images: assetOgImages(resolved.listing),
   });
 }
 
