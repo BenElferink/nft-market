@@ -292,7 +292,7 @@ func TestTokenRiotHistoricalSettlementPersistsIdempotentReadModels(t *testing.T)
 }
 
 func TestTokenRiotHistoricalSettlementRejectsIncompleteOrChangedEvidence(t *testing.T) {
-	for _, scenario := range []string{"missing-config", "unreferenced-current-config", "wrong-reference", "duplicate-reference", "wrong-config-address", "wrong-config-nft", "wrong-config-quantity", "wrong-config-hash", "wrong-config-cbor", "spent-config", "spent-same-transaction", "created-after", "created-same-transaction", "missing-created-ordinal", "missing-spend-ordinal", "missing-source-ordinal", "failed-phase2", "ambiguous-config", "underpaid-seller", "overpaid-seller", "underpaid-venue", "underpaid-royalty", "missing-nft", "wrong-nft-buyer", "duplicate-nft", "owner-transfer", "owner-buy", "wrong-output-transaction", "duplicate-output-index"} {
+	for _, scenario := range []string{"missing-config", "unreferenced-current-config", "wrong-reference", "duplicate-reference", "wrong-config-address", "wrong-config-nft", "wrong-config-quantity", "wrong-config-hash", "wrong-config-cbor", "spent-config", "spent-same-transaction", "spent-by-same-transaction-ordinal", "source-also-reference-input", "created-after", "created-same-transaction", "missing-created-ordinal", "missing-spend-ordinal", "missing-source-ordinal", "failed-phase2", "ambiguous-config", "underpaid-seller", "overpaid-seller", "underpaid-venue", "underpaid-royalty", "missing-nft", "wrong-nft-buyer", "duplicate-nft", "owner-transfer", "owner-buy", "wrong-output-transaction", "duplicate-output-index"} {
 		t.Run(scenario, func(t *testing.T) {
 			e := integrationEngine(t)
 			ctx := context.Background()
@@ -341,6 +341,14 @@ func TestTokenRiotHistoricalSettlementRejectsIncompleteOrChangedEvidence(t *test
 				exec(`UPDATE chain_history_outputs SET spent_slot=$2,spent_tx_index=0 WHERE outref=$1`, configuration.Ref.String(), source.Spent.Slot-1)
 			case "spent-same-transaction":
 				exec(`UPDATE chain_history_outputs SET spent_slot=$2,spent_tx_index=0 WHERE outref=$1`, configuration.Ref.String(), source.Spent.Slot)
+			case "spent-by-same-transaction-ordinal":
+				// The configuration UTxO is consumed by the settling transaction itself,
+				// not strictly after it: (slot, ordinal) equals the settlement position.
+				exec(`UPDATE chain_history_outputs SET spent_slot=$2,spent_tx_index=(SELECT transaction_index FROM chain_history_transactions WHERE transaction_id=$3),spend_tx=$3 WHERE outref=$1`, configuration.Ref.String(), source.Spent.Slot, witness.TxHash)
+			case "source-also-reference-input":
+				// The listing being settled is also a reference input of its own spend.
+				references = append(references, source.UTxO().Ref)
+				setRefs()
 			case "created-after":
 				configRow.Created.Slot = source.Spent.Slot + 1
 				exec(`UPDATE chain_history_outputs SET created_slot=$2 WHERE outref=$1`, configuration.Ref.String(), configRow.Created.Slot)

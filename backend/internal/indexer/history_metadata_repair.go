@@ -3,6 +3,7 @@ package indexer
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sort"
 	"time"
 
@@ -246,7 +247,7 @@ func (e *Engine) repairHistoryMetadata(ctx context.Context, j *queue.Job) error 
 		changed := map[string]bool{}
 		for _, b := range blocks {
 			for ordinal, raw := range b.Transactions {
-				decoded, err := decodeHistoryTransaction(raw, b, e.Provider.Config.Public.Network)
+				decoded, err := decodeRepairTransaction(raw, b, e.Provider.Config.Public.Network)
 				if err != nil {
 					return err
 				}
@@ -476,4 +477,18 @@ func (e *Engine) projectMetadataRepair(ctx context.Context, j *queue.Job, saved 
 		}
 		return e.enqueueMetadataRepair(ctx, tx, j.ID)
 	})
+}
+
+// decodeRepairTransaction names the transaction and block in decode failures,
+// as history_projection.go does. The id may be absent from malformed input.
+func decodeRepairTransaction(raw store.Document, b Block, network string) (historyTransaction, error) {
+	transaction, err := decodeHistoryTransaction(raw, b, network)
+	if err != nil {
+		id := store.String(raw, "id")
+		if !cardano.Hash.MatchString(id) {
+			id = "<unknown>"
+		}
+		return historyTransaction{}, fmt.Errorf("invalid history transaction %s in block %d/%s: %w", id, b.Slot, b.Hash, err)
+	}
+	return transaction, nil
 }
