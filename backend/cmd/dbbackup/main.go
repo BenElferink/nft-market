@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -73,6 +74,7 @@ func run() error {
 	defer closeObjects()
 	sourceClosers := []func(){}
 	sources := map[string]*objectstore.Store{}
+	var sourcesMu sync.Mutex // reference verification runs concurrently
 	defer func() {
 		for _, close := range sourceClosers {
 			close()
@@ -90,17 +92,20 @@ func run() error {
 			return errors.New("unconfigured backup source bucket or prefix")
 		}
 		scopeID := l.Bucket + "/" + scope
+		sourcesMu.Lock()
 		source := sources[scopeID]
 		if source == nil {
 			var close func()
 			var err error
 			source, close, err = objectstore.Open(ctx, l.Bucket, scope)
 			if err != nil {
+				sourcesMu.Unlock()
 				return err
 			}
 			sources[scopeID] = source
 			sourceClosers = append(sourceClosers, close)
 		}
+		sourcesMu.Unlock()
 		return source.VerifyMetadata(ctx, l)
 	}
 

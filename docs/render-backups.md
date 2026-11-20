@@ -26,10 +26,26 @@ administration authority. Source object metadata must match each pinned version'
 SHA256 and size before a backup can complete.
 
 `BACKUP_MAX_BYTES` defaults to 5 GiB and cannot exceed 20 GiB. The command has a
-45-minute deadline, spools to a private ephemeral file, and removes that file on
-completion or failure. The native ephemeral disk allocation must cover the
-configured bound. Chunks are at most 128 MiB, avoiding an unbounded memory buffer.
-An exceeded bound fails the run; it does not silently truncate the snapshot.
+45-minute deadline and writes no local spool: `pg_dump` output is streamed through
+one reusable in-memory buffer of 128 MiB, and each full buffer is hashed and
+uploaded as an immutable chunk while the dump is still running, so the cron
+container's ephemeral disk is not used and memory is bounded by that one chunk.
+`pg_dump` uses custom-format `zstd:3` compression (`pg_restore` reads it
+transparently), so `BACKUP_MAX_BYTES` bounds the compressed archive. Chunks are at
+most 128 MiB. An exceeded bound fails the run; it does not silently truncate the
+snapshot. A failed run may leave already-uploaded chunk objects (up to
+`BACKUP_MAX_BYTES`), which are retained as orphans. Because chunks upload while
+`pg_dump` runs, the exported snapshot and the dump's `ACCESS SHARE` locks are held
+for dump plus upload time; schedule forward schema upgrades outside the 03:00 UTC
+window. Pinned source objects are verified with a concurrency of 8 before the
+dump starts, failing closed on the first error.
+Failures are classified in the command's error output, in cause-first order: the
+deadline or cancellation, a chunk upload failure, identity mismatch or immutable
+conflict (with the chunk index), the byte bound exceeded (with the bound), or
+`pg_dump` exiting with a code or signal plus at most one bounded `pg_dump: error:`
+line. The dump's broken pipe is only ever reported when nothing upstream failed.
+The database password is redacted and row data is never included; a connection
+error line may name the server host, port, user and database.
 The manifest is bounded to 16 MiB and at most 100,000 source references; exceeding
 either limit also fails closed. Reconstruction may temporarily require twice the
 archive size while the verified spool is copied into the new operator output.
