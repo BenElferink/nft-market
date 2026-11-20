@@ -40,6 +40,24 @@ type WorkerMetrics struct {
 	Queues            []queue.Metrics      `json:"queues"`
 	Archive           WorkerArchiveMetrics `json:"archive"`
 	ChainTip          *WorkerChainTip      `json:"chainTip,omitempty"`
+	HistoryCursor     *WorkerHistoryCursor `json:"historyCursor,omitempty"`
+	LastPull          *WorkerLastPull      `json:"lastPull,omitempty"`
+}
+
+// The durable history cursor, read once per snapshot so every process reports
+// committed progress regardless of which one owns the source lease.
+type WorkerHistoryCursor struct {
+	Height    int64     `json:"height"`
+	Slot      int64     `json:"slot"`
+	UpdatedAt time.Time `json:"updatedAt"`
+}
+
+// The most recent discovery pull observed by this process.
+type WorkerLastPull struct {
+	StopReason string    `json:"stopReason"`
+	Blocks     int       `json:"blocks"`
+	TotalMs    int64     `json:"totalMs"`
+	FinishedAt time.Time `json:"finishedAt"`
 }
 
 type WorkerChainTip struct {
@@ -74,6 +92,7 @@ func sampleCPU(previous *cpuSample) (*float64, error) {
 func collectWorkerMetrics(ctx context.Context, e *Engine, status *WorkerStatus, cpu *cpuSample) (WorkerMetrics, error) {
 	m := WorkerMetrics{SchemaVersion: 1, ProcessID: e.ProcessID, Network: e.Provider.Config.Public.Network, ObservedAt: time.Now().UTC(), ChainReady: status.chainReady.Load(), MarketReady: status.marketReady.Load(), Archive: status.archiveMetrics()}
 	m.ChainTip = status.chainTip.Load()
+	m.LastPull = status.lastPull.Load()
 	var err error
 	if m.CPUPercent, err = sampleCPU(cpu); err != nil {
 		return m, err
@@ -88,6 +107,17 @@ func collectWorkerMetrics(ctx context.Context, e *Engine, status *WorkerStatus, 
 	err = e.DB.Pool.QueryRow(ctx, `SELECT owner,fence,lease_until,lease_until>clock_timestamp() FROM worker_leases WHERE name=$1`, "chain-source:"+m.Network).Scan(&m.SourceLease.Owner, &m.SourceLease.Fence, &m.SourceLease.Until, &m.SourceLease.Live)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return m, err
+	}
+	if e.historyEnabled() {
+		var cursor WorkerHistoryCursor
+		var updated int64
+		err = e.DB.Pool.QueryRow(ctx, `SELECT height,slot,updated_at FROM chain_history_cursor WHERE chain='cardano'`).Scan(&cursor.Height, &cursor.Slot, &updated)
+		if err == nil {
+			cursor.UpdatedAt = time.UnixMilli(updated).UTC()
+			m.HistoryCursor = &cursor
+		} else if !errors.Is(err, pgx.ErrNoRows) {
+			return m, err
+		}
 	}
 	m.SourceLease.ThisOwner = m.SourceLease.Owner == m.ProcessID
 	m.Ready = m.ChainReady && m.MarketReady && m.SourceLease.Live

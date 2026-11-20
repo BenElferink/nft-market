@@ -739,25 +739,32 @@ func (e *Engine) discover(ctx context.Context, j *queue.Job) (resultErr error) {
 	var pull historyPull
 	var sourceStream provider.ChainStream
 	var sourceCheckpoint provider.Checkpoint
+	tr := newHistoryPullTrace("ogmios")
+	if e.ChainSource != nil {
+		tr.source = "native"
+	}
+	defer func() { e.recordHistoryPull(tr, height, slot, pull, resultErr) }()
 	if e.ChainSource != nil {
 		sourceCheckpoint, err = e.sourceCheckpoint(ctx, j, height, slot, hash)
 		if err != nil {
 			return err
 		}
-		pull, sourceStream, err = e.pullChainSource(ctx, sourceCheckpoint, blocks)
+		pull, sourceStream, err = e.pullChainSourceTraced(ctx, sourceCheckpoint, blocks, discoveryUnits, nil, tr)
 		if errors.Is(err, provider.ErrChainSourceUnavailable) {
 			// A failed native pull has no acknowledged progress. Prove Ogmios
 			// afresh and resume the same durable point; retain original full-block
 			// evidence as unknown on this legacy JSON transport.
+			e.recordHistoryPull(tr, height, slot, historyPull{}, err)
+			tr = newHistoryPullTrace("ogmios")
 			if err = e.Provider.VerifyChainCheckpoint(ctx, sourceCheckpoint); err == nil {
-				pull, err = e.pullOgmiosHistory(ctx, height, slot, hash, bootstrap)
+				pull, err = e.pullOgmiosHistory(ctx, height, slot, hash, bootstrap, tr)
 			}
 		}
 	} else {
 		if e.Provider.Config.HistorySource == "adder" {
 			return errors.New("Adder chain source is not configured")
 		}
-		pull, err = e.pullOgmiosHistory(ctx, height, slot, hash, bootstrap)
+		pull, err = e.pullOgmiosHistory(ctx, height, slot, hash, bootstrap, tr)
 	}
 	if err != nil {
 		return err
@@ -765,13 +772,16 @@ func (e *Engine) discover(ctx context.Context, j *queue.Job) (resultErr error) {
 	blocks, atTip, stableThrough := pull.blocks, pull.atTip, pull.stableThrough
 	plans := make([]decodedHistoryBlock, len(blocks))
 	if e.historyEnabled() {
+		decodeStart := time.Now()
 		for i, block := range blocks {
 			plans[i], err = decodeHistoryBlock(ctx, block, e.Provider.Config.Public.Network)
 			if err != nil {
 				return err
 			}
 		}
+		tr.decode = time.Since(decodeStart)
 	}
+	commitStart := time.Now()
 	// Both source paths have released their provider capacity before this fence.
 	err = e.Queue.Commit(ctx, j, func(tx pgx.Tx) error {
 		var current int64
@@ -875,10 +885,13 @@ func (e *Engine) discover(ctx context.Context, j *queue.Job) (resultErr error) {
 		}
 		return nil
 	})
+	tr.commit = time.Since(commitStart)
 	if err != nil {
 		return err
 	}
 	if sourceStream != nil {
+		ackStart := time.Now()
+		defer func() { tr.ack = time.Since(ackStart) }()
 		// ACK only the exact durable row, including an empty-origin commit.
 		// A crash/read error here safely replays the already committed prefix.
 		h, s, hsh, readErr := e.historyCursor(ctx)

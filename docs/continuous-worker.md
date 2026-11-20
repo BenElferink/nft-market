@@ -101,6 +101,14 @@ process identity and contain:
   wakes the matching jobs normally.
 - Archive enablement/health, fixed failure count and last successful maintenance
   time. An archive outage is visible separately from ingestion readiness.
+- Optional `historyCursor` (`height`, `slot`, `updatedAt`): the durable
+  `chain_history_cursor` row, read once per snapshot, so every process reports
+  committed progress whichever one owns the source lease. Absent without
+  history ingestion or before the first commit. Optional `lastPull`
+  (`stopReason`, `blocks`, `totalMs`, `finishedAt`): the most recent discovery
+  pull seen by this process, cached in memory, so only the source-lease owner
+  reports it and it resets on restart. Both are additive; the schema version
+  stays 1.
 
 Stopped processes clear readiness when SQL is available. A hard crash can leave
 a snapshot behind, so consumers must verify freshness and compare source fence

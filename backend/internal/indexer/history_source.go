@@ -33,6 +33,10 @@ func (e *Engine) pullChainSource(ctx context.Context, cp provider.Checkpoint, bl
 // Metadata replay uses its own durable checkpoint and frozen endpoint. Ordinary
 // discovery retains the same limits and behavior through the wrapper above.
 func (e *Engine) pullChainSourceBounded(ctx context.Context, cp provider.Checkpoint, blocks []Block, unitLimit int, target *Block) (historyPull, provider.ChainStream, error) {
+	return e.pullChainSourceTraced(ctx, cp, blocks, unitLimit, target, newHistoryPullTrace("native"))
+}
+
+func (e *Engine) pullChainSourceTraced(ctx context.Context, cp provider.Checkpoint, blocks []Block, unitLimit int, target *Block, tr *historyPullTrace) (historyPull, provider.ChainStream, error) {
 	unlock, err := e.lockHistoryProof(ctx)
 	if err != nil {
 		return historyPull{}, nil, err
@@ -41,11 +45,14 @@ func (e *Engine) pullChainSourceBounded(ctx context.Context, cp provider.Checkpo
 	e.historyProof.generation++
 	e.discardHistoryProof()
 	s, err := e.ChainSource.Open(ctx, cp)
+	tr.open = time.Since(tr.started)
 	if err != nil {
 		return historyPull{}, nil, err
 	}
+	streamStart := time.Now()
 	pull, pullErr := pullNativeHistoryBounded(ctx, s, cp, blocks, unitLimit, target)
 	closeErr := s.Close()
+	tr.stream = time.Since(streamStart)
 	if err = errors.Join(pullErr, closeErr); err != nil {
 		return historyPull{}, nil, err
 	}
@@ -55,7 +62,9 @@ func (e *Engine) pullChainSourceBounded(ctx context.Context, cp provider.Checkpo
 		return historyPull{}, nil, provider.ErrChainSourceYield
 	}
 	last := pull.blocks[len(pull.blocks)-1]
+	stabilityStart := time.Now()
 	tip, err := e.Provider.VerifyChainStability(ctx, provider.Point{Slot: last.Slot, Hash: last.Hash})
+	tr.stability = time.Since(stabilityStart)
 	if err != nil {
 		return historyPull{}, nil, err
 	}
@@ -99,7 +108,8 @@ func pullNativeHistoryBounded(ctx context.Context, s provider.ChainStream, cp pr
 	pull := historyPull{blocks: blocks, stop: "bound"}
 	units := map[string]bool{}
 	deadline := time.Now().Add(6 * time.Second)
-	for responses := 0; responses < 10000 && len(pull.blocks) < 5000 && time.Now().Before(deadline); responses++ {
+	responses := 0
+	for ; responses < 10000 && len(pull.blocks) < 5000 && time.Now().Before(deadline); responses++ {
 		event, err := s.Next(ctx)
 		if err != nil {
 			// Candidate bytes are not yet stable. The caller closes this source
@@ -196,11 +206,18 @@ func pullNativeHistoryBounded(ctx context.Context, s provider.ChainStream, cp pr
 			return pull, nil
 		}
 	}
-	pull.stop = "bound"
+	switch {
+	case responses >= 10000:
+		pull.stop = "responses"
+	case len(pull.blocks) >= 5000:
+		pull.stop = "blocks"
+	default:
+		pull.stop = "deadline"
+	}
 	return pull, nil
 }
 
-func (e *Engine) pullOgmiosHistory(ctx context.Context, height, slot int64, hash string, bootstrap *Block) (historyPull, error) {
+func (e *Engine) pullOgmiosHistory(ctx context.Context, height, slot int64, hash string, bootstrap *Block, tr *historyPullTrace) (historyPull, error) {
 	s, closeStream, err := e.connectHistoryStream(ctx)
 	if err != nil {
 		return historyPull{}, err
@@ -229,5 +246,9 @@ func (e *Engine) pullOgmiosHistory(ctx context.Context, height, slot int64, hash
 	if bootstrap != nil {
 		blocks = append(blocks, *bootstrap)
 	}
-	return pullHistoryBlocks(ctx, s, height, slot, hash, blocks, discoveryUnits)
+	tr.open = time.Since(tr.started)
+	streamStart := time.Now()
+	pull, err := pullHistoryBlocks(ctx, s, height, slot, hash, blocks, discoveryUnits)
+	tr.stream = time.Since(streamStart)
+	return pull, err
 }
