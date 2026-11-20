@@ -195,6 +195,9 @@ func TestPostgreSQL18SnapshotBackupAndRestore(t *testing.T) {
 	if len(m.Chunks) < 2 {
 		t.Fatal("streamed dump did not exercise multiple chunks", len(m.Chunks))
 	}
+	if result.SourceReferences != len(m.References) || result.Chunks != len(m.Chunks) || result.DumpBytes != m.DumpBytes || result.DumpBytes < 1 {
+		t.Fatal("receipt sizes do not match the manifest", result)
+	}
 	again, e := Run(ctx, pool, objects, opts)
 	if e != nil || !again.AlreadyComplete || again.ID != result.ID || dumps != 1 {
 		t.Fatal("daily retry was not idempotent", e)

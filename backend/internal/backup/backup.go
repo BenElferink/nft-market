@@ -83,6 +83,11 @@ type Result struct {
 	ID              string              `json:"id"`
 	Manifest        objectstore.Locator `json:"manifest"`
 	AlreadyComplete bool                `json:"alreadyComplete"`
+	// Sizes of a newly completed run, so the daily log tracks growth toward
+	// the manifest's source-reference and dump bounds. Reused receipts omit them.
+	SourceReferences int   `json:"sourceReferences,omitempty"`
+	DumpBytes        int64 `json:"dumpBytes,omitempty"`
+	Chunks           int   `json:"chunks,omitempty"`
 }
 
 // Run uses one SQL session plus pg_dump's connection, within the backup cap of 2.
@@ -269,6 +274,7 @@ func Run(ctx context.Context, pool *pgxpool.Pool, objects Objects, options Optio
 			return Result{}, e
 		}
 	}
+	result.SourceReferences, result.DumpBytes, result.Chunks = len(manifest.References), manifest.DumpBytes, len(manifest.Chunks)
 	return result, nil
 }
 
