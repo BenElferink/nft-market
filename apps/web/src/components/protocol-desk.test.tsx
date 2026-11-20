@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { cleanup, render, screen, within } from "@testing-library/react";
 import type { ContractRelease } from "@aggro/api";
 import { VENUE_CAPABILITIES } from "@aggro/types";
-import { ProtocolDesk } from "./protocol-desk";
+import { ProtocolDesk, explorerScriptUrl } from "./protocol-desk";
 import type { ProtocolChain, ProtocolOverview, ProtocolTip, ProtocolVenue } from "@/lib/protocol";
 
 afterEach(cleanup);
@@ -109,7 +109,7 @@ describe("venues", () => {
     expect(cards.map(card => card.dataset.venue)).toEqual(["jpg", "aggro", "wayup", "tokhun"]);
     const tokhun = cards.at(-1)!;
     expect(within(tokhun).getByTestId("venue-status")).toHaveTextContent("Disabled");
-    expect(within(tokhun).getByTestId("venue-actions")).toHaveTextContent("No supported actions");
+    expect(within(tokhun).getByTestId("venue-actions")).toHaveTextContent("None");
     expect(within(cards[1]).getByTestId("venue-status")).toHaveTextContent("Pending activation");
     expect(within(cards[2]).getByTestId("venue-actions")).toHaveTextContent("Accept offer · Cancel offer");
   });
@@ -180,5 +180,40 @@ describe("fees and contracts", () => {
     expect(midnight).toHaveTextContent("Midnight");
     expect(midnight).toHaveTextContent("Coming soon");
     expect(screen.queryByText(/Bitcoin|Dogecoin/)).not.toBeInTheDocument();
+  });
+});
+
+describe("review fixes", () => {
+  it("builds the explorer host from the network and only for 56-hex hashes", () => {
+    view(overview(okTip, [venue("wayup", { profiles: [{ id: "wayup-ask", role: "ask", paymentHash: "c".repeat(56), actions: [] }, { id: "bad", role: "ask", paymentHash: "xyz", actions: [] }] })]), { ...release, network: "preprod" });
+    expect(screen.getByRole("link", { name: "View Ask script hash on explorer" })).toHaveAttribute("href", `https://preprod.cexplorer.io/script/${"a".repeat(56)}`);
+    expect(explorerScriptUrl("preview", "a".repeat(56))).toBe(`https://preview.cexplorer.io/script/${"a".repeat(56)}`);
+    expect(explorerScriptUrl("mainnet", "A".repeat(56))).toBeNull();
+    // The mainnet chain's profile uses cexplorer.io; the malformed hash has a copy button and no link.
+    expect(screen.getByRole("link", { name: "View script wayup-ask on explorer" })).toHaveAttribute("href", `https://cexplorer.io/script/${"c".repeat(56)}`);
+    expect(screen.queryByRole("link", { name: "View script bad on explorer" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Copy payment hash of bad" })).toBeInTheDocument();
+  });
+  it("renders a venue with a malformed volume as unknown instead of throwing", () => {
+    view(overview(okTip, [venue("wayup", { liquidity: liquidity(3, "12x") })]));
+    const card = screen.getAllByTestId("venue-card").find(c => c.getAttribute("data-venue") === "wayup")!;
+    expect(within(card).getByTestId("venue-listings")).toHaveTextContent("—");
+    expect(within(card).getByTestId("venue-sales-30d")).toHaveTextContent("—");
+  });
+  it("pluralises sales and shows <0.1% for a tiny non-zero share", () => {
+    view(overview(okTip, [
+      venue("wayup", { liquidity: { listingCount: 1, sales: { "1d": { count: 1, volumeLovelace: "1000000" }, "7d": zero, "30d": { count: 2, volumeLovelace: "1000000" } } } }),
+      venue("flipr", { liquidity: liquidity(1, "9999000000", 3) }),
+    ]));
+    const card = screen.getAllByTestId("venue-card").find(c => c.getAttribute("data-venue") === "wayup")!;
+    expect(within(card).getByTestId("venue-sales-1d")).toHaveTextContent("1 sale");
+    expect(within(card).getByTestId("venue-sales-1d")).not.toHaveTextContent("1 sales");
+    expect(within(card).getByTestId("venue-sales-7d")).toHaveTextContent("0 sales");
+    expect(within(card).getByTestId("venue-sales-30d")).toHaveTextContent("2 sales");
+    expect(within(card).getByTestId("venue-share")).toHaveTextContent("<0.1%");
+  });
+  it("labels the action list on every card", () => {
+    view();
+    expect(screen.getAllByText("Supported actions").length).toBe(screen.getAllByTestId("venue-card").length);
   });
 });

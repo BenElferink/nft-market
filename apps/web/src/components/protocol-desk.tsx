@@ -41,12 +41,20 @@ function chainName(chain: string): string {
   return CHAIN_LABEL[chain as ChainId] ?? chain;
 }
 
-const explorerScriptUrl = (hash: string) => `https://cexplorer.io/script/${hash}`;
+const EXPLORER_HOST: Record<string, string> = { mainnet: "cexplorer.io", preprod: "preprod.cexplorer.io", preview: "preview.cexplorer.io" };
+const SCRIPT_HASH = /^[0-9a-f]{56}$/;
 
-function ExplorerLink({ hash, label }: { hash: string; label: string }) {
+export function explorerScriptUrl(network: string, hash: string): string | null {
+  const host = EXPLORER_HOST[network];
+  return host && SCRIPT_HASH.test(hash) ? `https://${host}/script/${hash}` : null;
+}
+
+function ExplorerLink({ hash, label, network }: { hash: string; label: string; network: string }) {
+  const href = explorerScriptUrl(network, hash);
+  if (!href) return null;
   return (
     <a
-      href={explorerScriptUrl(hash)}
+      href={href}
       target="_blank"
       rel="noopener noreferrer"
       aria-label={`View ${label} on explorer`}
@@ -84,7 +92,7 @@ function ChainTip({ tip, now, chain }: { tip: ProtocolTip; now: number; chain: s
         <Stat testId="tip-distance" label="Distance to target" value={formatSlotDistance(tip.distanceSlots)} />
       </dl>
       <details className="text-sm text-muted">
-        <summary className="inline-flex min-h-11 cursor-pointer items-center rounded-[var(--radius-control)] font-medium text-foreground" aria-label="How to read the chain tip">
+        <summary className="inline-flex min-h-11 cursor-pointer items-center rounded-[var(--radius-control)] font-medium text-foreground">
           How to read this
         </summary>
         <p className="mt-1 max-w-2xl leading-relaxed">
@@ -95,6 +103,8 @@ function ChainTip({ tip, now, chain }: { tip: ProtocolTip; now: number; chain: s
     </section>
   );
 }
+
+const salesLabel = (count: number) => `${count.toLocaleString("en-US")} ${count === 1 ? "sale" : "sales"}`;
 
 function VenueStats({ row }: { row: VenueRow }) {
   const liquidity = row.liquidity;
@@ -107,12 +117,12 @@ function VenueStats({ row }: { row: VenueRow }) {
       </div>
       <div className="min-w-0">
         <dt className="text-xs text-muted">Share of 30d volume</dt>
-        <dd className="tabular font-medium" data-testid="venue-share">{formatShare(row.sharePermille)}</dd>
+        <dd className="tabular font-medium" data-testid="venue-share">{formatShare(row.sharePermille, (row.liquidity?.sales["30d"].volumeLovelace ?? 0n) > 0n)}</dd>
       </div>
       {windows.map(([label, key]) => (
         <div key={key} className="min-w-0" data-testid={`venue-sales-${key}`}>
           <dt className="text-xs text-muted">Sales {label}</dt>
-          <dd className="tabular font-medium">{liquidity ? `${liquidity.sales[key].count.toLocaleString("en-US")} sales` : "—"}</dd>
+          <dd className="tabular font-medium">{liquidity ? salesLabel(liquidity.sales[key].count) : "—"}</dd>
           <dd className="tabular break-words text-xs text-muted">{liquidity ? formatLovelaceAda(liquidity.sales[key].volumeLovelace) : "—"}</dd>
         </div>
       ))}
@@ -120,7 +130,7 @@ function VenueStats({ row }: { row: VenueRow }) {
   );
 }
 
-function VenueCard({ row }: { row: VenueRow }) {
+function VenueCard({ row, network }: { row: VenueRow; network: string }) {
   return (
     <li className="surface-panel flex min-w-0 flex-col gap-3 p-3 sm:p-4" data-testid="venue-card" data-venue={row.key} data-status={row.status}>
       <div className="flex min-w-0 items-center gap-3">
@@ -130,13 +140,16 @@ function VenueCard({ row }: { row: VenueRow }) {
         <h4 className="min-w-0 flex-1 break-words text-base font-semibold tracking-tight">{row.label}</h4>
         <Badge variant={VENUE_VARIANT[row.status]} data-testid="venue-status">{VENUE_STATUS_LABEL[row.status]}</Badge>
       </div>
-      <p className="text-sm text-muted" data-testid="venue-actions">
-        {row.actions.length ? row.actions.map(actionLabel).join(" · ") : "No supported actions"}
-      </p>
+      <div>
+        <p className="text-xs text-muted">Supported actions</p>
+        <p className="text-sm" data-testid="venue-actions">
+          {row.actions.length ? row.actions.map(actionLabel).join(" · ") : "None"}
+        </p>
+      </div>
       <VenueStats row={row} />
       {row.profiles.length ? (
         <details className="text-sm">
-          <summary className="inline-flex min-h-11 cursor-pointer items-center rounded-[var(--radius-control)] font-medium" aria-label={`Registry profiles for ${row.label}`}>
+          <summary className="inline-flex min-h-11 cursor-pointer items-center rounded-[var(--radius-control)] font-medium">
             Registry profiles ({row.profiles.length})
           </summary>
           <ul className="mt-1 space-y-3">
@@ -149,7 +162,7 @@ function VenueCard({ row }: { row: VenueRow }) {
                 <div className="flex min-w-0 items-center gap-2">
                   <code className="min-w-0 flex-1 break-all font-mono text-xs">{profile.paymentHash}</code>
                   <CopyButton value={profile.paymentHash} ariaLabel={`Copy payment hash of ${profile.id}`} />
-                  <ExplorerLink hash={profile.paymentHash} label={`script ${profile.id}`} />
+                  <ExplorerLink hash={profile.paymentHash} label={`script ${profile.id}`} network={network} />
                 </div>
               </li>
             ))}
@@ -167,20 +180,20 @@ function Venues({ chain }: { chain: ProtocolChain }) {
     <section aria-labelledby={headingId} className="space-y-3">
       <h3 id={headingId} className="text-base font-semibold tracking-tight">Venues</h3>
       <ul className="grid gap-3 md:grid-cols-2 xl:grid-cols-3" data-testid="venue-list">
-        {rows.map(row => <VenueCard key={row.key} row={row} />)}
+        {rows.map(row => <VenueCard key={row.key} row={row} network={chain.network} />)}
       </ul>
     </section>
   );
 }
 
-function HashRow({ label, hash, explorer = false }: { label: string; hash: string; explorer?: boolean }) {
+function HashRow({ label, hash, network }: { label: string; hash: string; network?: string }) {
   return (
     <div className="min-w-0">
       <dt className="text-xs text-muted">{label}</dt>
       <dd className="mt-1 flex min-w-0 items-center gap-2">
         <code className="min-w-0 flex-1 break-all font-mono text-xs">{hash}</code>
         <CopyButton value={hash} ariaLabel={`Copy ${label}`} />
-        {explorer ? <ExplorerLink hash={hash} label={label} /> : null}
+        {network ? <ExplorerLink hash={hash} label={label} network={network} /> : null}
       </dd>
     </div>
   );
@@ -215,9 +228,9 @@ function FeesAndContracts({ release }: { release: ContractRelease | null }) {
                 <div className="min-w-0"><dt className="text-xs text-muted">Release</dt><dd className="break-all font-mono text-xs" data-testid="release-id">{release.id}</dd></div>
                 <div className="min-w-0"><dt className="text-xs text-muted">Network</dt><dd className="font-medium capitalize">{release.network}</dd></div>
               </div>
-              <HashRow label="Ask script hash" hash={release.scripts.ask.hash} explorer />
-              <HashRow label="Bid script hash" hash={release.scripts.bid.hash} explorer />
-              <HashRow label="Registry script hash" hash={release.scripts.registry.hash} explorer />
+              <HashRow label="Ask script hash" hash={release.scripts.ask.hash} network={release.network} />
+              <HashRow label="Bid script hash" hash={release.scripts.bid.hash} network={release.network} />
+              <HashRow label="Registry script hash" hash={release.scripts.registry.hash} network={release.network} />
               <HashRow label="Blueprint SHA-256" hash={release.blueprintSha256} />
             </dl>
           ) : (

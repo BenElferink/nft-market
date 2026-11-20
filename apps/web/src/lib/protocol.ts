@@ -120,6 +120,15 @@ function addLiquidity(a: VenueLiquidity | null, b: VenueLiquidity | null): Venue
 
 function toLiquidity(value: ProtocolLiquidity | null): VenueLiquidity | null {
   if (!value) return null;
+  // A malformed volume makes the whole venue unknown rather than failing the page.
+  try {
+    return parseLiquidity(value);
+  } catch {
+    return null;
+  }
+}
+
+function parseLiquidity(value: ProtocolLiquidity): VenueLiquidity {
   return { listingCount: value.listingCount, sales: { "1d": parseSales(value.sales["1d"]), "7d": parseSales(value.sales["7d"]), "30d": parseSales(value.sales["30d"]) } };
 }
 
@@ -171,7 +180,8 @@ export function buildVenueRows(venues: readonly ProtocolVenue[]): VenueRow[] {
   });
 }
 
-export function formatShare(permille: number | null): string {
+export function formatShare(permille: number | null, hasVolume = false): string {
   if (permille == null) return UNKNOWN;
+  if (permille === 0 && hasVolume) return "<0.1%";
   return `${Math.floor(permille / 10)}.${permille % 10}%`;
 }
