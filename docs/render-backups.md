@@ -114,7 +114,10 @@ UUID, a daily UUID collision, a different bucket/prefix, a changed manifest or
 missing/extra/changed pin fails without another dump. A failed/uncertain attempt
 needs investigation; generating a new UUID is a separately reviewed new attempt.
 Orphan versions remain retained. The no-argument command keeps its original
-three-field JSON receipt and daily retry semantics.
+`id`, `manifest` and `alreadyComplete` receipt and daily retry semantics. A
+newly completed run also reports `sourceReferences`, `dumpBytes` and `chunks`,
+so the daily log tracks growth toward the 100,000 source-reference manifest
+bound (NFT-373) and the dump byte bound; a reused daily receipt omits them.
 
 A successful qualification receipt adds `qualification` with `snapshotAt`,
 `chunks`, `sourceReferences` and the unique committed `pins` count to the existing
