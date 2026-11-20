@@ -367,7 +367,7 @@ func TestProviderSessionRecoveryGenericRemainsConservative(t *testing.T) {
 	}
 }
 
-func TestProviderSessionRecoveryValidationAndRedactedMetrics(t *testing.T) {
+func TestProviderSessionRecoveryValidation(t *testing.T) {
 	db, _, p := admissionFixture(t)
 	ctx := context.Background()
 	first := takeSession(t, db, sessionRequest(p, 1, 0))
@@ -387,18 +387,9 @@ func TestProviderSessionRecoveryValidationAndRedactedMetrics(t *testing.T) {
 	if err := db.ProviderSessionOutcome(ctx, first, "transport"); err != nil {
 		t.Fatal(err)
 	}
-	metrics, err := db.ProviderSessionRecoveryMetrics(ctx)
-	if err != nil || len(metrics) != 1 {
-		t.Fatal(metrics, err)
-	}
-	m := metrics[0]
-	if Number(m, "openEpisodes") != 1 || Number(m, "retrying") != 1 || Number(m, "attempts") != 1 || m["physicalClosureProved"] != false || m["billingKnown"] != false {
-		t.Fatal("metrics assert unproved closure/billing or wrong recovery state", m)
-	}
-	for _, k := range []string{"owner", "candidateOwner", "predecessorOwner", "port", "portId", "port_id", "token", "url", "error"} {
-		if _, ok := m[k]; ok {
-			t.Fatal("sensitive recovery detail exposed", k)
-		}
+	var open int
+	if err := db.Pool.QueryRow(ctx, `SELECT count(*) FROM provider_session_recovery_episodes WHERE resolved_at IS NULL`).Scan(&open); err != nil || open != 1 {
+		t.Fatal("transport outcome did not open one recovery episode", open, err)
 	}
 }
 

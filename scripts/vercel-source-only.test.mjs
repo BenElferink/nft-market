@@ -22,15 +22,15 @@ const evidence = (changes = {}) => ({ head, clean: true, config: structuredClone
 const fingerprint = (entries = tree, config = policy) => fingerprintTree(entries, config).fingerprint;
 
 for (const path of [
-  "apps/console/src/App.tsx", "apps/console/package.json", "docs/runbook.md", "deploy/render/entrypoint.sh",
-  "backend/main.go", "backend/internal/admin/server.go", "backend/migrations/040_console_periodic.sql",
-  "backend/console.openapi.json", "scripts/vercel-source-only.mjs", "scripts/vercel-source-only.test.mjs",
+  "docs/runbook.md", "deploy/render/entrypoint.sh",
+  "backend/main.go", "backend/internal/api/server.go", "backend/migrations/040_periodic.sql",
+  "scripts/vercel-source-only.mjs", "scripts/vercel-source-only.test.mjs",
 ]) test(`only approved source input is excluded: ${path}`, () => assert.equal(excludedInput(path), true));
 
 for (const path of [
-  "apps/web/src/page.tsx", "apps/console-copy/page.tsx", "docs.json", "deploy.json", "backend/go.mod",
+  "apps/web/src/page.tsx", "apps/console/src/App.tsx", "apps/console-copy/page.tsx", "docs.json", "deploy.json", "backend/go.mod",
   "backend/go.sum", "backend/openapi.json", "backend/cache-policy.json", "backend/registry/releases.json",
-  "backend/internal/fixtures.json", "backend/console.openapi.json.old", "backend/migrations/nested/fixture.sql",
+  "backend/internal/fixtures.json", "backend/migrations/nested/fixture.sql",
   "packages/api/src/generated.ts", "package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "tsconfig.base.json",
   ".github/workflows/storefront.yml", "scripts/generate-api.mjs", "scripts/new-helper.mjs", "unknown/future-input",
 ]) test(`storefront or unknown input remains protected: ${path}`, () => assert.equal(excludedInput(path), false));
@@ -51,7 +51,7 @@ test("tree order and only the exact normalized config blob do not affect the fin
 
 test("all protected cumulative changes survive later source-only commits", () => {
   const earlierCommit = tree.map((value) => value.path === "packages/api/src/index.ts" ? { ...value, oid: oid(100) } : value);
-  const laterCommit = [...earlierCommit, entry("backend/internal/admin/added.go", 101), entry("docs/later.md", 102)];
+  const laterCommit = [...earlierCommit, entry("backend/internal/example/added.go", 101), entry("docs/later.md", 102)];
   assert.notEqual(fingerprint(earlierCommit), fingerprint());
   assert.equal(fingerprint(laterCommit), fingerprint(earlierCommit));
   assert.notEqual(fingerprint(laterCommit), fingerprint());
@@ -70,7 +70,7 @@ test("protected rename, deletion, addition, mode and submodule changes all requi
 
 test("excluded files may change, move or disappear without hiding protected JSON or shared changes", () => {
   const original = fingerprint();
-  assert.equal(fingerprint([...tree.filter((value) => !excludedInput(value.path)), entry("docs/moved.md", 50), entry("backend/console.openapi.json", 51), entry("backend/internal/a.go", 52)]), original);
+  assert.equal(fingerprint([...tree.filter((value) => !excludedInput(value.path)), entry("docs/moved.md", 50), entry("backend/internal/a.go", 52)]), original);
   for (const path of ["backend/openapi.json", "backend/cache-policy.json", "backend/registry/releases.json", "package.json", "packages/tx/src/index.ts", ".github/workflows/storefront.yml", "scripts/generate-api.mjs", "future/input"]) {
     assert.notEqual(fingerprint([...tree.filter((value) => value.path !== path), entry(path, 99)]), original, path);
   }

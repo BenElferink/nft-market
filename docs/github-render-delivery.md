@@ -1,6 +1,6 @@
 # GitHub delivery to Render
 
-The `Render delivery` workflow is the release path for the five existing inactive
+The `Render delivery` workflow is the release path for the four existing inactive
 Render roles. Merge a reviewed PR into `main`; do not build, push or deploy a
 replacement from an operator laptop. Local builds remain useful verification.
 The storefront has its own Vercel delivery path.
@@ -16,13 +16,13 @@ Use these **environment secrets**, never repository files or Docker build argume
 | Secret | Authority |
 | --- | --- |
 | `DOCKER_HUB_PUSH_TOKEN` | Dedicated CI personal token for `belferink1996` with Repo Read & Write; this applies to all repositories the account can access, not only `nft-market`. Do not grant Delete or Cloud Sandboxes access. |
-| `RENDER_DEPLOY_API_KEY` | Read the five named services, deployments, environment variables, secret files, environment groups and job/events metadata; update only their image and trigger deployments; read the fixed PostgreSQL instance |
+| `RENDER_DEPLOY_API_KEY` | Read the four named services, deployments, environment variables, secret files, environment groups and job/events metadata; update only their image and trigger deployments; read the fixed PostgreSQL instance |
 
 Docker personal tokens cannot be restricted to one repository; their Read & Write
 permission includes pushing to repositories the account manages. See the
 [Docker access-token reference](https://docs.docker.com/security/access-tokens/reference/).
 Render retains its separate pull-only registry credential. No wallet, AWS, CA
-private key or owner-console password belongs in GitHub for this workflow.
+private key belongs in GitHub for this workflow.
 The helper needs to compare environment and mounted-file values in memory; it
 records only configuration hashes. It never updates those values. Render scoped
 keys are currently early access; do not claim a normal account API key is
@@ -68,7 +68,7 @@ GitHub builds one `linux/amd64` runtime image, publishes it by immutable digest,
 and reads the exact manifest back from Docker Hub. It does not move a mutable tag.
 The image carries the checked-out revision label and BuildKit provenance. A
 network-disabled, read-only container check verifies nonroot execution, the
-entrypoint/CMD, public CA bundle, console assets, inactive default and PostgreSQL
+entrypoint/CMD, public CA bundle, inactive default and PostgreSQL
 client versions; its application binary hashes are retained. Before
 mutating Render, delivery rechecks CI and current `main`; an obsolete revision
 stops. Once a rollout starts, later merges queue behind it and do not cancel it.
@@ -90,7 +90,7 @@ Both the publisher and existing-image admission require
 names are refused before mutation; no arbitrary namespace or name is admitted.
 
 Only image fields and deploy triggers are written, in this
-order: broker, API, console, authorizer, backup. Commands, pre-deploy commands, IAM, environment,
+order: broker, API, authorizer, backup. Commands, pre-deploy commands, IAM, environment,
 certificates, secret mounts and cron schedule are preserved. No migration,
 registry initialization, KMS test, signing, manual backup or trading activation is
 introduced. Each deploy must become live with the exact image and amd64 manifest,
@@ -118,8 +118,7 @@ rollout plus a five-minute margin before that window, refusing to start from
 00:55 through 03:30. Mutation guards also reserve a 30-second margin for each
 bounded HTTP request before the exclusion starts.
 
-The last checks require API and console SQL readiness, public API trading disabled,
-and unauthenticated console access denied. Private services have only Render TCP
+The last checks require API SQL readiness and public API trading disabled. Private services have only Render TCP
 checks in this workflow: **private authenticated readiness remains unverified**.
 Keep the separately authorized mTLS checks in the private-service runbook when
 application-level private acceptance is needed. A live backup image does not prove
@@ -137,7 +136,7 @@ provider errors, response bodies, environment or file values are uploaded.
 There is no automatic mutation retry or rollback. An unknown PATCH/POST outcome
 stops immediately; inspect the saved intent and Render's current service/deploy
 readback before authorizing recovery. Do not blindly re-run a failed workflow.
-When the exact digest and new names are already live on all five roles and the
+When the exact digest and new names are already live on all four roles and the
 database already has its new display name, the helper performs read-only
 verification. An old database display name is refused even if every image is current. A partially deployed requested digest is refused.
 An explicit reviewed recovery must happen through GitHub, never a local deploy;

@@ -198,7 +198,7 @@ class Qualification(unittest.TestCase):
         mutations=[lambda a:a.env['backup'].update(UNRELATED='changed'),
                    lambda a:a.env['broker'].update(UTXORPC_METERING_VERIFIED='true'),
                    lambda a:a.services['backup'].update(imagePath=b.d.IMAGE+'@sha256:'+'9'*64),
-                   lambda a:a.services['console']['serviceDetails'].update(plan='standard'),
+                   lambda a:a.services['authorizer']['serviceDetails'].update(plan='standard'),
                    lambda a:setattr(a,'secret_content','changed-secret'),
                    lambda a:a.deploys['backup']['image'].update(sha='sha256:'+'9'*64)]
         for mutate in mutations:

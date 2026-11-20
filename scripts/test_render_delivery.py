@@ -113,7 +113,7 @@ class DeliveryTests(unittest.TestCase):
     def test_success_has_only_exact_image_mutations_in_order_and_no_activation_claim(self):
         self.runner.run(lambda: None)
         mutations = [(m, p, b) for m, p, b in self.fake.calls if m != 'GET']
-        self.assertEqual([m for m, _, _ in mutations], ['PATCH', 'POST'] * 5)
+        self.assertEqual([m for m, _, _ in mutations], ['PATCH', 'POST'] * 4)
         self.assertEqual([p for m, p, b in mutations if m == 'PATCH'], [self.runner.path(r) for r in d.ROLES])
         for method, path, body in mutations:
             self.assertEqual(body, {'image': {'imagePath': NEW, 'ownerId': d.WORKSPACE, 'registryCredentialId': d.REGISTRY}} if method == 'PATCH' else {})
@@ -306,7 +306,7 @@ class DeliveryTests(unittest.TestCase):
         deploy['image'] = {'ref': OLD, 'sha': PLATFORM}
         with self.assertRaisesRegex(d.Refused, 'deploy_identity'):
             self.runner.latest('backup', NEW, deploy['id'], PLATFORM)
-        for role in ('api', 'broker', 'console', 'authorizer'):
+        for role in ('api', 'broker', 'authorizer'):
             self.fake.deploys[role]['image']['ref'] = ''
             with self.assertRaisesRegex(d.Refused, 'deploy_identity'):
                 self.runner.latest(role, OLD)
@@ -446,10 +446,10 @@ class AdmissionTests(unittest.TestCase):
         import io
         import urllib.error
         opener = unittest.mock.Mock()
-        denied = urllib.error.HTTPError('https://console.aggro.pro/' + CANARY, 401, CANARY, {}, io.BytesIO(b'{"error":"unauthorized"}'))
+        denied = urllib.error.HTTPError('https://api.aggro.pro/' + CANARY, 401, CANARY, {}, io.BytesIO(b'{"error":"unauthorized"}'))
         opener.open.side_effect = denied
         with patch.object(d.urllib.request, 'build_opener', return_value=opener):
-            self.assertEqual(d.request('GET', 'https://console.aggro.pro/api/v1/overview', expected=401), {'error': 'unauthorized'})
+            self.assertEqual(d.request('GET', 'https://api.aggro.pro/protected', expected=401), {'error': 'unauthorized'})
             opener.open.side_effect = urllib.error.URLError(CANARY)
             with self.assertRaises(d.Refused) as error: d.request('GET', 'https://api.render.com/v1/services', token=CANARY)
             self.assertEqual(str(error.exception), 'http_request_failed')
@@ -489,11 +489,11 @@ class AdmissionTests(unittest.TestCase):
             with self.assertRaisesRegex(d.Refused, 'image_platform'): d.manifest(path, 'sha256:' + d.hashlib.sha256(raw).hexdigest())
         with self.assertRaises(d.Refused): d.strict_json('{"ok":true,"ok":false}')
 
-    def test_public_health_refuses_trading_and_console_auth_bypass(self):
-        with patch.object(d, 'request', side_effect=[{'ok': True}, {'ok': True}, {'network': 'mainnet', 'tradingAvailable': True}]):
+    def test_public_health_refuses_trading(self):
+        with patch.object(d, 'request', side_effect=[{'ok': True}, {'network': 'mainnet', 'tradingAvailable': True}]):
             with self.assertRaisesRegex(d.Refused, 'public_trading_gate'): d.public_health()
-        with patch.object(d, 'request', side_effect=[{'ok': True}, {'ok': True}, {'network': 'mainnet', 'tradingAvailable': False}, d.Refused('http_status')]):
-            with self.assertRaises(d.Refused): d.public_health()
+        with patch.object(d, 'request', side_effect=[{'ok': True}, {'network': 'mainnet', 'tradingAvailable': False}]):
+            d.public_health()
 
     def test_ci_requires_exact_success_including_additional_workflows(self):
         clock = Clock()

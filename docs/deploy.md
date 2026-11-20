@@ -52,14 +52,14 @@ or activate the backend. Keep deployment protection in place. An operator must
 explicitly review the production deployment gate and
 release order before changing the `main` rule or deploying/promoting production.
 
-For backend or standalone console source delivery, the
+For backend source delivery, the
 [source-only Vercel policy](ci.md#source-only-vercel-delivery) can start a native
 ignored-build evaluation on an explicitly declared branch. Independent guards
 prevent that mode from installing or building an application. Keep the normal
 preview workflow for changes to storefront inputs; an ignored-build status is not
 a preview or production deployment verification.
 
-For backend release, use [Render runtime and release operations](render-runtime.md): one private immutable image, four continuous roles and a separate backup cron against the fresh PostgreSQL 18 baseline. Source checks and local qualification are not a deployment claim.
+For backend release, use [Render runtime and release operations](render-runtime.md): one private immutable image, three continuous roles and a separate backup cron against the fresh PostgreSQL 18 baseline. Source checks and local qualification are not a deployment claim.
 
 ## Release order
 

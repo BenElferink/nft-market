@@ -14,7 +14,7 @@ endpoint/CA overrides. It disables shared credential/configuration files, IMDS,
 HTTP proxies and redirects. The SDK caches short-lived STS credentials and reads
 the rotating token file again when they expire. No credential values are logged.
 The authorizer's role receives only the approved key's public-key/signing rights;
-public API and console roles receive no KMS signing rights. Backup and object
+the public API role receives no KMS signing rights. Backup and object
 storage rights belong to separately scoped identities.
 
 ## Private signer contract
@@ -135,7 +135,7 @@ they do not possess the production private key or establish native KMS access.
 constructs the pinned AWS SDK v2 S3 client. Use distinct workload roles: API media
 read/write under `cardano/`, broker evidence read/write under `evidence/`, and an
 independent backup role under its backup prefix. The API has no KMS, provider or
-cloud management permissions. Console has no AWS object/signing permissions.
+cloud management permissions.
 
 The bucket must be in `us-east-2`, versioning enabled, Block Public Access enabled,
 and bucket-owner-enforced ownership. The adapter uses SSE-S3 encryption, no ACLs,

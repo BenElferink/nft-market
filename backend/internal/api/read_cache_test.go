@@ -88,7 +88,7 @@ func TestReadCachePreservesExactIdentity(t *testing.T) {
 }
 
 func TestReadCacheAnonymousPolicyAndExcludedRoutes(t *testing.T) {
-	for _, route := range []string{"/wallet/{chain}/holdings", "/wallet/{chain}/listings", "/wallet/{chain}/offers", "/assets/{chain}/{unit}/owner", "/config", "/health/live", "/health/ready", "/chain/protocol", "/chain/context", "/chain/transactions/{hash}", "/listings/{id}/auction-bids", "/market/activity-escrows", "/offers/{id}/activity-escrows", "/console"} {
+	for _, route := range []string{"/wallet/{chain}/holdings", "/wallet/{chain}/listings", "/wallet/{chain}/offers", "/assets/{chain}/{unit}/owner", "/config", "/health/live", "/health/ready", "/chain/protocol", "/chain/context", "/chain/transactions/{hash}", "/listings/{id}/auction-bids", "/market/activity-escrows", "/offers/{id}/activity-escrows"} {
 		r := httptest.NewRequest("GET", "https://api.example/", nil)
 		r.Pattern = "GET " + route
 		if anonymousReadTTL(r) != 0 {

@@ -11,8 +11,6 @@ func phaseFixture() (*controller, observation) {
 	now := time.Now().UTC()
 	until := now.Add(time.Minute)
 	usable := now.Add(7 * time.Second)
-	sampled := now.Add(-10 * time.Second)
-	checked := now.Add(-9 * time.Second)
 	c := &controller{fixture: &fixture{baseline: cohort{12, strings.Repeat("a", 64)}, baselineID: "aggro-render-v1", watchHash: strings.Repeat("d", 64)}, peer: newPeer()}
 	c.peer.active.Store(1)
 	c.peer.peak.Store(1)
@@ -21,18 +19,15 @@ func phaseFixture() (*controller, observation) {
 		sourceOwner: "synthetic-source-one", sourceFence: 1, sourceUntil: &until, workerReady: true, workerAt: &now, marketFinished: true,
 		portOwner: "synthetic-lease-owner", portToken: "901", portUsable: &usable,
 		jobs:     []jobState{{id: "job-one", queue: "chain-indexer-discover", payload: digest("fixture-payload"), key: "chain-start", maxAttempts: 8, attempts: 1, claim: 1}},
-		apiReady: true, apiExact: true, apiDisarmed: true, consoleReady: true, authenticated: true, collectorActual: true, collectorSample: &sampled, collectorChecked: &checked, observerLive: true}
+		apiReady: true, apiExact: true, apiDisarmed: true}
 	return c, s
 }
 
 func failedSample(c *controller, s observation) observation {
 	finished := time.Now().UTC().Add(-2 * time.Second)
 	retry := finished.Add(time.Second)
-	sampled := finished.Add(time.Second)
 	s.recovery = recoveryState{id: "1", state: "retrying", attempts: "1", predecessor: s.portOwner, predecessorToken: s.portToken, retry: retry,
 		history: []recoveryAttempt{{token: "902", started: finished.Add(-time.Millisecond), finished: &finished, outcomes: []string{"transport"}, fingerprint: digest("exact-first-attempt-row")}}}
-	s.collectorRecoveryState = "retrying"
-	s.collectorSample = &sampled
 	c.peer.active.Store(0)
 	c.peer.armed.Store(false)
 	c.peer.injected.Store(1)
@@ -47,8 +42,6 @@ func resolvedSample(s observation) observation {
 	s.recovery.history = append(append([]recoveryAttempt(nil), s.recovery.history...), recoveryAttempt{token: "903", started: finished.Add(-time.Millisecond), finished: &finished, outcomes: []string{"ready"}, fingerprint: digest("exact-second-attempt-row")})
 	s.sourceOwner = "synthetic-source-two"
 	s.sourceFence = 2
-	s.collectorRecoveryState = "resolved"
-	s.collectorSample = &finished
 	s.workerAt = &finished
 	return s
 }
@@ -98,12 +91,11 @@ func TestBaselineRequiresExactIdentityEconomicsFreshnessAndLiveTurn(t *testing.T
 		"changed signed orNULLrow": func(_ *controller, s *observation) { s.cohort.hash = digest("changed") }, "duplicate mint": func(_ *controller, s *observation) { s.quantity = "2" },
 		"unwatched tx improperly retained": func(_ *controller, s *observation) { s.transactionRows = 1 },
 		"wrong cursor hash":                func(_ *controller, s *observation) { s.hash = initialHash }, "wrong image watch": func(_ *controller, s *observation) { s.watch = digest("empty-watch") },
-		"invented collector sample": func(_ *controller, s *observation) { s.collectorActual = false }, "collector lease absent": func(_ *controller, s *observation) { s.observerLive = false },
 		"expired source lease": func(_ *controller, s *observation) { past := time.Now().Add(-time.Second); s.sourceUntil = &past }, "stale worker": func(_ *controller, s *observation) { past := time.Now().Add(-time.Minute); s.workerAt = &past },
 		"future worker":         func(_ *controller, s *observation) { future := time.Now().Add(time.Minute); s.workerAt = &future },
 		"socket already closed": func(c *controller, _ *observation) { c.peer.active.Store(0) }, "overlap exceeded": func(c *controller, _ *observation) { c.peer.peak.Store(2) },
 		"gate not active":      func(c *controller, _ *observation) { c.peer.gating.Store(false) },
-		"turn too near expiry": func(_ *controller, s *observation) { near := time.Now().Add(time.Second); s.portUsable = &near }, "unavailable auth": func(_ *controller, s *observation) { s.authenticated = false },
+		"turn too near expiry": func(_ *controller, s *observation) { near := time.Now().Add(time.Second); s.portUsable = &near },
 	} {
 		t.Run(name, func(t *testing.T) {
 			c, s := phaseFixture()
@@ -135,7 +127,6 @@ func TestFailureRequiresActualCachedUnresolvedEpisodeAndStoredBackoff(t *testing
 		"shortbackoff": func(s *observation) {
 			s.recovery.retry = s.recovery.history[0].finished.Add(time.Second - time.Nanosecond)
 		},
-		"nocachedfailure": func(s *observation) { s.collectorRecoveryState = "" }, "oldcachedfailure": func(s *observation) { past := time.Now().Add(-time.Hour); s.collectorSample = &past },
 		"notransport": func(s *observation) { s.recovery.history[0].outcomes = []string{"ready"} },
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -156,7 +147,7 @@ func TestRecoveryContinuationRejectsRebasedOrDiscardedHistory(t *testing.T) {
 	for name, mutate := range map[string]func(*observation){
 		"new episode": func(s *observation) { s.recovery.id = "2" }, "resetattempts": func(s *observation) { s.recovery.attempts = "1" }, "deadlinechanged": func(s *observation) { s.recovery.retry = s.recovery.retry.Add(time.Nanosecond) },
 		"droppedfailure": func(s *observation) { s.recovery.history = s.recovery.history[1:] }, "rewrittenfailure": func(s *observation) { s.recovery.history[0].fingerprint = digest("new") },
-		"oldsource": func(s *observation) { s.sourceOwner = "synthetic-source-one" }, "oldfence": func(s *observation) { s.sourceFence = 1 }, "noresolvedcache": func(s *observation) { s.collectorRecoveryState = "retrying" },
+		"oldsource": func(s *observation) { s.sourceOwner = "synthetic-source-one" }, "oldfence": func(s *observation) { s.sourceFence = 1 },
 	} {
 		t.Run(name, func(t *testing.T) {
 			c, s := phaseFixture()
@@ -246,29 +237,5 @@ func TestDisarmedAPIRequiresPresentTypedFalseAndExplicitNullRelease(t *testing.T
 				t.Fatal("unknown/active release config became disarmed proof")
 			}
 		})
-	}
-}
-
-func TestRecoveryNonQualificationFieldsRequireExplicitTypedFalse(t *testing.T) {
-	good := `{"episodes":[],"physicalClosureProved":false,"billingKnown":false}`
-	if _, _, ok := safeRecoveryProjection(json.RawMessage(good), nil); !ok {
-		t.Fatal("explicit nonqualification projection rejected")
-	}
-	for _, field := range []string{"physicalClosureProved", "billingKnown"} {
-		for _, value := range []string{"missing", "null", "true", `"false"`} {
-			t.Run(field+"/"+value, func(t *testing.T) {
-				var m map[string]json.RawMessage
-				json.Unmarshal([]byte(good), &m)
-				if value == "missing" {
-					delete(m, field)
-				} else {
-					m[field] = json.RawMessage(value)
-				}
-				raw, _ := json.Marshal(m)
-				if _, _, ok := safeRecoveryProjection(raw, nil); ok {
-					t.Fatal("unknown or qualified value became explicit false evidence")
-				}
-			})
-		}
 	}
 }

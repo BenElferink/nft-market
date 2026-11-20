@@ -10,7 +10,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/benelferink/nft-market/backend/internal/admin"
 	"github.com/benelferink/nft-market/backend/internal/cardano"
 	"github.com/benelferink/nft-market/backend/internal/config"
 	"github.com/benelferink/nft-market/backend/internal/provider"
@@ -24,14 +23,12 @@ func main() {
 }
 func run() error {
 	if len(os.Args) < 2 {
-		return errors.New("usage: backend api|broker|fee-authorizer|admin|baseline|operator|verify-release|console-password-hash")
+		return errors.New("usage: backend api|broker|fee-authorizer|baseline|operator|verify-release")
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	command := os.Args[1]
 	switch command {
-	case "admin", "console-password-hash":
-		return admin.Run(ctx, command)
 	case "verify-release":
 		if len(os.Args) != 2 {
 			return errors.New("verify-release accepts no arguments")

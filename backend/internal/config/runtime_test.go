@@ -40,7 +40,7 @@ func TestRuntimePoolOverridesAndTimeoutBounds(t *testing.T) {
 		command string
 		pool    int32
 		drain   time.Duration
-	}{{"api", 2, 35 * time.Second}, {"fee-authorizer", 2, 35 * time.Second}, {"broker", 4, 35 * time.Second}, {"admin", 2, 10 * time.Second}, {"baseline", 1, 35 * time.Second}, {"operator", 1, 35 * time.Second}, {"backup", 1, 35 * time.Second}} {
+	}{{"api", 2, 35 * time.Second}, {"fee-authorizer", 2, 35 * time.Second}, {"broker", 4, 35 * time.Second}, {"baseline", 1, 35 * time.Second}, {"operator", 1, 35 * time.Second}, {"backup", 1, 35 * time.Second}} {
 		c := Config{HistorySource: "adder"}
 		if err := c.ConfigureRuntime(tc.command); err != nil || c.DatabaseMaxConnections != tc.pool || c.Runtime.DrainTimeout != tc.drain {
 			t.Fatal(tc.command, c, err)
@@ -66,5 +66,16 @@ func TestRuntimePoolOverridesAndTimeoutBounds(t *testing.T) {
 			t.Fatal("unbounded timeout accepted")
 		}
 		t.Setenv(key, "")
+	}
+}
+
+func TestRetiredConsoleWorkloadHasNoRuntime(t *testing.T) {
+	for _, command := range []string{"admin", "console", "console-password-hash"} {
+		if got := RuntimeWorkload(command); got != "" {
+			t.Fatalf("%s maps to workload %q", command, got)
+		}
+	}
+	if RuntimeWorkload("api") == "" {
+		t.Fatal("supported workload lost")
 	}
 }

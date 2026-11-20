@@ -3,10 +3,7 @@
 All deployed API, fee-authorizer and indexing clients must call
 `Client.ConfigureAdmission` with their shared `store.DB`. Configuration loaded
 through `config.Load` requires admission; a missing database/admission binding
-fails closed before provider I/O. The console collector uses redacted SQL metrics
-and opens no independent Ogmios connection. Its live tip is explicitly unavailable
-until an admitted worker observation is supplied; no old successful tip is reused.
-
+fails closed before provider I/O. 
 ## Free limits and accounting
 
 The selected baseline is one current SQL-fenced Ogmios owner, five Kupo
@@ -175,12 +172,12 @@ fallback, deployment, source shutdown or cutover is authorized by this runbook.
 The fresh PostgreSQL 18 baseline installs port state, bounded waiter state,
 owner-confirmed recovery receipts, automatic Ogmios recovery episodes/attempts
 and fixed SQL routines. Its grants restrict each Render role to the operations
-it needs; the console receives only redacted recovery metrics execution.
+it needs.
 The owner bootstrap installs the schema and grants together. Runtime startup
 verifies the baseline identity and checksum and cannot repair grants or replay
 the retired migrations. See [database bootstrap](render-database-baseline.md).
 
-`store.DB.ProviderAdmissionMetrics` exposes admissions/rejections, active/waiting
+`provider_admission_metrics()` (executable by the broker role) exposes admissions/rejections, active/waiting
 sessions, blocked expired holders, attempted protocol calls, attempted outgoing
 and observed incoming messages, and delivered stream events. Calls, wire messages
 and events are separate counters. Ogmios `nextBlock` responses and UTxO stream
@@ -188,10 +185,10 @@ emissions count observed events, independently from whether their effects commit
 Counters are durable cumulative evidence, not an invoice or a billing period.
 `billingKnown` remains false: paid stream-event/message coefficients and billing
 periods have not been qualified. Zero displayed usage never implies free or
-unmetered events. Owner-console adaptation and controller decisions must preserve
+unmetered events. Controller decisions must preserve
 that evidence gap.
 
-`store.DB.ProviderSessionRecoveryMetrics` / `provider_session_recovery_metrics()`
+`provider_session_recovery_metrics()`
 exposes aggregate open/connecting/retrying/escalated/resolved episodes and retained
 attempt counts without endpoint/owner identities. `physicalClosureProved` and
 `billingKnown` remain false. Unresolved episodes are preserved; resolved episodes

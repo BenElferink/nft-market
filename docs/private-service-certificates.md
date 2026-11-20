@@ -1,7 +1,7 @@
 # Offline private service certificates
 
 The private broker and fee authorizer authenticate a dedicated CA and one exact
-URI SAN: `spiffe://aggro.internal/api`, `/broker`, `/authorizer`, or `/console`.
+URI SAN: `spiffe://aggro.internal/api`, `/broker`, or `/authorizer`.
 TLS clients also verify the exact server DNS name. A valid certificate does not
 replace each handler's allowed-role check.
 
@@ -24,7 +24,7 @@ go -C backend run ./cmd/servicecert leaf \
   --role authorizer --dns actual-authorizer-private-host --days 30
 ```
 
-Repeat with `--role api`, `broker`, and `console` as needed and each service's
+Repeat with `--role api`, `broker`, and `authorizer` as needed and each service's
 exact DNS names. `--dns` accepts up to eight comma-separated lowercase DNS names;
 wildcards, IP addresses, paths and duplicates are rejected. Leaves have both
 server and client authentication usages and at most 30 days of validity. The CA

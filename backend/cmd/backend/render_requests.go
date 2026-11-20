@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/benelferink/nft-market/backend/internal/admin"
 	"github.com/benelferink/nft-market/backend/internal/broker"
 	"github.com/benelferink/nft-market/backend/internal/config"
 	"github.com/benelferink/nft-market/backend/internal/provider"
@@ -50,7 +49,6 @@ func runRenderRequestBroker(ctx context.Context, db *store.DB, c config.Config) 
 		return err
 	}
 	return superviseRender(ctx, 35*time.Second,
-		func(ctx context.Context) error { return admin.RunSQLCollector(ctx, db) },
 		func(ctx context.Context) error {
 			return serverruntime.Run(ctx, server, serverruntime.Options{DrainTimeout: 30 * time.Second, TLSCert: credentials.CertFile, TLSKey: credentials.KeyFile})
 		},

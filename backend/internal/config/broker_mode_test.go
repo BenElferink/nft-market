@@ -35,7 +35,7 @@ func TestRenderBrokerStandbyLoadsWithoutProviderOrQualification(t *testing.T) {
 }
 
 func TestRenderBrokerStandbyRejectsUnsafeScopeAndActivation(t *testing.T) {
-	for _, command := range []string{"api", "fee-authorizer", "admin", "baseline", "backup", "operator", "console-password-hash", "worker", "unknown"} {
+	for _, command := range []string{"api", "fee-authorizer", "baseline", "backup", "operator", "worker", "unknown"} {
 		t.Run(command, func(t *testing.T) {
 			standbyEnvironment(t)
 			if _, err := LoadForWorkload(command); err == nil {

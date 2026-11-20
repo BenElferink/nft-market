@@ -8,8 +8,7 @@ only the broker owns provider credentials. See [private broker](private-chain-br
 
 ## Launch limits
 
-The broker workload pool is bounded to four connections; its SQL observer uses
-one additional connection with the same restricted broker login. Two overlapping
+The broker workload pool is bounded to four connections. Two overlapping
 revisions therefore fit the login cap of ten. Runtime memory/process limits and
 native capacity acceptance are defined in [Render operations](render-runtime.md).
 A Go soft memory limit is not a container memory limit.

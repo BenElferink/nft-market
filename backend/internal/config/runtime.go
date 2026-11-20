@@ -21,7 +21,7 @@ type DatabaseRuntime struct {
 }
 
 func RuntimeWorkload(command string) string {
-	return map[string]string{"api": "api", "broker": "worker", "fee-authorizer": "authorizer", "admin": "console", "baseline": "migration", "backup": "backup", "operator": "operator", "console-password-hash": "operator"}[command]
+	return map[string]string{"api": "api", "broker": "worker", "fee-authorizer": "authorizer", "baseline": "migration", "backup": "backup", "operator": "operator"}[command]
 }
 
 func LoadForWorkload(command string) (Config, error) {
@@ -43,9 +43,6 @@ func (c *Config) ConfigureRuntime(command string, poolOverride ...int32) error {
 	if err := c.validateRenderWorkload(command); err != nil {
 		return err
 	}
-	if r.Workload == "console" {
-		r.DrainTimeout = 10 * time.Second
-	}
 	for _, v := range []struct {
 		name   string
 		target *time.Duration
@@ -59,7 +56,7 @@ func (c *Config) ConfigureRuntime(command string, poolOverride ...int32) error {
 			*v.target = time.Duration(n) * time.Second
 		}
 	}
-	maximum := map[string]int32{"api": 2, "authorizer": 2, "console": 2, "worker": 4, "migration": 1, "backup": 1, "operator": 1}[r.Workload]
+	maximum := map[string]int32{"api": 2, "authorizer": 2, "worker": 4, "migration": 1, "backup": 1, "operator": 1}[r.Workload]
 	limit := maximum
 	if r.Workload == "worker" {
 		var err error

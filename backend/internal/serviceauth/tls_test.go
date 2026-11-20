@@ -114,7 +114,7 @@ func TestPrivateServiceTLSAndOperationAuthorization(t *testing.T) {
 		{"API reads", API, Broker, "broker.internal", "/read", 204, false, false},
 		{"API cannot submit", API, Broker, "broker.internal", "/submit", 403, false, false},
 		{"authorizer submits", Authorizer, Broker, "broker.internal", "/submit", 204, false, false},
-		{"console denied", Console, Broker, "broker.internal", "/read", 403, false, false},
+		{"broker denied", Broker, Broker, "broker.internal", "/read", 403, false, false},
 		{"wrong peer", API, Authorizer, "broker.internal", "/read", 0, false, false},
 		{"wrong hostname", API, Broker, "other.internal", "/read", 0, false, false},
 		{"untrusted caller", API, Broker, "broker.internal", "/read", 0, true, false},
@@ -168,5 +168,25 @@ func TestAmbiguousAndUnverifiedIdentitiesFailClosed(t *testing.T) {
 		if _, err := Identity(state); err == nil {
 			t.Fatal("accepted unverified identity")
 		}
+	}
+}
+
+func TestRetiredConsoleIdentityIsRefused(t *testing.T) {
+	const console = "spiffe://aggro.internal/console"
+	u, err := url.Parse(console)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leaf := &x509.Certificate{URIs: []*url.URL{u}}
+	state := &tls.ConnectionState{PeerCertificates: []*x509.Certificate{leaf}, VerifiedChains: [][]*x509.Certificate{{leaf}}}
+	if role, err := Identity(state); err == nil || role != "" {
+		t.Fatalf("accepted retired console identity: %q", role)
+	}
+	if Role("console").valid() {
+		t.Fatal("console role is valid")
+	}
+	creds := newCA(t).credentials(t, Role("console"), console)
+	if _, err := creds.ServerTLS(); err == nil {
+		t.Fatal("console credentials accepted")
 	}
 }

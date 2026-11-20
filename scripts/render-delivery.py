@@ -26,7 +26,6 @@ DATABASE = 'dpg-dbiv2bcs728c738d67f0-a'
 ROLES = {
     'broker': ('srv-dbj2g18473hc73b07vr0', 'private_service', 'standard', 'broker'),
     'api': ('srv-dbj31gajnfac73c0vke0', 'web_service', 'starter', 'api'),
-    'console': ('srv-dbj304mc6qcc73bb097g', 'web_service', 'starter', 'admin'),
     'authorizer': ('srv-dbj305m7bikc73e9c8cg', 'private_service', 'starter', 'fee-authorizer'),
     'backup': ('crn-dbj3e4fb9u1s73cupvqg', 'cron_job', 'starter', 'backup'),
 }
@@ -417,11 +416,9 @@ class Delivery:
 
 
 def public_health():
-    for origin in ('https://api.aggro.pro', 'https://console.aggro.pro'):
-        require(request('GET', origin + '/health/ready') == {'ok': True}, 'public_readiness')
+    require(request('GET', 'https://api.aggro.pro/health/ready') == {'ok': True}, 'public_readiness')
     config = request('GET', 'https://api.aggro.pro/config')
     require(config['network'] == 'mainnet' and config['tradingAvailable'] is False, 'public_trading_gate')
-    request('GET', 'https://console.aggro.pro/api/v1/overview', expected=401)
 
 
 def main():

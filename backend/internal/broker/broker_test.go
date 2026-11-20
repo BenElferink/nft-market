@@ -94,7 +94,6 @@ func TestBrokerRoleAndActivationBoundaries(t *testing.T) {
 	}{
 		{"api-read", serviceauth.API, false, "protocol", 200, 1},
 		{"authorizer-read", serviceauth.Authorizer, false, "protocol", 200, 1},
-		{"console-denied", serviceauth.Console, true, "protocol", 403, 0},
 		{"broker-not-client", serviceauth.Broker, true, "protocol", 403, 0},
 		{"api-never-submit", serviceauth.API, true, "submit", 403, 0},
 		{"authorizer-off", serviceauth.Authorizer, false, "submit", 403, 0},

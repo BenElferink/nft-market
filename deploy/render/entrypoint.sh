@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 case "${1:-}" in
-  api|broker|fee-authorizer|admin|baseline|operator|verify-release|console-password-hash)
+  api|broker|fee-authorizer|baseline|operator|verify-release)
     exec /app/backend "$@" ;;
   backup)
     shift

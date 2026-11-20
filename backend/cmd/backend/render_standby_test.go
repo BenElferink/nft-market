@@ -136,7 +136,7 @@ func TestRenderStandbyRealMTLSRejectsProviderOperationsAndOtherRoles(t *testing.
 			checkStandbyResponse(t, client, ts.URL, "POST", "/v1/"+op, 503)
 		}
 	}
-	for _, role := range []serviceauth.Role{serviceauth.Console, serviceauth.Broker} {
+	for _, role := range []serviceauth.Role{serviceauth.Broker} {
 		client := standbyClient(t, credentials(role))
 		for _, path := range []string{"/health/live", "/health/ready", "/v1/submit"} {
 			resp, err := client.Get(ts.URL + path)
@@ -163,7 +163,7 @@ func TestRenderStandbyRealMTLSRejectsProviderOperationsAndOtherRoles(t *testing.
 	}
 }
 
-func TestRenderStandbyRestrictedPG18StartsOnlySQLObserverAndMTLS(t *testing.T) {
+func TestRenderStandbyRestrictedPG18StartsWithoutProvidersAndRequiresMTLS(t *testing.T) {
 	owner := testdb.Open(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
@@ -243,20 +243,6 @@ func TestRenderStandbyRestrictedPG18StartsOnlySQLObserverAndMTLS(t *testing.T) {
 	checkStandbyResponse(t, client, origin, "GET", "/health/live", 200)
 	checkStandbyResponse(t, client, origin, "GET", "/health/ready", 503)
 	checkStandbyResponse(t, client, origin, "POST", "/v1/tip", 503)
-	for {
-		var count int
-		if err := owner.QueryRow(ctx, "SELECT count(*) FROM console_observe.snapshots WHERE section IN ('pipeline','database','databaseActivity')").Scan(&count); err != nil {
-			t.Fatal(err)
-		}
-		if count == 3 {
-			break
-		}
-		select {
-		case <-ctx.Done():
-			t.Fatal("standby SQL observer did not publish")
-		case <-time.After(20 * time.Millisecond):
-		}
-	}
 	for _, table := range []string{"operations.indexer_jobs", "operations.provider_admission_ports", "operations.provider_admission_waiters", "operations.chain_history_cursor", "catalogue.chain_history_transactions"} {
 		var count int
 		if err := owner.QueryRow(ctx, "SELECT count(*) FROM "+table).Scan(&count); err != nil || count != 0 {
@@ -269,7 +255,7 @@ func TestRenderStandbyRestrictedPG18StartsOnlySQLObserverAndMTLS(t *testing.T) {
 }
 
 func TestRenderStandbyRuntimeRejectsActiveTrading(t *testing.T) {
-	err := runRenderStandbyBroker(context.Background(), nil, config.Config{BrokerMode: config.BrokerStandby, HistorySource: "adder", Activation: config.Activation{MarketIsLive: true}})
+	err := runRenderStandbyBroker(context.Background(), config.Config{BrokerMode: config.BrokerStandby, HistorySource: "adder", Activation: config.Activation{MarketIsLive: true}})
 	if err == nil {
 		t.Fatal("live standby admitted")
 	}

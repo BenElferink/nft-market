@@ -20,17 +20,6 @@ RUN --mount=type=cache,target=/go/pkg/mod go mod download
 COPY backend/compat/adder/ ./
 RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -mod=readonly -trimpath -ldflags="-s -w" -o /aggro-adder ./cmd/aggro-adder
 
-FROM --platform=$BUILDPLATFORM node:24.22.0-bookworm-slim AS console-assets
-WORKDIR /src
-RUN corepack enable && corepack prepare pnpm@10.17.1 --activate
-COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
-COPY patches/ patches/
-COPY apps/console/package.json apps/console/package.json
-RUN pnpm install --frozen-lockfile --filter @aggro/console... --ignore-scripts
-COPY apps/console/ apps/console/
-COPY tsconfig.base.json ./
-RUN pnpm --filter @aggro/console build
-
 # One immutable Linux image supplies every Render role. PostgreSQL's official
 # image supplies matching dump/restore clients and their native libraries; its
 # server entrypoint is never invoked. Runtime SQL identities cannot start or
@@ -54,11 +43,9 @@ COPY --from=build /backend /app/backend
 COPY --from=render-backup-build /dbbackup /app/dbbackup
 COPY --from=render-backup-build /runtimecheck /app/runtimecheck
 COPY --from=adder-build /aggro-adder /app/aggro-adder
-COPY --from=console-assets /src/apps/console/dist /app/console
 COPY --chmod=0555 deploy/render/entrypoint.sh /app/entrypoint
 ENV RUNTIME_PLATFORM=render DATABASE_CONNECTION_MODE=render-private-tls \
-    MARKET_IS_LIVE=false ADDER_BRIDGE_PATH=/app/aggro-adder \
-    CONSOLE_ASSET_DIR=/app/console HOME=/home/aggro
+    MARKET_IS_LIVE=false ADDER_BRIDGE_PATH=/app/aggro-adder HOME=/home/aggro
 # Render runtime secret files are readable by group 1000. Keep the application
 # unprivileged while admitting only that secret-file group.
 USER 65532:1000

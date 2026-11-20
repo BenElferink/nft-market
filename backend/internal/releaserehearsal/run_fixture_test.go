@@ -17,10 +17,7 @@ const (
 	controlAddress        = "127.0.0.1:18089"
 	providerAddress       = "127.0.0.1:18337"
 	apiAddress            = "127.0.0.1:18080"
-	consoleAddress        = "127.0.0.1:18081"
-	fixturePassword       = "nft321-local-synthetic-console-password-only"
 	fixtureSlot     int64 = 100000000
-	maxResponse           = 128 << 10
 	maxReceipt            = 16 << 10
 	serveLimit            = 420 * time.Second
 )
@@ -61,9 +58,6 @@ type Facts struct {
 	InjectedUpgradeFailures    int64      `json:"injectedUpgradeFailures"`
 	SyntheticInitialGate       bool       `json:"syntheticInitialGate"`
 	SyntheticOverlapRejections int64      `json:"syntheticOverlapRejections"`
-	CollectorSampledAt         *time.Time `json:"collectorSampledAt"`
-	CollectorCheckedAt         *time.Time `json:"collectorCheckedAt"`
-	ObserverLeaseLive          bool       `json:"observerLeaseLive"`
 	DisconnectedTargets        int        `json:"disconnectedTargets"`
 	DisconnectionProved        bool       `json:"disconnectionProved"`
 }

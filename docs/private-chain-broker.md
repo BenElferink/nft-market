@@ -7,7 +7,7 @@ or authorizer configuration and configure the broker client before serving traff
 The broker is an inbound private service, not a background worker.
 
 Render foundation qualification uses explicit `BROKER_MODE=standby`. It retains
-restricted SQL observation and exact-role mTLS while provider operations and
+the restricted SQL connection and exact-role mTLS while provider operations and
 readiness return HTTP 503. Authenticated `GET /health/live` reports standby;
 no provider clients, archive clients, indexers or job loops start in that mode.
 Only the broker accepts this setting, and standby requires trading paused.

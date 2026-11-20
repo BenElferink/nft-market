@@ -45,7 +45,7 @@ func TestRenderBrokerRequestsRejectsUnsafeConfiguration(t *testing.T) {
 			}
 		})
 	}
-	for _, command := range []string{"api", "fee-authorizer", "admin", "worker", "operator", "backup", "baseline"} {
+	for _, command := range []string{"api", "fee-authorizer", "worker", "operator", "backup", "baseline"} {
 		t.Run(command, func(t *testing.T) {
 			requestsEnvironment(t)
 			if _, err := LoadForWorkload(command); err == nil {

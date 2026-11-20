@@ -18,7 +18,7 @@ are never retained as successful data.
 Cookie or Authorization header presence bypasses both the origin cache and the
 gateway cache. The collection `ownership` query parameter bypasses caching even
 when empty. Wallet/ownership endpoints, fee quotes and authorization, preparation,
-validation, submission, chain queries, release/config, health, private console and
+validation, submission, chain queries, release/config, health and
 all POST routes remain `no-store`. Read-only batch POST requests retain their
 separate admission class and are not cacheable by a shared gateway.
 
