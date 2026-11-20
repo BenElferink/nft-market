@@ -58,14 +58,22 @@ Every process receives a cryptographically random identity. Exactly one holds
 owns all discovery-queue work, including root cursor scheduling and historical
 metadata repair. Standby processes can still claim catalog and market jobs.
 
-Every protected queue commit locks and checks the source owner and monotonic
-fence before writing, and checks its deadline again with the database wall clock
-immediately before commit. Per-job claim tokens and deadlines remain mandatory
+Every protected queue commit checks the source lease without locking before
+writing, then locks and rechecks owner, fence and deadline (database wall clock)
+as the final statement before commit. Renewal and takeover never wait on the
+commit body. The lock order is job row, then lease row, including source-claim
+recovery, which also bounds its waits with a 20 s lock timeout and fails closed.
+Per-job claim tokens and deadlines remain mandatory
 for every queue. The lease row survives release so old fences cannot be reused.
 Taking over the source also advances tokens on interrupted discovery claims;
 the old process cannot renew, fail or commit those claims. Finished checkpoints,
 ledger effects, queued successors and signed resync completion retain their
 existing transaction boundaries.
+
+Alert on the `commit_ms` metric. Warn when p95 `commit_ms` exceeds 8000 ms for
+15 minutes. Page on any `commit_ms` above 60000 ms or repeated
+`error_class=context`. The hard bound is the 180 s discover claim visibility
+(`queue.go`); a commit that outlives it loses its claim.
 
 SIGTERM cancels both pipelines, stops new claims, interrupts network work and
 drains started engines before their resources close. Interrupted claims return

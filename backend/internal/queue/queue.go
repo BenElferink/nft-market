@@ -1,5 +1,7 @@
 // Package queue implements durable, fenced claims. Network I/O happens before
 // Commit; item writes, deduplicated completion and cursor handoff share one tx.
+// Protected commits check the source lease without locking and lock it only as
+// the final statement, so renewal and takeover never wait on the commit body.
 package queue
 
 import (
@@ -142,7 +144,7 @@ func (q Queue) Commit(ctx context.Context, j *Job, fn func(pgx.Tx) error) error 
 			return store.ErrWorkerLeaseLost
 		}
 		if protected && lease != nil {
-			if err := lease.Assert(ctx, tx); err != nil {
+			if err := lease.Check(ctx, tx); err != nil {
 				return err
 			}
 		}
@@ -198,13 +200,18 @@ func (q Queue) DeferProvider(ctx context.Context, j *Job, delay time.Duration) e
 // RecoverSourceClaims fences work left by the prior source owner immediately
 // after lease acquisition. Its old commit is already invalid; advancing the job
 // token also prevents its renew/fail path from delaying the replacement source.
+// Lock order matches Commit (job rows, then the lease row) to avoid deadlocks;
+// the lock timeout bounds waiting on a stale commit and fails closed.
 func (q Queue) RecoverSourceClaims(ctx context.Context) error {
 	lease := store.WorkerLeaseFromContext(ctx)
 	if lease == nil {
 		return store.ErrWorkerLeaseLost
 	}
 	return q.DB.WithTx(ctx, func(tx pgx.Tx) error {
-		if err := lease.Assert(ctx, tx); err != nil {
+		if _, err := tx.Exec(ctx, `SET LOCAL lock_timeout = '20s'`); err != nil {
+			return err
+		}
+		if err := lease.Check(ctx, tx); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, `UPDATE indexer_jobs SET locked_until=NULL,claim_token=claim_token+1 WHERE queue='chain-indexer-discover' AND finished_at IS NULL AND locked_until IS NOT NULL`); err != nil {
