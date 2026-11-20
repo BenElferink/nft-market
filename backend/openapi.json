@@ -189,6 +189,95 @@
         }
       }
     },
+    "/protocol": {
+      "get": {
+        "operationId": "protocolOverview",
+        "summary": "Public protocol facts grouped by chain: indexed tip, venue status and liquidity",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProtocolOverview"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Rejected or temporarily unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Rejected or temporarily unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Rejected or temporarily unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Rejected or temporarily unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Rejected or temporarily unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rejected or temporarily unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Rejected or temporarily unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/listings": {
       "get": {
         "operationId": "listings",
@@ -8765,6 +8854,235 @@
         "items": {
           "$ref": "#/components/schemas/AssetMetadataValue"
         }
+      },
+      "ProtocolSales": {
+        "type": "object",
+        "properties": {
+          "count": {
+            "type": "integer"
+          },
+          "volumeLovelace": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "count",
+          "volumeLovelace"
+        ],
+        "additionalProperties": false
+      },
+      "ProtocolLiquidity": {
+        "type": "object",
+        "properties": {
+          "listingCount": {
+            "type": "integer"
+          },
+          "sales": {
+            "type": "object",
+            "properties": {
+              "1d": {
+                "$ref": "#/components/schemas/ProtocolSales"
+              },
+              "7d": {
+                "$ref": "#/components/schemas/ProtocolSales"
+              },
+              "30d": {
+                "$ref": "#/components/schemas/ProtocolSales"
+              }
+            },
+            "required": [
+              "1d",
+              "7d",
+              "30d"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "listingCount",
+          "sales"
+        ],
+        "additionalProperties": false
+      },
+      "ProtocolProfile": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string"
+          },
+          "paymentHash": {
+            "type": "string"
+          },
+          "actions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "role",
+          "paymentHash",
+          "actions"
+        ],
+        "additionalProperties": false
+      },
+      "ProtocolVenue": {
+        "type": "object",
+        "properties": {
+          "venue": {
+            "$ref": "#/components/schemas/Venue"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "active",
+              "pending",
+              "disabled"
+            ]
+          },
+          "actions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "profiles": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProtocolProfile"
+            }
+          },
+          "liquidity": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ProtocolLiquidity"
+              }
+            ]
+          }
+        },
+        "required": [
+          "venue",
+          "status",
+          "actions",
+          "profiles",
+          "liquidity"
+        ],
+        "additionalProperties": false
+      },
+      "ProtocolTip": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "stale",
+              "unavailable"
+            ]
+          },
+          "observedSlot": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "observedAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "stableTargetSlot": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "coveredSlot": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "distanceSlots": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "stabilitySlots": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "status",
+          "observedSlot",
+          "observedAt",
+          "stableTargetSlot",
+          "coveredSlot",
+          "distanceSlots",
+          "stabilitySlots"
+        ],
+        "additionalProperties": false
+      },
+      "ProtocolChain": {
+        "type": "object",
+        "properties": {
+          "chain": {
+            "$ref": "#/components/schemas/ChainId"
+          },
+          "network": {
+            "type": "string",
+            "enum": [
+              "mainnet",
+              "preprod",
+              "preview"
+            ]
+          },
+          "tip": {
+            "$ref": "#/components/schemas/ProtocolTip"
+          },
+          "venues": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProtocolVenue"
+            }
+          }
+        },
+        "required": [
+          "chain",
+          "network",
+          "tip",
+          "venues"
+        ],
+        "additionalProperties": false
+      },
+      "ProtocolOverview": {
+        "type": "object",
+        "properties": {
+          "generatedAt": {
+            "type": "string"
+          },
+          "chains": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProtocolChain"
+            }
+          }
+        },
+        "required": [
+          "generatedAt",
+          "chains"
+        ],
+        "additionalProperties": false
       }
     }
   }

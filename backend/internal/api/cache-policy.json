@@ -9,6 +9,12 @@
     },
     {
       "method": "GET",
+      "path": "/protocol",
+      "ttlSeconds": 5,
+      "category": "market"
+    },
+    {
+      "method": "GET",
       "path": "/listings/page",
       "ttlSeconds": 5,
       "category": "market"

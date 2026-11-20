@@ -46,3 +46,49 @@ these reads in its explicit [request-only mode](render-runtime.md), separately
 from continuous ingestion. Standby returns unavailable. A valid enterprise or
 Byron owner can have no stake credential; an unsupported script owner remains
 unknown rather than borrowing a seller's or royalty recipient's stake key.
+
+## Protocol overview
+
+`GET /protocol` is an anonymous, cached public read of protocol facts grouped
+by blockchain, for the storefront protocol page. It returns `generatedAt`
+(RFC 3339) and `chains[]`; `chain` is a `ChainId` (only `cardano` today) with
+its `network`, a `tip` and one `venues[]` row for every value of the `Venue`
+enum. Slots and lovelace amounts are decimal strings; counts are integers.
+Unknown is always `null`, never `0`.
+
+- **tip.** `observedSlot`/`observedAt` come from the same verified broker clock
+  and bounded live tip as `GET /chain/context`. `stableTargetSlot` is
+  `max(0, observedSlot - stabilitySlots)` (2160, the indexer stability depth),
+  `coveredSlot` is the history cursor's covered prefix and `distanceSlots` is
+  `max(0, stableTargetSlot - coveredSlot)`. `status` is `ok`; `stale` when the
+  observation is older than two minutes (last-seen slot and time are kept, the
+  stable target and distance are withheld); or `unavailable` when the tip read
+  failed or the observation is missing, invalid or in the future (observed,
+  stable and distance are null). `coveredSlot` is null only when the cursor is
+  absent or unreadable.
+- **venues.** `status` derives from the reviewed
+  [market-profile registry](third-party-venues.md): `disabled` when the venue
+  has no profile with an enabled action (Tokhun and Crashr today), otherwise
+  `active`. Aggro has no registry profile and is `pending` unless `/config`
+  reports `tradingAvailable`, so this read never implies Aggro trading is live
+  ([market activation](market-activation.md)). A third-party `active` reports the
+  reviewed profile gate only; it grants no transaction capability beyond the
+  per-order gates. `actions` is the union of enabled actions over the venue's
+  profiles; `profiles` lists each registry profile (`id`, `role`, `paymentHash`,
+  its own `actions`). Fee, treasury, configuration and mint roles are listed but
+  never carry actions.
+- **liquidity.** `listingCount` counts current `catalogue.listings` rows by
+  `body.venue`. `sales` has `1d`, `7d` and `30d` windows over
+  `catalogue.sales.sold_at_ms` with an exact `count` and `volumeLovelace`.
+  Volume uses the same definition as the home rollup's `volume24hLovelace`: the
+  sum of `catalogue.sales.price_lovelace` per sale row (an order-scoped sale
+  carries one price for the whole order and is not repeated per member). Rows
+  with no venue are not attributed. `liquidity` is `null` for every venue when
+  the aggregate read fails; the tip and venues still return.
+
+Only chain data and registry facts are exposed: never process, lease, queue,
+provider-admission or raw error detail. If the tip, cursor and aggregates all
+fail, the endpoint returns the normal uncached API error. Reads use no new
+index, table or grant: the sales aggregate is a single `sales_chain_sold` range
+scan over the 30-day window and the listings count is one grouped scan. Each
+instance computes the facts at most once per 15 seconds.

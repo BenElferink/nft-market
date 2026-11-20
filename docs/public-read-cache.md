@@ -8,7 +8,11 @@ handler dependencies, origin behavior and gateway configuration together.
 
 ## Freshness and exclusions
 
-Market browse representations have five seconds of shared freshness. The public
+Market browse representations have five seconds of shared freshness, as does
+`GET /protocol` (see [catalogue API](catalogue-api.md#protocol-overview)); the
+protocol handler additionally memoizes its node, cursor and aggregate reads for
+15 seconds per instance behind a single in-flight computation, so a shared-cache
+miss storm cannot multiply upstream work. The public
 mint-image and sitemap metadata routes have 60 seconds. Successful anonymous
 responses use `public, max-age=0, s-maxage=N, must-revalidate`; `Date` and `Age`
 preserve the original expiry across warm-origin hits. There is no stale-on-error
