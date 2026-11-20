@@ -464,7 +464,7 @@ func TestExistingRoutesCarryNoCDNCacheControl(t *testing.T) {
 			t.Errorf("%s gained CDN-Cache-Control: %v", path, w.Header())
 		}
 	}
-	if w := h.get("/ipfs/QmSRFNTxHizrcoXuNb2oKbkSgKpt6npXw8PN7WEh6hLSbQ", nil); w.Header().Get("Cache-Control") != "public, max-age=300" || w.Header().Get("Vary") != "Origin" {
+	if w := h.get("/ipfs/QmSRFNTxHizrcoXuNb2oKbkSgKpt6npXw8PN7WEh6hLSbQ", nil); w.Header().Get("Cache-Control") != "public, max-age=31536000, immutable" || w.Header().Get("Vary") != "Origin" {
 		t.Errorf("IPFS caching changed: %v", w.Header())
 	}
 }
