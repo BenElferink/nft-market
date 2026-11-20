@@ -14,6 +14,7 @@ import type { Venue } from "@aggro/types";
 import { matchesChain, matchesVenue } from "@aggro/types";
 import { MediaImage } from "@/components/media-image";
 import { apiMediaUrl, isAssetUnit } from "@/lib/api-media";
+import { classifyMedia } from "@/lib/media-kind";
 import { ChainFilter, ChainFilterScope } from "@/components/chain-filter";
 import { useFeedChainFilter } from "@/components/home-feed-filters";
 import { VenueFilter } from "@/components/venue-filter";
@@ -27,7 +28,7 @@ const ROW = 76;
 const MIN_HEIGHT = 240;
 
 function ActivityThumb({ image, unit }: { image?: string; unit?: string }) {
-  const asset = image && isAssetUnit(unit) && !/^data:/i.test(image) && !image.startsWith("/") ? apiMediaUrl(unit, "thumb256") : undefined;
+  const asset = image && isAssetUnit(unit) && classifyMedia(image) === "image" && !/^data:/i.test(image) && !image.startsWith("/") ? apiMediaUrl(unit, "thumb256") : undefined;
   const thumbSrc = asset ?? image ?? "";
   return (
     <div

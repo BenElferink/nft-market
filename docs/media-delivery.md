@@ -167,9 +167,17 @@ The fixed NFT preview-origin policy is described in [Render operations](render-r
 Deploy the public-only API image and remove `PINATA_GATEWAY_TOKEN` from
 `public/backend-api` as part of a reviewed API-only rollout for an existing cluster.
 The general Secret loader can roll other workloads. Preserve contract release,
-trading state, indexers and database. No storefront rollout, schema migration or
-new infrastructure is required for the API upstream change; shared URL defaults
-are included in the next storefront build.
+trading state, indexers and database.
+
+**Storefront image rollout order (`/ipfs/asset`).** The storefront has no switch
+back to the old image path. Before promoting a storefront build that loads NFT
+images from `/ipfs/asset`, deploy the API image that contains the route, set
+`NFTCDN_KEY` on the API service only, and verify in production that
+`GET {API}/ipfs/asset/{catalogued unit}/thumb256` returns 200 `image/webp`.
+If the route answers 503 (key missing, gate lookup failing), every catalogued
+card, activity row and detail hero shows stock art until the API is fixed.
+Shells that export `NFTCDN_KEY` for `scripts/benchmark-nftcdn.mjs` will also
+trip the storefront env guard, so unset it before running web builds.
 
 ## Verification
 
