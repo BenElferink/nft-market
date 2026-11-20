@@ -154,88 +154,107 @@ func TestProtocolLiquidityKeepsKnownZeroDistinctFromUnknown(t *testing.T) {
 }
 
 type fakeProtocolSources struct {
-	tipValue  *protocolTipObservation
-	tipErr    error
-	covered   *int64
-	coveredEr error
-	liq       map[string]store.ProtocolVenueLiquidity
-	liqErr    error
-	trading   bool
-	calls     atomic.Int32
+	row     *store.ProtocolRollup
+	rowErr  error
+	trading bool
+	panics  bool
+	calls   atomic.Int32
 }
 
-func (f *fakeProtocolSources) tip(context.Context) (*protocolTipObservation, error) {
+func (f *fakeProtocolSources) rollup(context.Context) (*store.ProtocolRollup, error) {
 	f.calls.Add(1)
-	return f.tipValue, f.tipErr
-}
-func (f *fakeProtocolSources) coveredSlot(context.Context) (*int64, error) {
-	return f.covered, f.coveredEr
-}
-func (f *fakeProtocolSources) liquidity(context.Context) (map[string]store.ProtocolVenueLiquidity, error) {
-	return f.liq, f.liqErr
+	if f.panics {
+		panic("boom")
+	}
+	return f.row, f.rowErr
 }
 func (f *fakeProtocolSources) tradingAvailable(context.Context) bool { return f.trading }
 
-func TestProtocolPartialFailuresNeverBecomeZeroAndTotalFailureIsAnError(t *testing.T) {
-	now := time.Now()
-	good := func() *fakeProtocolSources {
-		return &fakeProtocolSources{tipValue: &protocolTipObservation{50000, now}, covered: i64(40000), liq: map[string]store.ProtocolVenueLiquidity{}}
+const testHash = "00000000000000000000000000000000000000000000000000000000000000ab"
+
+func rollupRow(now time.Time, tipSlot int64, tipAge time.Duration, covered *int64, liq map[string]store.ProtocolVenueLiquidity, liqAge time.Duration) *store.ProtocolRollup {
+	row := &store.ProtocolRollup{SchemaVersion: 1, Network: "mainnet", CoveredSlot: covered, UpdatedAt: now}
+	if tipSlot >= 0 {
+		row.Tip = &store.ProtocolRollupTip{Slot: tipSlot, BlockHash: testHash, ObservedAt: now.Add(-tipAge)}
 	}
+	if liq != nil {
+		row.Liquidity = &store.ProtocolRollupLiquidity{ComputedAt: now.Add(-liqAge), Venues: liq}
+	}
+	return row
+}
+
+func TestProtocolMissingAndInvalidRowsBecomeUnknownNeverZero(t *testing.T) {
+	now := time.Now()
 	build := func(f *fakeProtocolSources) protocolChain {
-		snap, err := collectProtocol(context.Background(), f)
+		snap, err := collectProtocol(context.Background(), f, "mainnet")
 		if err != nil {
 			t.Fatal(err)
 		}
 		return buildProtocolOverview("mainnet", snap, time.Now()).Chains[0]
 	}
-	ok := build(good())
-	if ok.Tip.Status != "ok" || str(ok.Tip.DistanceSlots) != "7840" || ok.Venues[0].Liquidity == nil {
-		t.Fatalf("healthy read: %+v", ok.Tip)
+	healthy := build(&fakeProtocolSources{row: rollupRow(now, 50000, time.Second, i64(40000), map[string]store.ProtocolVenueLiquidity{}, time.Second)})
+	if healthy.Tip.Status != "ok" || str(healthy.Tip.DistanceSlots) != "7840" || healthy.Venues[0].Liquidity == nil {
+		t.Fatalf("healthy: %+v", healthy.Tip)
 	}
-	f := good()
-	f.tipValue, f.tipErr = nil, errors.New("raw upstream reason with secrets")
-	down := build(f)
-	if down.Tip.Status != "unavailable" || down.Tip.ObservedSlot != nil || down.Tip.StableTargetSlot != nil || down.Tip.DistanceSlots != nil || len(down.Venues) != len(protocolVenues) || down.Venues[1].Liquidity == nil {
-		t.Fatalf("failed tip must be unavailable with venues intact: %+v", down)
-	}
-	f = good()
-	f.liq, f.liqErr = nil, errors.New("database down")
-	noLiquidity := build(f)
-	for _, v := range noLiquidity.Venues {
-		if v.Liquidity != nil {
-			t.Fatalf("failed aggregate must be null for every venue: %+v", v)
+	for name, f := range map[string]*fakeProtocolSources{
+		"absent row":        {},
+		"invalid row":       {rowErr: store.ErrProtocolRollupInvalid},
+		"other network":     {row: &store.ProtocolRollup{SchemaVersion: 1, Network: "preprod", Tip: &store.ProtocolRollupTip{Slot: 5, BlockHash: testHash, ObservedAt: now}}},
+		"tip without hash":  {row: &store.ProtocolRollup{SchemaVersion: 1, Network: "mainnet", Tip: &store.ProtocolRollupTip{Slot: 5, ObservedAt: now}}},
+		"tip negative slot": {row: &store.ProtocolRollup{SchemaVersion: 1, Network: "mainnet", Tip: &store.ProtocolRollupTip{Slot: -1, BlockHash: testHash, ObservedAt: now}}},
+	} {
+		c := build(f)
+		if c.Tip.Status != "unavailable" || c.Tip.ObservedSlot != nil || c.Tip.StableTargetSlot != nil || c.Tip.DistanceSlots != nil || len(c.Venues) != len(protocolVenues) {
+			t.Fatalf("%s: %+v", name, c.Tip)
+		}
+		for _, v := range c.Venues {
+			if v.Liquidity != nil {
+				t.Fatalf("%s: liquidity must be null: %+v", name, v)
+			}
 		}
 	}
-	if noLiquidity.Tip.Status != "ok" {
-		t.Fatalf("tip must survive a failed aggregate: %+v", noLiquidity.Tip)
+	// Tip stored, no liquidity yet: tip still served, liquidity null.
+	c := build(&fakeProtocolSources{row: rollupRow(now, 50000, time.Second, nil, nil, 0)})
+	if c.Tip.Status != "ok" || c.Tip.CoveredSlot != nil || c.Tip.DistanceSlots != nil || c.Venues[0].Liquidity != nil {
+		t.Fatalf("partial row: %+v", c.Tip)
 	}
-	f = good()
-	f.covered, f.coveredEr = nil, errors.New("cursor read failed")
-	noCursor := build(f)
-	if noCursor.Tip.CoveredSlot != nil || noCursor.Tip.DistanceSlots != nil || noCursor.Tip.Status != "ok" {
-		t.Fatalf("failed cursor read: %+v", noCursor.Tip)
+	// An old tip ages into stale from stored observation time alone.
+	c = build(&fakeProtocolSources{row: rollupRow(now, 50000, 3*time.Minute, i64(1), map[string]store.ProtocolVenueLiquidity{}, time.Second)})
+	if c.Tip.Status != "stale" || c.Tip.StableTargetSlot != nil || c.Tip.ObservedSlot == nil {
+		t.Fatalf("stale: %+v", c.Tip)
 	}
-	all := &fakeProtocolSources{tipErr: errors.New("a"), coveredEr: errors.New("b"), liqErr: errors.New("c")}
-	if _, err := collectProtocol(context.Background(), all); err == nil {
-		t.Fatal("total failure must be an API error")
+	// A last-good aggregate older than ten minutes is unknown.
+	c = build(&fakeProtocolSources{row: rollupRow(now, 50000, time.Second, i64(1), map[string]store.ProtocolVenueLiquidity{}, 11*time.Minute)})
+	if c.Venues[0].Liquidity != nil || c.Tip.Status != "ok" {
+		t.Fatalf("expired liquidity: %+v", c.Venues[0])
+	}
+	// The database being unavailable is the normal API error.
+	if _, err := collectProtocol(context.Background(), &fakeProtocolSources{rowErr: errors.New("db down")}, "mainnet"); err == nil {
+		t.Fatal("row read failure must be an API error")
 	} else {
 		var public publicError
 		if !errors.As(err, &public) || public.Status != 503 || public.Message != "Protocol facts are temporarily unavailable." {
-			t.Fatalf("total failure must be the generic 503: %v", err)
+			t.Fatalf("generic 503 expected: %v", err)
 		}
+	}
+}
+
+func TestProtocolSourcePanicsAreContained(t *testing.T) {
+	_, err := collectProtocol(context.Background(), &fakeProtocolSources{panics: true}, "mainnet")
+	if err == nil {
+		t.Fatal("a panicking source must surface as an error, not crash")
 	}
 }
 
 func TestProtocolResponseMatchesContractAndExposesOnlyPublicFacts(t *testing.T) {
 	now := time.Now()
-	f := &fakeProtocolSources{tipValue: &protocolTipObservation{123456789, now}, covered: i64(123000000), liq: map[string]store.ProtocolVenueLiquidity{
-		"aggro": {ListingCount: 2, Sales: map[string]store.ProtocolSalesWindow{"1d": {Count: 1, VolumeLovelace: "5000000"}, "7d": {Count: 3, VolumeLovelace: "15000000"}, "30d": {Count: 9, VolumeLovelace: "45000000"}}}}}
-	snap, err := collectProtocol(context.Background(), f)
+	liq := map[string]store.ProtocolVenueLiquidity{
+		"aggro": {ListingCount: 2, Sales: map[string]store.ProtocolSalesWindow{"1d": {Count: 1, VolumeLovelace: "5000000"}, "7d": {Count: 3, VolumeLovelace: "15000000"}, "30d": {Count: 9, VolumeLovelace: "45000000"}}}}
+	snap, err := collectProtocol(context.Background(), &fakeProtocolSources{row: rollupRow(now, 123456789, time.Second, i64(123000000), liq, time.Second)}, "mainnet")
 	if err != nil {
 		t.Fatal(err)
 	}
-	overview := buildProtocolOverview("mainnet", snap, time.Now())
-	projected, err := projectResponse("GET /protocol", overview)
+	projected, err := projectResponse("GET /protocol", buildProtocolOverview("mainnet", snap, time.Now()))
 	if err != nil {
 		t.Fatalf("response violates the OpenAPI contract: %v", err)
 	}
@@ -262,19 +281,12 @@ func TestProtocolResponseMatchesContractAndExposesOnlyPublicFacts(t *testing.T) 
 	if tip["status"] != "ok" || tip["observedSlot"] != "123456789" || tip["stableTargetSlot"] != "123454629" || tip["coveredSlot"] != "123000000" || tip["distanceSlots"] != "454629" || tip["stabilitySlots"] != float64(2160) {
 		t.Fatalf("tip wire: %v", tip)
 	}
-	for _, forbidden := range []string{"processId", "owner", "lease", "queue", "admission", "error", "reason"} {
+	for _, forbidden := range []string{"processId", "owner", "lease", "queue", "admission", "error", "reason", "blockHash"} {
 		if strings.Contains(strings.ToLower(string(raw)), strings.ToLower(forbidden)) {
 			t.Fatalf("response exposes %q: %s", forbidden, raw)
 		}
 	}
-	// Failed reads still satisfy the contract with explicit nulls.
-	f = &fakeProtocolSources{tipErr: errors.New("x"), coveredEr: errors.New("z"), liqErr: errors.New("y")}
-	snap, err = collectProtocol(context.Background(), f)
-	if err == nil {
-		t.Fatalf("expected total failure, got %+v", snap)
-	}
-	f.coveredEr = nil
-	snap, err = collectProtocol(context.Background(), f)
+	snap, err = collectProtocol(context.Background(), &fakeProtocolSources{}, "mainnet")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -399,10 +411,10 @@ func TestProtocolMemoRecoversFromPanickingComputation(t *testing.T) {
 }
 
 func TestProtocolHandlerReturnsMemoizedDocumentThroughWrap(t *testing.T) {
-	f := &fakeProtocolSources{tipValue: &protocolTipObservation{1000000, time.Now()}, covered: i64(10), liq: map[string]store.ProtocolVenueLiquidity{}}
+	f := &fakeProtocolSources{row: rollupRow(time.Now(), 1000000, time.Second, i64(10), map[string]store.ProtocolVenueLiquidity{}, time.Second)}
 	var memo protocolMemo
 	op := func(r *http.Request) (any, error) {
-		snap, err := memo.get(r.Context(), time.Now, func(ctx context.Context) (*protocolSnapshot, error) { return collectProtocol(ctx, f) })
+		snap, err := memo.get(r.Context(), time.Now, func(ctx context.Context) (*protocolSnapshot, error) { return collectProtocol(ctx, f, "mainnet") })
 		if err != nil {
 			return nil, err
 		}
@@ -419,6 +431,6 @@ func TestProtocolHandlerReturnsMemoizedDocumentThroughWrap(t *testing.T) {
 		}
 	}
 	if f.calls.Load() != 1 {
-		t.Fatalf("tip must be read at most once per memo window, got %d", f.calls.Load())
+		t.Fatalf("the row must be read at most once per memo window, got %d", f.calls.Load())
 	}
 }

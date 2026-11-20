@@ -228,6 +228,7 @@ func runRenderBroker(ctx, startup context.Context, db *store.DB, c config.Config
 		func(ctx context.Context) error {
 			return indexer.RunContinuousWithDrain(ctx, chain, market, 30*time.Second)
 		},
+		func(ctx context.Context) error { return indexer.RunProtocolRollup(ctx, db, c.Public.Network) },
 		func(ctx context.Context) error {
 			return serverruntime.Run(ctx, server, serverruntime.Options{DrainTimeout: 30 * time.Second, TLSCert: credentials.CertFile, TLSKey: credentials.KeyFile})
 		},

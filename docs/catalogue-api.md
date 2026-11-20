@@ -56,16 +56,19 @@ its `network`, a `tip` and one `venues[]` row for every value of the `Venue`
 enum. Slots and lovelace amounts are decimal strings; counts are integers.
 Unknown is always `null`, never `0`.
 
-- **tip.** `observedSlot`/`observedAt` come from the same verified broker clock
-  and bounded live tip as `GET /chain/context`. `stableTargetSlot` is
-  `max(0, observedSlot - stabilitySlots)` (2160, the indexer stability depth),
-  `coveredSlot` is the history cursor's covered prefix and `distanceSlots` is
-  `max(0, stableTargetSlot - coveredSlot)`. `status` is `ok`; `stale` when the
-  observation is older than two minutes (last-seen slot and time are kept, the
-  stable target and distance are withheld); or `unavailable` when the tip read
-  failed or the observation is missing, invalid or in the future (observed,
-  stable and distance are null). `coveredSlot` is null only when the cursor is
-  absent or unreadable.
+- **tip.** `observedSlot`/`observedAt` are the node head the native chain source
+  published and the broker rollup validated (a live chain-source lease, known
+  schema, in-range slot, well-formed hash, no future observation, process
+  heartbeat at most 45 s old); `observedAt` is when the source worker observed
+  it. `stableTargetSlot` is `max(0, observedSlot - stabilitySlots)` (2160, the
+  indexer stability depth), `coveredSlot` is the history cursor's covered prefix
+  and `distanceSlots` is `max(0, stableTargetSlot - coveredSlot)`. `status` is
+  derived on every request from the stored observation: `ok` when it is at most
+  two minutes old; `stale` when older (last-seen slot and time are kept, the
+  stable target and distance are withheld, so a stalled node never reports
+  lag); or `unavailable` when no valid observation is stored or it lies in the
+  future (observed, stable and distance are null). `coveredSlot` is null only
+  when the cursor is absent.
 - **venues.** `status` derives from the reviewed
   [market-profile registry](third-party-venues.md): `disabled` when the venue
   has no profile with an enabled action on the configured network (Tokhun and
@@ -80,17 +83,23 @@ Unknown is always `null`, never `0`.
   its own `actions`). Fee, treasury, configuration and mint roles are listed but
   never carry actions.
 - **liquidity.** `listingCount` counts current `catalogue.listings` rows by
-  `body.venue`. `sales` has `1d`, `7d` and `30d` windows over
-  `catalogue.sales.sold_at_ms` with an exact `count` and `volumeLovelace`.
-  Volume uses the same definition as the home rollup's `volume24hLovelace`: the
-  sum of `catalogue.sales.price_lovelace` per sale row (an order-scoped sale
-  carries one price for the whole order and is not repeated per member). Rows
-  with no venue are not attributed. `liquidity` is `null` for every venue when
-  the aggregate read fails; the tip and venues still return.
+  `body.venue`, the same population as `/home` `listingCount` (which counts all
+  rows; per venue the counts sum to it, less rows with no venue). `sales` has
+  `1d`, `7d` and `30d` windows over `catalogue.sales.sold_at_ms` with an exact
+  `count` and `volumeLovelace`. Volume uses the same definition and window
+  bounds as the home rollup's `volume24hLovelace`: the sum of
+  `catalogue.sales.price_lovelace` per sale row (an order-scoped sale carries one
+  price for the whole order and is not repeated per member). Rows with no venue
+  are not attributed. `liquidity` is `null` for every venue when no aggregate has
+  ever been computed, or when the last good one is older than ten minutes.
 
 Only chain data and registry facts are exposed: never process, lease, queue,
-provider-admission or raw error detail. If the tip, cursor and aggregates all
-fail, the endpoint returns the normal uncached API error. Reads use no new
-index, table or grant: the sales aggregate is a single `sales_chain_sold` range
-scan over the 30-day window and the listings count is one grouped scan. Each
-instance computes the facts at most once per 15 seconds.
+provider-admission or raw error detail, and never the block hash. The request
+path performs no provider call and no table scan: the handler reads one
+`operations.home_rollups` row, scope `protocol:cardano`, that the broker keeps
+current (see [indexing pipelines](indexer-pipelines.md#protocol-rollup)), plus
+the same `tradingAvailable` value `/config` returns. If that read fails the
+endpoint returns the normal uncached API error; a missing or unreadable row
+yields `unavailable` and null liquidity with the venue list intact. Freshness is
+the broker's 15 s tip cadence plus the 5 s cache lifetime; liquidity is at most
+about 60 s old plus the cache lifetime. No new index, table or grant is used.

@@ -16,12 +16,14 @@ import (
 )
 
 const (
-	// protocolMemoTTL bounds node, cursor and aggregate reads to one computation
-	// per instance per interval, whatever the request or cache-miss volume.
-	protocolMemoTTL = 15 * time.Second
-	// protocolComputeTimeout is the whole-computation deadline; each store
-	// aggregate additionally carries its own shorter bound.
-	protocolComputeTimeout = 8 * time.Second
+	// protocolMemoTTL bounds the row read and the /config availability check to
+	// one computation per instance per interval for requests the shared cache
+	// does not absorb (credentialed or cache-bypassing reads). Tip status is
+	// derived from the stored observation on every request, so the memo never
+	// extends how stale a tip can look.
+	protocolMemoTTL = 5 * time.Second
+	// protocolComputeTimeout is the whole-computation deadline.
+	protocolComputeTimeout = 3 * time.Second
 	// protocolTipFreshness mirrors the console's two minute node-head bound.
 	protocolTipFreshness = 2 * time.Minute
 	// protocolTipFutureSkew tolerates small clock differences before an
@@ -263,11 +265,9 @@ func buildProtocolOverview(network string, snap *protocolSnapshot, now time.Time
 }
 
 // protocolSources is the seam between the read and its producers; production
-// uses the server, tests substitute fakes.
+// uses the server, tests substitute fakes. Neither source calls a chain provider.
 type protocolSources interface {
-	tip(context.Context) (*protocolTipObservation, error)
-	coveredSlot(context.Context) (*int64, error)
-	liquidity(context.Context) (map[string]store.ProtocolVenueLiquidity, error)
+	rollup(context.Context) (*store.ProtocolRollup, error)
 	tradingAvailable(context.Context) bool
 }
 
@@ -276,34 +276,12 @@ type serverProtocolSources struct {
 	r *http.Request
 }
 
-// tip uses the broker clock path of GET /chain/context: the verified network
-// clock and bounded live block tip. The observation time is the broker's clock.
-func (p serverProtocolSources) tip(ctx context.Context) (*protocolTipObservation, error) {
-	if p.s.Provider == nil {
-		return nil, errors.New("provider unavailable")
-	}
-	if err := p.s.verify(ctx); err != nil {
-		return nil, err
-	}
-	c, err := p.s.Provider.ChainContext(ctx)
-	if err != nil {
-		return nil, err
-	}
-	slot, slotErr := strconv.ParseInt(c.BlockSlot, 10, 64)
-	ms, msErr := strconv.ParseInt(c.UnixTimeMS, 10, 64)
-	if slotErr != nil || msErr != nil || c.Network != p.s.Config.Public.Network {
-		return nil, errors.New("invalid chain context")
-	}
-	return &protocolTipObservation{Slot: slot, ObservedAt: time.UnixMilli(ms)}, nil
-}
-func (p serverProtocolSources) coveredSlot(ctx context.Context) (*int64, error) {
-	return p.s.DB.ProtocolCoveredSlot(ctx)
-}
-func (p serverProtocolSources) liquidity(ctx context.Context) (map[string]store.ProtocolVenueLiquidity, error) {
-	return p.s.DB.ProtocolLiquidity(ctx)
+// rollup is one primary-key read of the row the broker keeps current.
+func (p serverProtocolSources) rollup(ctx context.Context) (*store.ProtocolRollup, error) {
+	return p.s.DB.ReadProtocolRollup(ctx)
 }
 
-// tradingAvailable is the value GET /config returns. Any failure leaves Aggro
+// tradingAvailable is the value GET /config returns. Any failure leaves venues
 // pending: the read never implies trading is live when it is not established.
 func (p serverProtocolSources) tradingAvailable(ctx context.Context) bool {
 	value, err := p.s.publicConfig(p.r.Clone(ctx))
@@ -314,43 +292,62 @@ func (p serverProtocolSources) tradingAvailable(ctx context.Context) bool {
 	return ok && public.TradingAvailable
 }
 
-// collectProtocol reads the independent facts concurrently. Only chain data and
-// registry facts leave this function: failures are logged, never returned to
-// the caller, and become nulls. If every source fails the computation fails so
-// the normal API error path is used.
-func collectProtocol(ctx context.Context, src protocolSources) (*protocolSnapshot, error) {
+// goContained runs fn on its own goroutine; a panic is recovered and reported
+// through the returned error instead of crashing the process.
+func goContained(wg *sync.WaitGroup, fn func() error) *error {
+	var result error
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		defer func() {
+			if recover() != nil {
+				result = errors.New("protocol source panicked")
+			}
+		}()
+		result = fn()
+	}()
+	return &result
+}
+
+// protocolLiquidityMaxAge bounds how stale a last-good aggregate may be before
+// the read reports it unknown (the broker normally refreshes it every minute).
+const protocolLiquidityMaxAge = 10 * time.Minute
+
+// collectProtocol reads the rollup row and trading availability concurrently.
+// Only chain data and registry facts leave this function. A missing row, a
+// row for another network, an undecodable row or an expired aggregate become
+// nulls; a failed row read (database unavailable) is the normal API error.
+func collectProtocol(ctx context.Context, src protocolSources, network string) (*protocolSnapshot, error) {
 	snap := &protocolSnapshot{generatedAt: time.Now()}
 	var wg sync.WaitGroup
-	var tipErr, coveredErr, liquidityErr error
-	wg.Add(3)
-	go func() { defer wg.Done(); snap.tip, tipErr = src.tip(ctx) }()
-	go func() { defer wg.Done(); snap.covered, coveredErr = src.coveredSlot(ctx) }()
-	go func() { defer wg.Done(); snap.liquidity, liquidityErr = src.liquidity(ctx) }()
+	var row *store.ProtocolRollup
+	rowErr := goContained(&wg, func() (err error) { row, err = src.rollup(ctx); return })
+	goContained(&wg, func() error { snap.tradingAvailable = src.tradingAvailable(ctx); return nil })
 	wg.Wait()
-	if tipErr != nil && coveredErr != nil && liquidityErr != nil {
-		slog.Error("protocol overview unavailable", "tip", tipErr, "covered", coveredErr, "liquidity", liquidityErr)
+	if *rowErr != nil && !errors.Is(*rowErr, store.ErrProtocolRollupInvalid) {
+		slog.Error("protocol rollup unavailable", "error", *rowErr)
 		return nil, unavailable("Protocol facts are temporarily unavailable.")
 	}
-	if tipErr != nil {
-		slog.Warn("protocol tip unavailable", "error", tipErr)
-		snap.tip = nil
+	if *rowErr != nil {
+		slog.Warn("protocol rollup row is not readable by this build")
+		return snap, nil
 	}
-	if coveredErr != nil {
-		slog.Warn("protocol covered slot unavailable", "error", coveredErr)
-		snap.covered = nil
+	if row == nil || row.Network != network {
+		return snap, nil
 	}
-	snap.liquidityOK = liquidityErr == nil
-	if !snap.liquidityOK {
-		slog.Warn("protocol liquidity unavailable", "error", liquidityErr)
-		snap.liquidity = nil
+	if store.ValidProtocolTip(row.Tip) {
+		snap.tip = &protocolTipObservation{Slot: row.Tip.Slot, ObservedAt: row.Tip.ObservedAt}
 	}
-	snap.tradingAvailable = src.tradingAvailable(ctx)
+	snap.covered = row.CoveredSlot
+	if l := row.Liquidity; l != nil && l.Venues != nil && l.ComputedAt.After(snap.generatedAt.Add(-protocolLiquidityMaxAge)) {
+		snap.liquidity, snap.liquidityOK = l.Venues, true
+	}
 	return snap, nil
 }
 
 func (s *Server) protocolOverview(r *http.Request) (any, error) {
 	snap, err := s.protocolMemo.get(r.Context(), time.Now, func(ctx context.Context) (*protocolSnapshot, error) {
-		return collectProtocol(ctx, serverProtocolSources{s, r})
+		return collectProtocol(ctx, serverProtocolSources{s, r}, s.Config.Public.Network)
 	})
 	if err != nil {
 		return nil, err
