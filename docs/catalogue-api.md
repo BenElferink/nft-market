@@ -68,12 +68,14 @@ Unknown is always `null`, never `0`.
   absent or unreadable.
 - **venues.** `status` derives from the reviewed
   [market-profile registry](third-party-venues.md): `disabled` when the venue
-  has no profile with an enabled action (Tokhun and Crashr today), otherwise
-  `active`. Aggro has no registry profile and is `pending` unless `/config`
-  reports `tradingAvailable`, so this read never implies Aggro trading is live
-  ([market activation](market-activation.md)). A third-party `active` reports the
-  reviewed profile gate only; it grants no transaction capability beyond the
-  per-order gates. `actions` is the union of enabled actions over the venue's
+  has no profile with an enabled action on the configured network (Tokhun and
+  Crashr today). Any other venue, and Aggro, is `pending` unless `/config`
+  reports `tradingAvailable` (also when that cannot be read), and `active` once
+  it does: while trading is unavailable every submission is rejected, so no
+  venue can be traded through Aggro ([market activation](market-activation.md)).
+  `actions` and `profiles` describe registry capability, not live availability.
+  Aggro has no registry profile, so its `profiles` and `actions` are empty.
+  `actions` is the union of enabled actions over the venue's
   profiles; `profiles` lists each registry profile (`id`, `role`, `paymentHash`,
   its own `actions`). Fee, treasury, configuration and mint roles are listed but
   never carry actions.

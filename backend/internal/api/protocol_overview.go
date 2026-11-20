@@ -191,9 +191,9 @@ func enabledActions(actions map[string]bool) []string {
 
 // deriveProtocolVenues builds one row per Venue enum value from the reviewed
 // market-profile catalogue. A venue is disabled when it has no profile with an
-// enabled action. Aggro has no catalogue profile (its contracts come from the
-// installed release) and is pending until /config reports trading available, so
-// the read never implies Aggro trading is live. Non-order roles never carry
+// enabled action. Otherwise (and for Aggro, which has no catalogue profile since
+// its contracts come from the installed release) it is pending until /config
+// reports trading available, so the read never implies trading is live. Non-order roles never carry
 // actions (the registry loader rejects them). A nil liquidity map means the
 // aggregate failed and every venue reports null liquidity.
 func deriveProtocolVenues(network string, profiles []registry.MarketProfile, tradingAvailable bool, liquidity map[string]store.ProtocolVenueLiquidity, liquidityOK bool) []protocolVenue {
@@ -212,15 +212,15 @@ func deriveProtocolVenues(network string, profiles []registry.MarketProfile, tra
 			row.Profiles = append(row.Profiles, protocolProfile{ID: p.ID, Role: p.Role, PaymentHash: p.PaymentHash, Actions: actions})
 		}
 		row.Actions = enabledActions(union)
+		// Every submission is rejected while trading is unavailable, so a venue
+		// with an executable profile (or Aggro) is only active once it is on.
 		switch {
-		case venue == "aggro" && tradingAvailable:
-			row.Status = "active"
-		case venue == "aggro":
-			row.Status = "pending"
-		case len(row.Actions) > 0:
+		case venue != "aggro" && len(row.Actions) == 0:
+			row.Status = "disabled"
+		case tradingAvailable:
 			row.Status = "active"
 		default:
-			row.Status = "disabled"
+			row.Status = "pending"
 		}
 		if liquidityOK {
 			l := liquidity[venue]

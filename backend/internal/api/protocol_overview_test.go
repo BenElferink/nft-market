@@ -82,13 +82,17 @@ func TestProtocolVenuesFollowRegistryAndActivation(t *testing.T) {
 	if got := byVenue(deriveProtocolVenues("mainnet", profiles, true, nil, false))["aggro"].Status; got != "active" {
 		t.Fatalf("aggro active when trading is available: %s", got)
 	}
-	// Third-party activity never depends on Aggro's trading flag.
-	if v["wayup"].Status != "active" || !reflect.DeepEqual(v["wayup"].Actions, []string{"buy", "unlist", "migrate"}) {
+	on := byVenue(deriveProtocolVenues("mainnet", profiles, true, nil, false))
+	if on["wayup"].Status != "active" || on["jpg-v2"].Status != "active" || on["tokhun"].Status != "disabled" || on["crashr"].Status != "disabled" {
+		t.Fatalf("status with trading on: wayup=%s tokhun=%s crashr=%s", on["wayup"].Status, on["tokhun"].Status, on["crashr"].Status)
+	}
+	// Third-party venues are pending until trading is available.
+	if v["wayup"].Status != "pending" || !reflect.DeepEqual(v["wayup"].Actions, []string{"buy", "unlist", "migrate"}) {
 		t.Fatalf("wayup: %+v", v["wayup"])
 	}
 	// Non-order roles are listed but contribute no actions: jpg-v3 has an ask and a fee collector.
 	jpg3 := v["jpg-v3"]
-	if jpg3.Status != "active" || !reflect.DeepEqual(jpg3.Actions, []string{"buy", "unlist", "migrate"}) || len(jpg3.Profiles) != 2 {
+	if jpg3.Status != "pending" || !reflect.DeepEqual(jpg3.Actions, []string{"buy", "unlist", "migrate"}) || len(jpg3.Profiles) != 2 {
 		t.Fatalf("jpg-v3: %+v", jpg3)
 	}
 	for _, p := range jpg3.Profiles {

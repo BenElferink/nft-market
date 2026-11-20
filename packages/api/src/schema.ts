@@ -1861,7 +1861,10 @@ export interface components {
         };
         ProtocolVenue: {
             venue: components["schemas"]["Venue"];
-            /** @enum {string} */
+            /**
+             * @description disabled: no executable order profile on the configured network. pending: executable profile (or aggro) but trading is not available or could not be read. active: executable profile (or aggro) and trading is available.
+             * @enum {string}
+             */
             status: "active" | "pending" | "disabled";
             actions: string[];
             profiles: components["schemas"]["ProtocolProfile"][];
