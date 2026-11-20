@@ -77,12 +77,13 @@ func DecodeOriginalBlock(original provider.OriginalBlock, network string) (Block
 				return Block{}, errors.New("native original body hash mismatch")
 			}
 		}
+		// Name the transaction and block so a poison block is identifiable from logs.
 		d, err := nativeHistoryTransaction(tx, body)
 		if err != nil {
-			return Block{}, err
+			return Block{}, fmt.Errorf("invalid native history transaction %s in block %d/%s: %w", tx.Hash().String(), b.Slot, b.Hash, err)
 		}
 		if _, err := decodeHistoryTransaction(d, b, network); err != nil {
-			return Block{}, fmt.Errorf("invalid native history transaction: %w", err)
+			return Block{}, fmt.Errorf("invalid native history transaction %s in block %d/%s: %w", tx.Hash().String(), b.Slot, b.Hash, err)
 		}
 		b.Transactions = append(b.Transactions, d)
 		if componentOffsets != nil {
@@ -117,10 +118,19 @@ func nativeHistoryTransaction(tx common.Transaction, body []byte) (store.Documen
 	d := store.Document{"id": tx.Hash().String(), "spends": "inputs", "inputs": nativeHistoryRefs(tx.Inputs()), "references": nativeHistoryRefs(tx.ReferenceInputs()), "requiredExtraSignatories": []any{}, "outputs": []any{}, "datums": store.Document{}, "scripts": store.Document{}, "redeemers": []any{}, "mint": store.Document{}, "validityInterval": store.Document{}}
 	// All body fields are available from the original block. An absent signer
 	// set is provably empty, unlike an absent field in historical provider JSON.
-	signers := append([]common.Blake2b224{}, tx.RequiredSigners()...)
-	sort.Slice(signers, func(i, j int) bool { return signers[i].String() < signers[j].String() })
-	for _, key := range signers {
-		d["requiredExtraSignatories"] = append(d["requiredExtraSignatories"].([]any), key.String())
+	// Before Conway the ledger decodes this plain CBOR array into a Set, so wire
+	// duplicates are legal and collapse. Normalize to that set here; the strict
+	// shared validator still rejects duplicates in an already-normalized document.
+	signers := make([]string, 0, len(tx.RequiredSigners()))
+	for _, key := range tx.RequiredSigners() {
+		signers = append(signers, key.String())
+	}
+	sort.Strings(signers)
+	for i, key := range signers {
+		if i > 0 && key == signers[i-1] {
+			continue
+		}
+		d["requiredExtraSignatories"] = append(d["requiredExtraSignatories"].([]any), key)
 	}
 	if fee := tx.Fee(); fee != nil {
 		d["fee"] = store.Document{"ada": store.Document{"lovelace": json.Number(fee.String())}}
@@ -218,7 +228,12 @@ func nativeHistoryRefs(inputs []common.TransactionInput) []any {
 		return inputs[i].Id().String() < inputs[j].Id().String()
 	})
 	out := make([]any, 0, len(inputs))
-	for _, in := range inputs {
+	for i, in := range inputs {
+		// Inputs, reference inputs and collateral are ledger sets: collapse exact
+		// duplicates (adjacent after the canonical sort).
+		if i > 0 && in.Id() == inputs[i-1].Id() && in.Index() == inputs[i-1].Index() {
+			continue
+		}
 		out = append(out, store.Document{"transaction": store.Document{"id": in.Id().String()}, "index": int64(in.Index())})
 	}
 	return out

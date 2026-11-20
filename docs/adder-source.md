@@ -125,6 +125,15 @@ after an ordinary transport end or admission yield. Original full-block/transact
 when the legacy Ogmios JSON path is used. Fresh listing and transaction queries
 retain their separate validated ledger path.
 
+Before Conway the ledger encodes required signers, inputs, reference inputs and
+collateral as plain CBOR arrays that it decodes into sets, so exact wire
+duplicates are legal and collapse; Ogmios JSON already shows the collapsed set.
+The native adapter applies the same set semantics (sort, then drop exact
+duplicates) before the shared strict validator, which still rejects duplicates in
+an already-normalized document. Distinct members are never added, dropped or
+reordered beyond the canonical sort. A native decode failure names the
+transaction hash and block slot/hash.
+
 An explicit FollowTip gRPC `NOT_FOUND` is a native history/intersection rejection,
 not an outage. The bridge preserves that distinction both when opening the stream
 and when its status arrives after `Receive` ends. The backend rejects the pull as

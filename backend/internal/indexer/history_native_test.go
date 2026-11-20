@@ -6,8 +6,10 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -17,6 +19,7 @@ import (
 	"github.com/blinklabs-io/gouroboros/cbor"
 	"github.com/blinklabs-io/gouroboros/ledger"
 	"github.com/blinklabs-io/gouroboros/ledger/common"
+	"github.com/blinklabs-io/gouroboros/ledger/shelley"
 	"golang.org/x/crypto/blake2b"
 )
 
@@ -213,6 +216,14 @@ func TestNativeOriginalRejectsNetworkIdentityEraAndBodyCorruption(t *testing.T) 
 // mainnet block. The expected Ogmios document is built independently below.
 func syntheticNativeFixture(t testing.TB, failed bool) (provider.OriginalBlock, Block, store.Document) {
 	t.Helper()
+	return syntheticNativeFixtureFor(t, failed, ledger.BlockTypeConway, nil)
+}
+
+// syntheticNativeFixtureFor builds the synthetic block in the given era (Babbage
+// and Conway share this body layout). mutate may edit the body map before
+// encoding, e.g. to repeat a set member on the wire.
+func syntheticNativeFixtureFor(t testing.TB, failed bool, blockType uint, mutate func(map[uint]any), decodeErr ...*error) (provider.OriginalBlock, Block, store.Document) {
+	t.Helper()
 	template, _ := nativeFixture(t, "conway", ledger.BlockTypeConway)
 	encode := func(v any) cbor.RawMessage {
 		raw, err := cbor.Encode(v)
@@ -236,7 +247,11 @@ func syntheticNativeFixture(t testing.TB, failed bool) (provider.OriginalBlock, 
 	out := map[uint]any{0: addrBytes, 1: value, 2: []any{uint64(1), cbor.Tag{Number: 24, Content: datum}}}
 	aux := encode(cbor.Tag{Number: 259, Content: map[uint]any{0: map[uint]any{721: map[cbor.ByteString]any{cbor.NewByteString(policy): map[cbor.ByteString]any{cbor.NewByteString([]byte("A")): map[string]any{"name": "native-evidence"}}}}}})
 	auxHash := blake2b.Sum256(aux)
-	body := encode(map[uint]any{0: []any{[]any{b, uint64(2)}, []any{a, uint64(1)}}, 1: []any{out}, 2: uint64(18446744073709551615), 3: uint64(9007199254740995), 7: auxHash[:], 8: uint64(9007199254740993), 9: map[cbor.ByteString]any{cbor.NewByteString(policy): map[cbor.ByteString]any{cbor.NewByteString([]byte("A")): int64(7), cbor.NewByteString([]byte("B")): int64(-1)}}, 13: []any{[]any{b, uint64(0)}}, 14: []any{signer, bytes.Repeat([]byte{0x44}, 28)}, 16: out, 17: uint64(42), 18: []any{[]any{d, uint64(2)}, []any{c, uint64(1)}}})
+	fields := map[uint]any{0: []any{[]any{b, uint64(2)}, []any{a, uint64(1)}}, 1: []any{out}, 2: uint64(18446744073709551615), 3: uint64(9007199254740995), 7: auxHash[:], 8: uint64(9007199254740993), 9: map[cbor.ByteString]any{cbor.NewByteString(policy): map[cbor.ByteString]any{cbor.NewByteString([]byte("A")): int64(7), cbor.NewByteString([]byte("B")): int64(-1)}}, 13: []any{[]any{b, uint64(0)}}, 14: []any{signer, bytes.Repeat([]byte{0x44}, 28)}, 16: out, 17: uint64(42), 18: []any{[]any{d, uint64(2)}, []any{c, uint64(1)}}}
+	if mutate != nil {
+		mutate(fields)
+	}
+	body := encode(fields)
 	witness := encode(map[uint]any{4: []any{cbor.RawMessage(datum)}, 5: []any{[]any{uint64(0), uint64(0), cbor.RawMessage{0xd8, 0x79, 0x80}, []any{uint64(1), uint64(2)}}, []any{uint64(1), uint64(0), cbor.RawMessage{0xd8, 0x7a, 0x80}, []any{uint64(1), uint64(2)}}}})
 	var parts []cbor.RawMessage
 	if _, err = cbor.Decode(template.Original.CBOR, &parts); err != nil {
@@ -265,7 +280,7 @@ func syntheticNativeFixture(t testing.TB, failed bool) (provider.OriginalBlock, 
 	header[0] = encode(headerBody)
 	parts[0] = encode(header)
 	wire := encode(parts)
-	native, err := ledger.NewBlockFromCbor(ledger.BlockTypeConway, wire)
+	native, err := ledger.NewBlockFromCbor(blockType, wire)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -273,9 +288,13 @@ func syntheticNativeFixture(t testing.TB, failed bool) (provider.OriginalBlock, 
 	if err != nil {
 		t.Fatal(err)
 	}
-	original := provider.OriginalBlock{BlockType: ledger.BlockTypeConway, Height: int64(native.BlockNumber()), Point: provider.Point{Slot: int64(native.SlotNumber()), Hash: native.Hash().String()}, Ancestor: native.PrevHash().String(), Original: p}
+	original := provider.OriginalBlock{BlockType: blockType, Height: int64(native.BlockNumber()), Point: provider.Point{Slot: int64(native.SlotNumber()), Hash: native.Hash().String()}, Ancestor: native.PrevHash().String(), Original: p}
 	block, err := DecodeOriginalBlock(original, "mainnet")
 	if err != nil {
+		if len(decodeErr) == 1 {
+			*decodeErr[0] = err
+			return original, block, nil
+		}
 		t.Fatal(err)
 	}
 	output := historyRawOutput(addr.String(), "9007199254740993", hex.EncodeToString(policy)+"41", "9007199254740993", "")
@@ -413,5 +432,128 @@ func TestNativeCapturedOgmiosMaryTransactionParity(t *testing.T) {
 		if !reflect.DeepEqual(got, want) {
 			t.Fatalf("captured Ogmios/native transaction projection differs for %s\ngot %#v\nwant %#v", got.ID, got, want)
 		}
+	}
+}
+
+// Pre-Conway set-typed body fields are plain CBOR arrays that the ledger
+// decodes into Sets, so exact wire duplicates are legal and collapse. The
+// fixture is hand-built (no mainnet block with this shape was available). This
+// end-to-end path exercises the required-signer dedupe: gouroboros already
+// collapses duplicate inputs, reference inputs and collateral before the
+// adapter sees them (nativeHistoryRefs is pinned directly below).
+func TestNativePreConwayDuplicateSetMembersCollapse(t *testing.T) {
+	signer := bytes.Repeat([]byte{0x55}, 28)
+	other := bytes.Repeat([]byte{0x44}, 28)
+	a, b := bytes.Repeat([]byte{0x11}, 32), bytes.Repeat([]byte{0x22}, 32)
+	c, d := bytes.Repeat([]byte{0x33}, 32), bytes.Repeat([]byte{0x44}, 32)
+	// gouroboros Conway rejects duplicate set members in both tagged and untagged
+	// encodings, so Babbage is the era under test.
+	for _, era := range []struct {
+		name string
+		typ  uint
+	}{{"babbage", ledger.BlockTypeBabbage}} {
+		for _, failed := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/failed=%t", era.name, failed), func(t *testing.T) {
+				// Reference: each member listed once (the Ogmios view of the set).
+				_, refBlock, expected := syntheticNativeFixtureFor(t, failed, era.typ, nil)
+				want, err := decodeHistoryTransaction(expected, refBlock, "mainnet")
+				if err != nil {
+					t.Fatal(err)
+				}
+				_, block, _ := syntheticNativeFixtureFor(t, failed, era.typ, func(f map[uint]any) {
+					f[14] = []any{signer, other, signer, other}
+					f[0] = []any{[]any{b, uint64(2)}, []any{a, uint64(1)}, []any{b, uint64(2)}}
+					f[18] = []any{[]any{d, uint64(2)}, []any{c, uint64(1)}, []any{c, uint64(1)}}
+					f[13] = []any{[]any{b, uint64(0)}, []any{b, uint64(0)}}
+				})
+				got, err := decodeHistoryTransaction(block.Transactions[0], block, "mainnet")
+				if err != nil {
+					t.Fatal(err)
+				}
+				// Expected differs only by the transaction hash (body bytes changed).
+				got.ID, want.ID = "", ""
+				for i := range got.Outputs {
+					got.Outputs[i].TxHash, got.Outputs[i].Created = "", nil
+				}
+				for i := range want.Outputs {
+					want.Outputs[i].TxHash, want.Outputs[i].Created = "", nil
+				}
+				got.Metadata, want.Metadata = nil, nil
+				if !reflect.DeepEqual(got, want) {
+					t.Fatalf("duplicate-set projection differs from deduplicated Ogmios projection\ngot %#v\nwant %#v", got, want)
+				}
+				if !failed && (len(got.RequiredExtraSignatories) != 2 || len(got.Inputs) != 2 || len(got.References) != 2) {
+					t.Fatalf("sets not collapsed: %#v", got)
+				}
+			})
+		}
+	}
+}
+
+// A single repeated key must project to the same one-key set as the key listed
+// once, so fill-actor evidence (history.go persists this exact slice) is equal.
+func TestNativeRepeatedSingleRequiredSignerEqualsOnce(t *testing.T) {
+	key := bytes.Repeat([]byte{0x55}, 28)
+	project := func(keys ...[]byte) []string {
+		_, block, _ := syntheticNativeFixtureFor(t, false, ledger.BlockTypeBabbage, func(f map[uint]any) {
+			list := make([]any, 0, len(keys))
+			for _, k := range keys {
+				list = append(list, k)
+			}
+			f[14] = list
+		})
+		got, err := decodeHistoryTransaction(block.Transactions[0], block, "mainnet")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got.RequiredExtraSignatories
+	}
+	once, twice := project(key), project(key, key)
+	if len(once) != 1 || !reflect.DeepEqual(once, twice) || once[0] != hex.EncodeToString(key) {
+		t.Fatalf("once %v twice %v", once, twice)
+	}
+}
+
+func TestNativeHistoryRefsDedupesAndUsesNumericIndexOrder(t *testing.T) {
+	h0f, ha0, hf0 := strings.Repeat("0f", 32), strings.Repeat("a0", 32), strings.Repeat("f0", 32)
+	in := []common.TransactionInput{
+		shelley.NewShelleyTransactionInput(hf0, 1), shelley.NewShelleyTransactionInput(h0f, 10), shelley.NewShelleyTransactionInput(h0f, 2),
+		shelley.NewShelleyTransactionInput(hf0, 1), shelley.NewShelleyTransactionInput(h0f, 10), shelley.NewShelleyTransactionInput(h0f, 9),
+		shelley.NewShelleyTransactionInput(ha0, 0),
+	}
+	got := nativeHistoryRefs(in)
+	want := [][2]any{{h0f, int64(2)}, {h0f, int64(9)}, {h0f, int64(10)}, {ha0, int64(0)}, {hf0, int64(1)}}
+	if len(got) != len(want) {
+		t.Fatalf("got %d refs, want %d: %v", len(got), len(want), got)
+	}
+	for i, w := range want {
+		d := got[i].(store.Document)
+		if store.String(d["transaction"].(store.Document), "id") != w[0] || d["index"] != w[1] {
+			t.Fatalf("ref %d = %v, want %v", i, d, w)
+		}
+	}
+	if len(in) != 7 {
+		t.Fatal("input slice mutated")
+	}
+}
+
+func TestNativeDecodeErrorNamesTransactionAndBlock(t *testing.T) {
+	var decodeErr error
+	// An era-independent strict-validator failure: the history network is mainnet
+	// but this output address carries the testnet network nibble.
+	o, _, _ := syntheticNativeFixtureFor(t, false, ledger.BlockTypeBabbage, func(f map[uint]any) {
+		f[1] = []any{map[uint]any{0: append([]byte{0x60}, bytes.Repeat([]byte{0x66}, 28)...), 1: uint64(5)}}
+		delete(f, 16)
+	}, &decodeErr)
+	if decodeErr == nil {
+		t.Fatal("expected strict validation rejection")
+	}
+	native, err := ledger.NewBlockFromCbor(o.BlockType, o.Original.CBOR)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "invalid native history transaction " + native.Transactions()[0].Hash().String() + " in block " + strconv.FormatInt(o.Point.Slot, 10) + "/" + o.Point.Hash + ": "
+	if !strings.HasPrefix(decodeErr.Error(), want) {
+		t.Fatalf("got %q want prefix %q", decodeErr, want)
 	}
 }
