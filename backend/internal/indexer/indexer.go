@@ -45,6 +45,10 @@ type Engine struct {
 	WorkerStatus       *WorkerStatus
 	ArchiveMaintenance func(context.Context) error
 	continuousWorker   bool
+
+	// Test hooks; zero values use production behavior.
+	processOverride            func(context.Context, *queue.Job) error
+	dispositionTimeoutOverride time.Duration
 }
 type Work struct {
 	Kind      string          `json:"kind"`
@@ -275,24 +279,29 @@ func (e *Engine) worker(ctx context.Context, name string) error {
 				cancel()
 			}
 		}()
-		err = e.Process(jobCtx, j)
+		err = e.runProcess(jobCtx, j)
 		cancel()
 		<-done
 		select {
 		case renewErr := <-renewErrors:
 			if !errors.Is(renewErr, queue.ErrLostClaim) && ctx.Err() == nil {
-				return fmt.Errorf("%s claim renewal: %w", name, renewErr)
+				// renewJobClaim already cancelled the job context. A transient
+				// renewal failure only ends this attempt; the claim expires.
+				if !transientDispositionError(renewErr) {
+					return fmt.Errorf("%s claim renewal: %w", name, renewErr)
+				}
+				slog.Warn("queue claim renewal failed; claim will expire", "queue", name, "job", j.ID, "error", renewErr)
 			}
 		default:
 		}
 		if err != nil {
-			failureCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			failureCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), e.dispositionTimeout())
 			yielded := errors.Is(err, provider.ErrAdmissionLeaseLost) || errors.Is(err, provider.ErrChainSourceYield)
 			if ctx.Err() != nil || yielded || errors.Is(err, store.ErrWorkerLeaseLost) || errors.Is(err, queue.ErrLostClaim) {
 				abandonErr := e.Queue.Abandon(failureCtx, j)
 				stop()
-				if abandonErr != nil && !errors.Is(abandonErr, queue.ErrLostClaim) {
-					return abandonErr
+				if stopErr := dispositionFailed(name, j, "abandon", abandonErr, err); stopErr != nil {
+					return stopErr
 				}
 				if ctx.Err() != nil {
 					return nil
@@ -308,8 +317,8 @@ func (e *Engine) worker(ctx context.Context, name string) error {
 			if delay, retryable := provider.AdmissionRetryDelay(err); retryable {
 				deferred := e.Queue.DeferProvider(failureCtx, j, delay)
 				stop()
-				if deferred != nil && !errors.Is(deferred, queue.ErrLostClaim) {
-					return fmt.Errorf("%s provider deferral: %w", name, deferred)
+				if stopErr := dispositionFailed(name, j, "defer", deferred, err); stopErr != nil {
+					return fmt.Errorf("%s provider deferral: %w", name, stopErr)
 				}
 				continue
 			}
@@ -330,14 +339,19 @@ func (e *Engine) worker(ctx context.Context, name string) error {
 					stop()
 					continue
 				}
+				if transientDispositionError(rescheduleErr) {
+					stop()
+					dispositionFailed(name, j, "reschedule", rescheduleErr, err)
+					continue
+				}
 				err = errors.Join(err, rescheduleErr)
 			}
 			e.recordFailure(failureCtx, j, err)
 			failure := e.Queue.Fail(failureCtx, j, err)
 			stop()
 			slog.Error("indexer job failed", "queue", name, "job", j.ID, "error", err, "recordError", failure)
-			if failure != nil && !errors.Is(failure, queue.ErrLostClaim) {
-				return fmt.Errorf("%s record failure: %w", name, failure)
+			if stopErr := dispositionFailed(name, j, "fail", failure, err); stopErr != nil {
+				return fmt.Errorf("%s record failure: %w", name, stopErr)
 			}
 		}
 	}

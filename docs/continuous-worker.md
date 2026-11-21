@@ -37,7 +37,13 @@ retry. The source reconnects from the committed checkpoint.
 Typed provider admission/recovery failures defer the same unfinished job with a
 fixed durable error and future run time. Its claim token advances and its
 bad-data retry attempt is returned; deterministic job failures retain the normal
-bounded failure policy. The fresh baseline supports automatic Ogmios logical session
+bounded failure policy. A queue disposition write (abandon, provider deferral,
+datum reschedule or failure record) that fails transiently (its own 5 s timeout,
+a saturated or broken connection, lock timeout 55P03 or statement timeout 57014)
+is logged as `queue disposition failed; claim will expire` and the worker loop
+continues: the claim is fenced by `locked_until`, so the job is reclaimed after
+its visibility lapses. A transient claim-renewal error likewise only ends that
+attempt. Non-transient disposition errors still stop the supervised worker. The fresh baseline supports automatic Ogmios logical session
 recovery with persisted backoff and same-socket network proof. See
 [provider recovery](provider-recovery.md) for its separate live admission gate.
 
