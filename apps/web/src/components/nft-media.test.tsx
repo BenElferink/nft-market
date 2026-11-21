@@ -284,9 +284,10 @@ describe("NftMedia asset route", () => {
     const unit = `${"a".repeat(56)}01`;
     const file = { unit, index: 3 };
     const base = `https://api.aggro.pro/ipfs/asset/${unit}/files/3`;
+    const legacyBase = `https://api.aggro.pro/ipfs/${cid}`;
 
     it("loads HTML through the files route directory form, still sandboxed without referrer", () => {
-      const image = "https://gateway.pinata.cloud/ipfs/Qm/index.html";
+      const image = `ipfs://${cid}/index.html`;
       const { container } = render(<NftMedia seed="u" name="Page" image={image} mime="text/html" file={file} controls />);
       const frame = container.querySelector("iframe");
       expect(frame).toHaveAttribute("src", `https://api.aggro.pro/ipfs/asset/${file.unit}/files/${file.index}/`);
@@ -295,9 +296,9 @@ describe("NftMedia asset route", () => {
     });
 
     it("serves audio and video through the bare file URL", () => {
-      const { container, rerender } = render(<NftMedia seed="u" name="Clip" image="https://gateway.pinata.cloud/ipfs/Qm/a.mp4" mime="video/mp4" file={file} controls />);
+      const { container, rerender } = render(<NftMedia seed="u" name="Clip" image={`ipfs://${cid}/a.mp4`} mime="video/mp4" file={file} controls />);
       expect(container.querySelector("video")).toHaveAttribute("src", base);
-      rerender(<NftMedia seed="u" name="Tone" image="https://gateway.pinata.cloud/ipfs/Qm/a.mp3" mime="audio/mpeg" file={file} controls />);
+      rerender(<NftMedia seed="u" name="Tone" image={`https://gateway.pinata.cloud/ipfs/${cid}/a.mp3`} mime="audio/mpeg" file={file} controls />);
       expect(container.querySelector("audio")).toHaveAttribute("src", base);
     });
 
@@ -307,15 +308,15 @@ describe("NftMedia asset route", () => {
       ["a negative index", { unit, index: -1 }],
       ["an index beyond the route", { unit, index: 256 }],
     ])("keeps the legacy path with %s", (_name, ref) => {
-      const image = "https://gateway.pinata.cloud/ipfs/Qm/index.html";
+      const image = `ipfs://${cid}/index.html`;
       const { container, rerender } = render(<NftMedia seed="u" name="Page" image={image} mime="text/html" file={ref} controls />);
-      expect(container.querySelector("iframe")).toHaveAttribute("src", image);
+      expect(container.querySelector("iframe")).toHaveAttribute("src", `${legacyBase}/index.html`);
       rerender(<NftMedia seed="u" name="Clip" image="/clip.webm" mime="video/webm" file={ref} controls />);
       expect(container.querySelector("video")).toHaveAttribute("src", "/clip.webm");
     });
 
     it("leaves image media on the image variants and never on the files route", () => {
-      const { container } = render(<NftMedia seed="u" name="Art" image="https://gateway.pinata.cloud/ipfs/Qm/a.png" unit={unit} file={file} controls />);
+      const { container } = render(<NftMedia seed="u" name="Art" image={`ipfs://${cid}/a.png`} unit={unit} file={file} controls />);
       expect(container.querySelector("img")).toHaveAttribute("src", `https://api.aggro.pro/ipfs/asset/${unit}/large`);
     });
 
@@ -326,8 +327,9 @@ describe("NftMedia asset route", () => {
     });
 
     it("switches once to the legacy source on the first files-route error, then shows unavailable", () => {
-      const legacy = "https://gateway.pinata.cloud/ipfs/Qm/a.mp4";
-      const { container, getByRole } = render(<NftMedia seed="u" name="Clip" image={legacy} mime="video/mp4" file={file} controls />);
+      const stored = `ipfs://${cid}/a.mp4`;
+      const legacy = `${legacyBase}/a.mp4`;
+      const { container, getByRole } = render(<NftMedia seed="u" name="Clip" image={stored} mime="video/mp4" file={file} controls />);
       expect(container.querySelector("video")).toHaveAttribute("src", base);
       fireEvent.error(container.querySelector("video")!);
       expect(container.querySelector("video")).toHaveAttribute("src", legacy);
@@ -339,8 +341,9 @@ describe("NftMedia asset route", () => {
     });
 
     it("falls back the same way for audio", () => {
-      const legacy = "https://gateway.pinata.cloud/ipfs/Qm/a.mp3";
-      const { container, getByRole } = render(<NftMedia seed="u" name="Tone" image={legacy} mime="audio/mpeg" file={file} controls />);
+      const stored = `https://gateway.pinata.cloud/ipfs/${cid}/a.mp3`;
+      const legacy = `${legacyBase}/a.mp3`;
+      const { container, getByRole } = render(<NftMedia seed="u" name="Tone" image={stored} mime="audio/mpeg" file={file} controls />);
       fireEvent.error(container.querySelector("audio")!);
       expect(container.querySelector("audio")).toHaveAttribute("src", legacy);
       fireEvent.error(container.querySelector("audio")!);

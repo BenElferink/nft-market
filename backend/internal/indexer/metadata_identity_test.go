@@ -77,7 +77,7 @@ func TestCIP68NestedMetadataUsesRawPolicyAndUnlabelledName(t *testing.T) {
 		for _, label := range []string{"000643b0", "000de140", "0014df10", "001bc280"} {
 			unit := p + label + name
 			got, supported := cip68Metadata(datum, unit)
-			if !supported || got["name"] != "right" || got["image"] != "https://gateway.pinata.cloud/ipfs/right" {
+			if !supported || got["name"] != "right" || got["image"] != "ipfs://right" {
 				t.Fatal(unit, got, supported)
 			}
 		}

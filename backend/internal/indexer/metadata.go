@@ -33,6 +33,14 @@ func JoinText(v any) string {
 	}
 	return ""
 }
+
+// ipfsRefPrefix is the stored form of IPFS media: a content reference
+// (CID, optional path and ?filename=), never a gateway URL.
+const ipfsRefPrefix = "ipfs://"
+
+// MediaURL normalizes one metadata media value. IPFS content (ipfs:// values,
+// bare CIDs and known gateway URLs) is stored as an ipfs:// content reference;
+// the delivery host is chosen at read time, not persisted.
 func MediaURL(v any) string {
 	raw := strings.TrimSpace(JoinText(v))
 	if strings.ContainsRune(raw, 0) {
@@ -53,7 +61,7 @@ func MediaURL(v any) string {
 		content = raw
 	}
 	if content != "" {
-		return "https://gateway.pinata.cloud/ipfs/" + strings.TrimLeft(content, "/")
+		return ipfsRefPrefix + strings.TrimLeft(content, "/")
 	}
 	u, err := url.Parse(raw)
 	if err != nil || u.User != nil || u.Host == "" || (strings.ToLower(u.Scheme) != "http" && strings.ToLower(u.Scheme) != "https") {
@@ -71,10 +79,69 @@ func MediaURL(v any) string {
 			if u.RawQuery != "" {
 				content += "?" + u.RawQuery
 			}
-			return "https://gateway.pinata.cloud/ipfs/" + strings.TrimLeft(content, "/")
+			return ipfsRefPrefix + strings.TrimLeft(content, "/")
 		}
 	}
 	return raw
+}
+
+// legacyPinataPrefix is the gateway form MediaURL wrote before NFT-408: this
+// prefix followed by the raw content, byte for byte.
+const legacyPinataPrefix = "https://gateway.pinata.cloud/ipfs/"
+
+// CanonicalMediaRef maps a stored media string to the ipfs:// form. A row written
+// before NFT-408 is the literal legacy prefix plus the raw content, so it is
+// converted by swapping the prefix, losslessly (MediaURL would re-parse and
+// re-escape the path). Anything else goes through MediaURL; a value MediaURL
+// rejects is returned unchanged. The result is for display and comparison keys
+// only: the NFT-409 backfill uses the literal prefix swap, not this function.
+func CanonicalMediaRef(s string) string {
+	if rest, ok := strings.CutPrefix(s, legacyPinataPrefix); ok && rest != "" {
+		return ipfsRefPrefix + rest
+	}
+	if c := MediaURL(s); c != "" {
+		return c
+	}
+	return s
+}
+
+// MediaKey is the comparison key of a stored media string: for IPFS media the
+// CID, the percent-decoded path (tolerant: an invalid escape keeps its raw
+// text) and the raw query, as hex of the bytes; anything else keeps its value.
+// url.Parse is deliberately not used, since it drops "#..." and re-escapes.
+func MediaKey(s string) string {
+	c := CanonicalMediaRef(s)
+	rest, ok := strings.CutPrefix(c, ipfsRefPrefix)
+	if !ok {
+		return "raw:" + c
+	}
+	path, query, hasQuery := strings.Cut(rest, "?")
+	b := []byte(path)
+	out := make([]byte, 0, len(b))
+	for i := 0; i < len(b); i++ {
+		if b[i] == '%' && i+2 < len(b) && isHex(b[i+1]) && isHex(b[i+2]) {
+			v, _ := hex.DecodeString(string(b[i+1 : i+3]))
+			out = append(out, v[0])
+			i += 2
+			continue
+		}
+		out = append(out, b[i])
+	}
+	key := "ipfs:" + hex.EncodeToString(out)
+	if hasQuery {
+		key += "?" + hex.EncodeToString([]byte(query))
+	}
+	return key
+}
+
+func isHex(c byte) bool {
+	return c >= '0' && c <= '9' || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F'
+}
+
+// SameMedia reports whether two stored media strings reference the same media
+// regardless of the stored IPFS form.
+func SameMedia(a, b string) bool {
+	return a == b || MediaKey(a) == MediaKey(b)
 }
 
 // Unsafe retired-gateway references are discarded; safe stored references

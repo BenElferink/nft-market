@@ -148,7 +148,9 @@ func validURL(raw string) bool {
 	return err == nil && u.Scheme == "https" && u.Hostname() != "" && u.User == nil && len(raw) <= 2048
 }
 func (s *Server) approvedMedia(ctx context.Context, p, raw, existing string) bool {
-	if raw == existing || raw == "" {
+	// A form opened before ipfs:// references were stored echoes the old
+	// gateway URL; it is still the unchanged value.
+	if raw == "" || indexer.SameMedia(raw, existing) {
 		return true
 	}
 	prefix := strings.TrimRight(s.Config.Public.APIOrigin, "/") + "/media/"

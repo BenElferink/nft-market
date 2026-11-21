@@ -43,6 +43,7 @@ export function storedCollectionMedia(ref: string | undefined): string {
   if (!next || isStockCollectionArt(next)) return "";
   if (
     /^https?:\/\//i.test(next) ||
+    next.startsWith("ipfs://") ||
     next.startsWith("/media/") ||
     next.startsWith("data:")
   )

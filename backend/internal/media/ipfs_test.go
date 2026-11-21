@@ -84,6 +84,28 @@ func TestIPFSPublicOnlySuccessAndHeaderBoundary(t *testing.T) {
 		t.Fatal("bad caching headers")
 	}
 }
+
+// The storefront sends spaces and non-ASCII path text percent-encoded once. The
+// API validates them and reaches upstream with exactly those bytes, never
+// double-encoded.
+func TestIPFSEncodedPathsReachUpstreamEncodedOnce(t *testing.T) {
+	for _, tail := range []string{"/a%20b.png", "/%C3%A1rtwork.png", "/a%20(1).png", "/a%20b.png?filename=a%20b.png"} {
+		path, query, _ := strings.Cut(tail, "?")
+		if !ValidIPFSReference(testIPFSCID+path, query) {
+			t.Errorf("rejected %q", tail)
+		}
+		var got string
+		p := IPFSProxy{Transport: ipfsTransport(func(r *http.Request) (*http.Response, error) {
+			got = r.URL.String()
+			return ipfsResponse(200, "image/png", "pixels"), nil
+		})}
+		w := httptest.NewRecorder()
+		p.ServeHTTP(w, ipfsRequest("GET", tail))
+		if w.Code != 200 || got != publicIPFSUpstream+testIPFSCID+tail {
+			t.Errorf("%q: status %d upstream %q", tail, w.Code, got)
+		}
+	}
+}
 func TestIPFSPublicFailureIsSanitizedWithoutRetry(t *testing.T) {
 	for _, failure := range []string{"429", "403", "redirect", "network", "timeout", "mime", "oversize", "read", "empty", "empty-chunked", "encoding", "range"} {
 		t.Run(failure, func(t *testing.T) {

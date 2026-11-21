@@ -1,3 +1,5 @@
+import { browserGatewayUrl } from "@/lib/ipfs-gateway";
+
 export type AssetMediaVariant = "thumb256" | "thumb512" | "large" | "original";
 
 const UNIT = /^[0-9a-f]+$/;
@@ -34,5 +36,8 @@ export function apiMediaCardSources(unit: string): { src: string; srcSet: string
 /** Crawler images for an asset page: the API 512 px thumbnail when catalogued, else the raw image. */
 export function assetOgImages(listing: { image?: string; asset: { unit: string } }): string[] | undefined {
   if (!listing.image) return undefined;
-  return [isAssetUnit(listing.asset.unit) ? apiMediaUrl(listing.asset.unit, "thumb512") : listing.image];
+  if (isAssetUnit(listing.asset.unit)) return [apiMediaUrl(listing.asset.unit, "thumb512")];
+  // A crawler cannot fetch an ipfs:// content reference; give it the API URL.
+  const image = browserGatewayUrl(listing.image);
+  return image ? [image] : undefined;
 }

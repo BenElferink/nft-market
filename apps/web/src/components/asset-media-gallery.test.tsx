@@ -78,6 +78,16 @@ describe("AssetMediaGallery files route", () => {
     expect(container.querySelector('[data-testid="asset-media"] audio')).toHaveAttribute("src", `https://api.aggro.pro/ipfs/asset/${listing.asset.unit}/files/1`);
   });
 
+  it("matches image and files across stored forms (old gateway URL against ipfs://)", () => {
+    const mixed = { ...listing, image: `${gateway}/hero.png`, files: [{ src: `ipfs://${cid}/hero.png`, mime: "image/png" }, { src: `ipfs://${cid}/a.mp3`, mime: "audio/mpeg" }] as Listing["files"] };
+    const { container } = render(<AssetMediaGallery listing={mixed} />);
+    // The image still uses the asset route, and is not listed twice.
+    expect(container.querySelector('[data-testid="asset-media"] img')?.getAttribute("src")).toMatch(new RegExp(`/ipfs/asset/${listing.asset.unit}/large$`));
+    expect(screen.getAllByTestId("asset-media-thumb")).toHaveLength(2);
+    fireEvent.click(screen.getAllByTestId("asset-media-thumb")[1]!);
+    expect(container.querySelector('[data-testid="asset-media"] audio')).toHaveAttribute("src", `https://api.aggro.pro/ipfs/asset/${listing.asset.unit}/files/1`);
+  });
+
   it("serves HTML by the files route directory form so relative assets resolve", () => {
     const { container } = render(<AssetMediaGallery listing={files([{ src: `${gateway}/index.html`, mime: "text/html" }])} />);
     fireEvent.click(screen.getAllByTestId("asset-media-thumb")[1]!);

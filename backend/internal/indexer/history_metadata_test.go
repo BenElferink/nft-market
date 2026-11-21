@@ -234,7 +234,7 @@ func TestHistoryCapturedCIP25PostgresProjection(t *testing.T) {
 	b, _ := capturedCIP25(t)
 	persistHistoryFixture(t, e, b)
 	var count int
-	if err := e.DB.Pool.QueryRow(context.Background(), `SELECT count(*) FROM assets WHERE policy_id=$1 AND quantity='1' AND complete AND name LIKE 'DEADPXL#%' AND image LIKE 'https://gateway.pinata.cloud/ipfs/%'`, "0a3c905527ef7de685688edda978ba4b888e6a913f67c3bdc95d1a06").Scan(&count); err != nil || count != 50 {
+	if err := e.DB.Pool.QueryRow(context.Background(), `SELECT count(*) FROM assets WHERE policy_id=$1 AND quantity='1' AND complete AND name LIKE 'DEADPXL#%' AND image LIKE 'ipfs://%'`, "0a3c905527ef7de685688edda978ba4b888e6a913f67c3bdc95d1a06").Scan(&count); err != nil || count != 50 {
 		t.Fatal(count, err)
 	}
 }

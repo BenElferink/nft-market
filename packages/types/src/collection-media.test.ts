@@ -34,7 +34,7 @@ describe("collection media", () => {
         fetchedAt: 3,
       },
     ]);
-    expect(image).toBe("https://gateway.pinata.cloud/ipfs/latest");
+    expect(image).toBe("ipfs://latest");
   });
 
   it("falls back to stock paths when owner media and mints are missing", () => {
@@ -46,15 +46,16 @@ describe("collection media", () => {
     });
     expect(resolveCollectionMedia({ logo: "https://cdn.example/a.png" }, "ipfs://mint")).toEqual({
       logo: "https://cdn.example/a.png",
-      banner: "https://gateway.pinata.cloud/ipfs/mint",
+      banner: "ipfs://mint",
     });
     expect(resolveCollectionMedia({ logo: "/media/logo" }, "ipfs://mint")).toEqual({
       logo: "/media/logo",
       banner: collectionStockPath("banner"),
     });
-    expect(storedCollectionMedia("https://ipfs.io/ipfs/QmFloor")).toBe(
-      "https://gateway.pinata.cloud/ipfs/QmFloor",
-    );
+    // Every stored IPFS form keeps the content reference and never becomes a gateway URL.
+    for (const stored of ["https://ipfs.io/ipfs/QmFloor", "https://gateway.pinata.cloud/ipfs/QmFloor", "ipfs://QmFloor"]) {
+      expect(storedCollectionMedia(stored)).toBe("ipfs://QmFloor");
+    }
     expect(storedCollectionMedia("/art/logo.svg")).toBe("");
     expect(collectionMediaRef("https://cdn.example/logo.png", "ipfs://other")).toBe(
       "https://cdn.example/logo.png",

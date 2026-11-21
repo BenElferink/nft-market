@@ -113,6 +113,8 @@ func assetFileIndex(filesJSON, metadataJSON []byte) []int16 {
 		return nil
 	}
 	sources := indexer.MetadataFileSources(metadata)
+	// Catalogue rows written before ipfs:// references hold gateway URLs; the
+	// raw side now yields ipfs://. Compare both in the canonical form.
 	if len(files) > maxAssetFiles {
 		files = files[:maxAssetFiles]
 	}
@@ -122,11 +124,12 @@ func assetFileIndex(filesJSON, metadataJSON []byte) []int16 {
 		if f.Src == "" {
 			continue
 		}
+		want := indexer.MediaKey(f.Src)
 		for i, src := range sources {
 			if i > nftcdn.MaxFileIndex {
 				break
 			}
-			if src == f.Src {
+			if src != "" && indexer.MediaKey(src) == want {
 				out[k] = int16(i)
 				break
 			}

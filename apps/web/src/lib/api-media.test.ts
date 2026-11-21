@@ -49,7 +49,17 @@ describe("assetOgImages", () => {
     vi.unstubAllEnvs();
   });
   it("keeps the raw image without a unit and omits images when absent", () => {
-    expect(assetOgImages({ image: "ipfs://Qm", asset: { unit: "" } })).toEqual(["ipfs://Qm"]);
+    expect(assetOgImages({ image: "https://cdn.example/a.png", asset: { unit: "" } })).toEqual(["https://cdn.example/a.png"]);
+    // ipfs:// is not crawler-fetchable: valid references use the API URL, invalid ones are dropped.
+    const cid = "QmSRFNTxHizrcoXuNb2oKbkSgKpt6npXw8PN7WEh6hLSbQ";
+    vi.stubEnv("NEXT_PUBLIC_API_URL", "https://api.example.test");
+    expect(assetOgImages({ image: `ipfs://${cid}/a.png`, asset: { unit: "" } })).toEqual([`https://api.example.test/ipfs/${cid}/a.png`]);
+    vi.unstubAllEnvs();
+    expect(assetOgImages({ image: "ipfs://Qm", asset: { unit: "" } })).toBeUndefined();
+    // An old-form gateway image never reaches a crawler either.
+    vi.stubEnv("NEXT_PUBLIC_API_URL", "https://api.example.test");
+    expect(assetOgImages({ image: `https://gateway.pinata.cloud/ipfs/${cid}/a.png`, asset: { unit: "" } })).toEqual([`https://api.example.test/ipfs/${cid}/a.png`]);
+    vi.unstubAllEnvs();
     expect(assetOgImages({ asset: { unit } })).toBeUndefined();
   });
 });
