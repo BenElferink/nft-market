@@ -271,3 +271,78 @@ func TestMergeProtocolFactsKeepsNewerTipAndResetsOnNetworkChange(t *testing.T) {
 		t.Fatal("invalid tips accepted")
 	}
 }
+
+func TestMergeProtocolFactsHistoryCadenceCapWindowAndSkew(t *testing.T) {
+	base := time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)
+	tip := func(slot int64, at time.Time) *ProtocolRollupTip {
+		return &ProtocolRollupTip{Slot: slot, BlockHash: rollupHash, ObservedAt: at}
+	}
+	covered := int64(7)
+	row := MergeProtocolFacts(nil, "mainnet", tip(100, base), &covered, base)
+	if len(row.History) != 1 || row.History[0].TipSlot == nil || *row.History[0].TipSlot != 100 || *row.History[0].CoveredSlot != 7 || !row.History[0].At.Equal(base) {
+		t.Fatalf("first sample: %+v", row.History)
+	}
+	// Under five minutes: no sample. At exactly five: one.
+	row = MergeProtocolFacts(&row, "mainnet", tip(101, base.Add(time.Minute)), &covered, base.Add(5*time.Minute-time.Nanosecond))
+	if len(row.History) != 1 {
+		t.Fatalf("sampled too early: %+v", row.History)
+	}
+	row = MergeProtocolFacts(&row, "mainnet", tip(102, base.Add(5*time.Minute)), &covered, base.Add(5*time.Minute))
+	if len(row.History) != 2 || *row.History[1].TipSlot != 102 {
+		t.Fatalf("missing five minute sample: %+v", row.History)
+	}
+	// A skewed clock behind the newest sample neither reorders nor duplicates.
+	row = MergeProtocolFacts(&row, "mainnet", nil, &covered, base.Add(time.Minute))
+	if len(row.History) != 2 || !row.History[0].At.Equal(base) || !row.History[1].At.Equal(base.Add(5*time.Minute)) {
+		t.Fatalf("skewed clock changed history: %+v", row.History)
+	}
+	// Unknown facts are stored as null, never zero (the tip is not fresh here).
+	row = MergeProtocolFacts(&row, "mainnet", nil, nil, base.Add(10*time.Minute))
+	last := row.History[len(row.History)-1]
+	if len(row.History) != 3 || last.TipSlot != nil || last.CoveredSlot != nil {
+		t.Fatalf("null facts: %+v", row.History)
+	}
+	// 24 h window and 288 cap: 400 samples five minutes apart keep only the newest 288.
+	var long ProtocolRollup
+	for i := 0; i < 400; i++ {
+		long = MergeProtocolFacts(&long, "mainnet", nil, &covered, base.Add(time.Duration(i)*5*time.Minute))
+	}
+	if len(long.History) != ProtocolHistoryMaxSamples {
+		t.Fatalf("cap: %d", len(long.History))
+	}
+	for i := 1; i < len(long.History); i++ {
+		if !long.History[i].At.After(long.History[i-1].At) {
+			t.Fatal("history not strictly ordered")
+		}
+	}
+	// A gap longer than the window drops everything older than 24 h.
+	old := MergeProtocolFacts(nil, "mainnet", nil, &covered, base)
+	later := base.Add(25 * time.Hour)
+	old = MergeProtocolFacts(&old, "mainnet", nil, &covered, later)
+	if len(old.History) != 1 || !old.History[0].At.Equal(later) {
+		t.Fatalf("window: %+v", old.History)
+	}
+}
+
+func TestProtocolRollupHistoryPersistsAndLegacyRowsStillRead(t *testing.T) {
+	db, ctx := catalogDB(t), context.Background()
+	// Legacy row: no history key at all.
+	if _, err := db.Pool.Exec(ctx, `INSERT INTO home_rollups(scope,body) VALUES($1,$2::jsonb)`, ProtocolRollupScope,
+		`{"schemaVersion":1,"network":"mainnet","tip":null,"coveredSlot":5,"liquidity":null,"updatedAt":"2026-11-20T12:00:00Z"}`); err != nil {
+		t.Fatal(err)
+	}
+	row, err := db.ReadProtocolRollup(ctx)
+	if err != nil || row == nil || row.History != nil || *row.CoveredSlot != 5 {
+		t.Fatalf("legacy row: %+v %v", row, err)
+	}
+	// The next locked facts write adds the first sample; an immediate second one adds none.
+	for i := 0; i < 2; i++ {
+		if err = db.RefreshProtocolFacts(ctx, "mainnet", time.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	row, err = db.ReadProtocolRollup(ctx)
+	if err != nil || len(row.History) != 1 || row.History[0].TipSlot != nil || row.History[0].CoveredSlot != nil {
+		t.Fatalf("history after refresh: %+v %v", row.History, err)
+	}
+}

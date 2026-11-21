@@ -68,7 +68,13 @@ Unknown is always `null`, never `0`.
   stable target and distance are withheld, so a stalled node never reports
   lag); or `unavailable` when no valid observation is stored or it lies in the
   future (observed, stable and distance are null). `coveredSlot` is null only
-  when the cursor is absent.
+  when the cursor is absent. `history` is a bounded sparkline series of
+  `{at, observedSlot, coveredSlot, stableTargetSlot, distanceSlots}` samples,
+  oldest first, at most 288 entries covering the last 24 hours; the rollup
+  records one at most every 5 minutes. Slots are decimal strings or `null`
+  (`stableTargetSlot` and `distanceSlots` derive per sample by the same rules
+  as the live fields and are `null` when their inputs were unknown), and it is
+  `[]` when none was recorded yet. It never carries the block hash.
 - **venues.** `status` derives from the reviewed
   [market-profile registry](third-party-venues.md): `disabled` when the venue
   has no profile with an enabled action on the configured network (Tokhun and

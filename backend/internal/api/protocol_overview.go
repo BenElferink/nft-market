@@ -53,6 +53,7 @@ type protocolSnapshot struct {
 	generatedAt      time.Time
 	tip              *protocolTipObservation
 	covered          *int64
+	history          []store.ProtocolHistorySample
 	liquidity        map[string]store.ProtocolVenueLiquidity
 	liquidityOK      bool
 	tradingAvailable bool
@@ -136,6 +137,49 @@ func (m *protocolMemo) get(ctx context.Context, now func() time.Time, compute fu
 	}
 }
 
+// protocolHistorySample is one derived chain-tip history point. Stable target
+// and distance follow the same rules as the live fields; the block hash is
+// never part of it.
+type protocolHistorySample struct {
+	At               string  `json:"at"`
+	ObservedSlot     *string `json:"observedSlot"`
+	CoveredSlot      *string `json:"coveredSlot"`
+	StableTargetSlot *string `json:"stableTargetSlot"`
+	DistanceSlots    *string `json:"distanceSlots"`
+}
+
+// deriveProtocolHistory maps stored samples to the response, oldest first and at
+// most store.ProtocolHistoryMaxSamples. Unknown or out-of-range slots are null.
+func deriveProtocolHistory(history []store.ProtocolHistorySample) []protocolHistorySample {
+	out := []protocolHistorySample{}
+	if len(history) > store.ProtocolHistoryMaxSamples {
+		history = history[len(history)-store.ProtocolHistoryMaxSamples:]
+	}
+	for _, h := range history {
+		if h.At.IsZero() {
+			continue
+		}
+		sample := protocolHistorySample{At: h.At.UTC().Format(time.RFC3339Nano)}
+		covered := h.CoveredSlot
+		if covered != nil && (*covered < 0 || *covered > maxJSSafeSlot) {
+			covered = nil
+		}
+		if covered != nil {
+			sample.CoveredSlot = slotString(*covered)
+		}
+		if h.TipSlot != nil && *h.TipSlot >= 0 && *h.TipSlot <= maxJSSafeSlot {
+			sample.ObservedSlot = slotString(*h.TipSlot)
+			stable := max(int64(0), *h.TipSlot-indexer.StabilitySlots)
+			sample.StableTargetSlot = slotString(stable)
+			if covered != nil {
+				sample.DistanceSlots = slotString(max(int64(0), stable-*covered))
+			}
+		}
+		out = append(out, sample)
+	}
+	return out
+}
+
 type protocolTip struct {
 	Status           string  `json:"status"`
 	ObservedSlot     *string `json:"observedSlot"`
@@ -144,6 +188,8 @@ type protocolTip struct {
 	CoveredSlot      *string `json:"coveredSlot"`
 	DistanceSlots    *string `json:"distanceSlots"`
 	StabilitySlots   int64   `json:"stabilitySlots"`
+	// History is the bounded sampled chain-tip history, oldest first.
+	History []protocolHistorySample `json:"history"`
 }
 
 func slotString(n int64) *string {
@@ -157,7 +203,7 @@ func slotString(n int64) *string {
 // stable target and distance are withheld because an old head cannot establish
 // current lag. Covered slot is an independent cursor fact and stays visible.
 func deriveProtocolTip(obs *protocolTipObservation, covered *int64, now time.Time) protocolTip {
-	tip := protocolTip{Status: "unavailable", StabilitySlots: indexer.StabilitySlots}
+	tip := protocolTip{Status: "unavailable", StabilitySlots: indexer.StabilitySlots, History: []protocolHistorySample{}}
 	if covered != nil && *covered >= 0 {
 		tip.CoveredSlot = slotString(*covered)
 	}
@@ -276,12 +322,14 @@ type protocolOverview struct {
 }
 
 func buildProtocolOverview(network string, snap *protocolSnapshot, now time.Time) protocolOverview {
+	tip := deriveProtocolTip(snap.tip, snap.covered, now)
+	tip.History = deriveProtocolHistory(snap.history)
 	return protocolOverview{
 		GeneratedAt: snap.generatedAt.UTC().Format(time.RFC3339),
 		Chains: []protocolChain{{
 			Chain:   "cardano",
 			Network: network,
-			Tip:     deriveProtocolTip(snap.tip, snap.covered, now),
+			Tip:     tip,
 			Venues:  deriveProtocolVenues(network, registry.MarketProfilesList(), snap.tradingAvailable, snap.liquidity, snap.liquidityOK),
 		}},
 	}
@@ -369,6 +417,7 @@ func collectProtocol(ctx context.Context, src protocolSources, network string) (
 		snap.tip = &protocolTipObservation{Slot: row.Tip.Slot, ObservedAt: row.Tip.ObservedAt}
 	}
 	snap.covered = row.CoveredSlot
+	snap.history = row.History
 	if l := row.Liquidity; l != nil && l.Venues != nil && l.ComputedAt.After(snap.generatedAt.Add(-protocolLiquidityMaxAge)) {
 		snap.liquidity, snap.liquidityOK = l.Venues, true
 	}
