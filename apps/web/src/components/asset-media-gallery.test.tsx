@@ -78,11 +78,12 @@ describe("AssetMediaGallery files route", () => {
     expect(container.querySelector('[data-testid="asset-media"] audio')).toHaveAttribute("src", `https://api.aggro.pro/ipfs/asset/${listing.asset.unit}/files/1`);
   });
 
-  it("keeps HTML on the legacy iframe path", () => {
+  it("serves HTML by the files route directory form so relative assets resolve", () => {
     const { container } = render(<AssetMediaGallery listing={files([{ src: `${gateway}/index.html`, mime: "text/html" }])} />);
     fireEvent.click(screen.getAllByTestId("asset-media-thumb")[1]!);
-    expect(container.querySelector("iframe")?.getAttribute("src")).toContain(`/ipfs/${cid}/index.html`);
-    expect(container.querySelector("iframe")?.getAttribute("src")).not.toContain("/files/");
+    const frame = container.querySelector("iframe")!;
+    expect(frame).toHaveAttribute("src", `https://api.aggro.pro/ipfs/asset/${listing.asset.unit}/files/1/`);
+    expect(frame).toHaveAttribute("sandbox", "allow-scripts");
   });
 
   it("skips the files route when the media is the synthesized image field", () => {
