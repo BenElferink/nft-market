@@ -19,7 +19,7 @@ it("restores footer branding and useful destinations with canonical navigation i
   const navigation = within(footer.getByRole("navigation", { name: "Footer" }));
   expect(navigation.getAllByRole("link")).toHaveLength(5);
   expect(navigation.getByRole("link", { name: "Protocol" })).toHaveAttribute("href", "/protocol");
-  expect(navigation.getAllByRole("link").map(link => link.textContent?.trim())).toEqual(["Market", "Collections", "Favorites", "Protocol", "Fee benefits"]);
+  expect(navigation.getAllByRole("link").map(link => link.textContent?.trim())).toEqual(["Market", "Collections", "Favorites", "Fee benefits", "Protocol"]);
   expect(navigation.getAllByRole("link").every(link => !/lg:order-/.test(link.className))).toBe(true);
   expect(footer.getByRole("navigation", { name: "Footer" })).toHaveClass("lg:grid-cols-3");
   expect(navigation.queryByRole("link", { name: "Redemptions" })).not.toBeInTheDocument();

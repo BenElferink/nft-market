@@ -57,12 +57,13 @@ describe("SiteHeader", () => {
     expect(drawer.getByRole("link", { name: "Market" })).toBeInTheDocument();
     expect(drawer.getByRole("link", { name: "Protocol" })).toHaveAttribute("href", "/protocol");
     const menuItems = within(drawer.getByRole("navigation", { name: "Menu navigation" })).getAllByRole("link").map(el => el.textContent?.trim());
-    expect(menuItems).toEqual(["Market", "Collections", "Favorites", "Protocol", "Fee benefits"]);
+    expect(menuItems).toEqual(["Market", "Collections", "Favorites", "Fee benefits", "Protocol"]);
     const nav = drawer.getByRole("navigation", { name: "Menu navigation" });
     const order = [...nav.children].map(el => el.textContent?.trim());
     expect(order.slice(0, 2)).toEqual(["Market", "Collections"]);
     expect(order[2]).toMatch(/Activity/);
-    expect(order.slice(3)).toEqual(["Favorites", "Protocol", "Fee benefits"]);
+    expect(order.slice(3)).toEqual(["Favorites", "Fee benefits", "Protocol"]);
+    expect(within(nav).getByRole("button", { name: /Activity/ })).toHaveClass("text-muted", "hover:text-foreground");
     expect(drawer.queryByRole("link", { name: "Redemptions" })).not.toBeInTheDocument();
     expect(drawer.getByRole("link", { name: "Market" })).toHaveClass("nav-tab");
     const appearance = drawer.getByRole("region", { name: "Appearance" });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { HEADER_NAV, NAV } from "./nav";
+import { FOOTER_NAV, HEADER_NAV, MENU_NAV_AFTER_ACTIVITY, NAV } from "./nav";
 
 describe("NAV", () => {
   it("keeps the main destinations focused on the market, collections and protocol", () => {
@@ -12,5 +12,10 @@ describe("NAV", () => {
 
   it("keeps Protocol out of the desktop header bar", () => {
     expect(HEADER_NAV.map(({ href }) => href)).toEqual(["/", "/collections"]);
+  });
+
+  it("puts Protocol after Fee benefits, last in the menu and the footer", () => {
+    expect(MENU_NAV_AFTER_ACTIVITY.map(({ label }) => label)).toEqual(["Favorites", "Fee benefits", "Protocol"]);
+    expect(FOOTER_NAV.map(({ label }) => label)).toEqual(["Market", "Collections", "Favorites", "Fee benefits", "Protocol"]);
   });
 });
