@@ -27,10 +27,7 @@ const (
 	// protocolWaitMargin is how long past protocolComputeTimeout a waiter keeps
 	// waiting for a computation that ignores its context before it gives up.
 	protocolWaitMargin = 500 * time.Millisecond
-	// protocolTipFutureSkew tolerates small clock differences before an
-	// observation is treated as invalid.
-	protocolTipFutureSkew = 5 * time.Second
-	maxJSSafeSlot         = 9007199254740991
+	maxJSSafeSlot      = 9007199254740991
 )
 
 // protocolVenues lists every value of the OpenAPI Venue enum, in enum order. A
@@ -205,7 +202,7 @@ func deriveProtocolTip(obs *protocolTipObservation, covered *int64, now time.Tim
 	if covered != nil && *covered >= 0 {
 		tip.CoveredSlot = slotString(*covered)
 	}
-	if obs == nil || obs.Slot < 0 || obs.Slot > maxJSSafeSlot || obs.ObservedAt.IsZero() || obs.ObservedAt.After(now.Add(protocolTipFutureSkew)) {
+	if obs == nil || obs.Slot < 0 || obs.Slot > maxJSSafeSlot || obs.ObservedAt.IsZero() || obs.ObservedAt.After(now.Add(store.ProtocolTipFutureSkew)) {
 		return tip
 	}
 	at := obs.ObservedAt.UTC().Format(time.RFC3339Nano)

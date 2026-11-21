@@ -30,8 +30,11 @@ const (
 	// head observed longer ago is stale: the API withholds lag for it and the
 	// history never samples it.
 	ProtocolTipFreshness = 2 * time.Minute
-	protocolQueryTimeout = 30 * time.Second
-	maxJSSafeSlot        = 9007199254740991
+	// ProtocolTipFutureSkew tolerates small clock differences between the
+	// chain-source worker and the reader before a head counts as invalid.
+	ProtocolTipFutureSkew = 5 * time.Second
+	protocolQueryTimeout  = 30 * time.Second
+	maxJSSafeSlot         = 9007199254740991
 	// ProtocolHistoryInterval is the minimum spacing of history samples,
 	// ProtocolHistoryMaxSamples the cap and ProtocolHistoryWindow the age limit.
 	ProtocolHistoryInterval   = 5 * time.Minute
@@ -166,7 +169,7 @@ func MergeProtocolFacts(existing *ProtocolRollup, network string, tip *ProtocolR
 	var sampleTip *int64
 	// Only a head observed within ProtocolTipFreshness is sampled: a worker whose
 	// heartbeat continues while its head is frozen must not read as lag.
-	if age := now.Sub(tip.observedAtOrZero()); ValidProtocolTip(tip) && row.Tip != nil && row.Tip.Slot == tip.Slot && row.Tip.ObservedAt.Equal(tip.ObservedAt) && age >= 0 && age <= ProtocolTipFreshness {
+	if age := now.Sub(tip.observedAtOrZero()); ValidProtocolTip(tip) && row.Tip != nil && row.Tip.Slot == tip.Slot && row.Tip.ObservedAt.Equal(tip.ObservedAt) && age >= -ProtocolTipFutureSkew && age <= ProtocolTipFreshness {
 		slot := tip.Slot
 		sampleTip = &slot
 	}
