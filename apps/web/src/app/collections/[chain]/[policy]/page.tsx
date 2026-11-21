@@ -1,9 +1,10 @@
 import { notFound } from "next/navigation";
 import type { Metadata } from "next";
 import { loadCollectionPage } from "@/lib/collection-desk-loader";
-import { collectionHasNfts, collectionPath, resolveCollectionMedia, SITE_DESCRIPTION } from "@aggro/types";
+import { collectionHasNfts, collectionPath, SITE_DESCRIPTION } from "@aggro/types";
 import { CollectionDiscovery } from "@/components/collection-discovery";
 import { requireUrlChain } from "@/lib/chain-route";
+import { collectionOgImage } from "@/lib/collection-art";
 import { pageMetadata } from "@/lib/site";
 
 export async function generateMetadata({
@@ -15,12 +16,11 @@ export async function generateMetadata({
   const chain = requireUrlChain(chainSegment);
   const { collection, latestMintImage } = await loadCollectionPage(policy, chain);
   if (!collection || !collectionHasNfts(collection)) return pageMetadata({ title: "Not found" });
-  const media = resolveCollectionMedia(collection, latestMintImage);
   return await pageMetadata({
     title: collection.title,
     description: collection.description || SITE_DESCRIPTION,
     path: collectionPath(collection.policyId, chain),
-    images: [media.banner || media.logo],
+    images: [collectionOgImage(collection, latestMintImage)],
   });
 }
 

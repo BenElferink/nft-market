@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { CollectionRecord } from "@aggro/types";
-import { collectionArt } from "./collection-art";
+import { collectionArt, collectionMintUnit, collectionOgImage } from "./collection-art";
+import { mediaSrc } from "./art";
 
 const base = { policyId: "a".repeat(56), title: "Art", logo: "", banner: "", latestMintImage: "ipfs://QmHash" } as CollectionRecord;
 describe("collection artwork", () => {
@@ -12,5 +13,43 @@ describe("collection artwork", () => {
   });
   it("does not replace owner-locked empty fields with mint artwork", () => {
     expect(collectionArt({ ...base, mediaOwnerSet: true })).toEqual({ logo: "", banner: "" });
+  });
+
+  describe("latest mint unit through the API asset route", () => {
+    const unit = `${"a".repeat(56)}000de14001`;
+    const api = (variant: string) => `https://api.aggro.pro/ipfs/asset/${unit}/${variant}`;
+    const withUnit = { ...base, latestMintUnit: unit } as CollectionRecord;
+
+    it("serves derived logo as thumb512 and banner as large", () => {
+      expect(collectionArt(withUnit)).toEqual({ logo: api("thumb512"), banner: api("large") });
+      // Stored derived URLs (the legacy gateway image) are replaced too.
+      expect(collectionArt({ ...withUnit, logo: "https://gateway.pinata.cloud/ipfs/QmHash", banner: "https://gateway.pinata.cloud/ipfs/QmHash" })).toEqual({ logo: api("thumb512"), banner: api("large") });
+      expect(collectionMintUnit(withUnit)).toBe(unit);
+    });
+    it("keeps the unchanged path without a unit", () => {
+      expect(collectionArt(base)).toEqual({ logo: "https://gateway.pinata.cloud/ipfs/QmHash", banner: "https://gateway.pinata.cloud/ipfs/QmHash" });
+      expect(collectionMintUnit(base)).toBeUndefined();
+    });
+    it.each(["", "  ", "not-hex!", "abc123", "A".repeat(200)])("ignores the invalid unit %j", (bad) => {
+      const record = { ...base, latestMintUnit: bad } as CollectionRecord;
+      expect(collectionMintUnit(record)).toBeUndefined();
+      expect(collectionArt(record)).toEqual({ logo: "https://gateway.pinata.cloud/ipfs/QmHash", banner: "https://gateway.pinata.cloud/ipfs/QmHash" });
+    });
+    it("never routes owner uploads through the asset route", () => {
+      const owner = { ...withUnit, logo: "https://api.aggro.pro/media/" + "a".repeat(32), banner: "" } as CollectionRecord;
+      expect(collectionMintUnit(owner)).toBeUndefined();
+      expect(collectionArt(owner)).toEqual({ logo: owner.logo, banner: "" });
+      expect(collectionArt({ ...withUnit, mediaOwnerSet: true, logo: "", banner: "" } as CollectionRecord)).toEqual({ logo: "", banner: "" });
+    });
+    it("passes the API url through the media source resolver unchanged", () => {
+      expect(mediaSrc(api("thumb512"), "seed", "logo")).toBe(api("thumb512"));
+    });
+    it("uses the absolute thumb512 URL for OG images only when derived", () => {
+      expect(collectionOgImage(withUnit)).toBe(api("thumb512"));
+      expect(collectionOgImage(base, "ipfs://QmHash")).toBe("https://gateway.pinata.cloud/ipfs/QmHash");
+      expect(collectionOgImage(base)).toBe("/art/banner.svg");
+      const owner = { ...withUnit, mediaOwnerSet: true, banner: "https://api.aggro.pro/media/" + "b".repeat(32) } as CollectionRecord;
+      expect(collectionOgImage(owner)).toBe(owner.banner);
+    });
   });
 });

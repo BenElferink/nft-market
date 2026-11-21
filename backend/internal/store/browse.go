@@ -130,16 +130,20 @@ func (db *DB) BrowseDesk(ctx context.Context, policy string, o BrowseOptions) (D
 		}
 		sort.Slice(facets, func(i, j int) bool { return String(facets[i], "trait") < String(facets[j], "trait") })
 	}
-	image := ""
+	image, unit := "", ""
 	if collection != nil {
-		image, err = db.LatestMint(ctx, policy)
+		image, unit, err = db.LatestMintAsset(ctx, policy)
 	}
 	if err != nil {
 		return nil, err
 	}
 	if collection != nil {
-		collection["latestMintImage"] = image
+		setLatestMint(collection, image, unit)
 	}
-	return Document{"collection": collection, "listings": rows, "offers": offers, "sales": []Document{}, "latestMintImage": image,
-		"hasMore": moreAssets || moreOffers, "hasMoreAssets": moreAssets, "hasMoreOffers": moreOffers, "facets": facets}, nil
+	out := Document{"collection": collection, "listings": rows, "offers": offers, "sales": []Document{}, "latestMintImage": image,
+		"hasMore": moreAssets || moreOffers, "hasMoreAssets": moreAssets, "hasMoreOffers": moreOffers, "facets": facets}
+	if unit != "" {
+		out["latestMintUnit"] = unit
+	}
+	return out, nil
 }
