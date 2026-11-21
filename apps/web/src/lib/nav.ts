@@ -17,9 +17,9 @@ export const PERSONAL_NAV = [
 
 const byHref = (href: string) => [...NAV, ...PERSONAL_NAV].find((item) => item.href === href)!;
 
-/** Burger menu order: Market, Collections, Activity (rendered between the two lists), Favorites, Protocol, Fee benefits. */
+/** Burger menu order: Market, Collections, Activity (rendered between the two lists), Favorites, Fee benefits, Protocol. */
 export const MENU_NAV_BEFORE_ACTIVITY = HEADER_NAV;
-export const MENU_NAV_AFTER_ACTIVITY = [byHref("/favorites"), byHref("/protocol"), byHref("/discounts")] as const;
+export const MENU_NAV_AFTER_ACTIVITY = [byHref("/favorites"), byHref("/discounts"), byHref("/protocol")] as const;
 
-/** Footer DOM order (also its visual order): Market, Collections, Favorites, Protocol, Fee benefits. */
+/** Footer DOM order (also its visual order): Market, Collections, Favorites, Fee benefits, Protocol. */
 export const FOOTER_NAV = [...MENU_NAV_BEFORE_ACTIVITY, ...MENU_NAV_AFTER_ACTIVITY] as const;

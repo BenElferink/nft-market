@@ -132,7 +132,7 @@ export function SiteHeader() {
             ))}
             <ActivityToggle
               returnFocusRef={menuRef}
-              className="inline-flex min-h-11 items-center gap-2 rounded-[var(--radius-control)] px-3 py-2 text-left text-sm hover:bg-card"
+              className="inline-flex min-h-11 items-center gap-2 rounded-[var(--radius-control)] px-3 py-2 text-left text-sm text-muted hover:bg-card hover:text-foreground"
               onClick={() => setOpen(false)}
             />
             {MENU_NAV_AFTER_ACTIVITY.map(item => <NavDrawerLink key={item.href}
