@@ -140,7 +140,7 @@ func (b *breaker) observe(name string, res upstreamResult, err error, cancelled 
 	case err == nil || err == errUpstreamNotFound:
 		b.record(name, false)
 	case cancelled:
-		slog.Warn("media upstream failure", "upstream", name, "class", "cancel", "state", b.state(), "kind", res.upstreamFailureKind, "status", res.upstreamStatus)
+		slog.Info("media upstream failure", "upstream", name, "class", "cancel", "state", b.state(), "kind", res.upstreamFailureKind, "status", res.upstreamStatus)
 	default:
 		class, counted := failureClass(name, res.upstreamFailureKind, res.upstreamStatus)
 		state := b.record(name, counted)
