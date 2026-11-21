@@ -31,9 +31,8 @@ the asset gallery) load from the API asset route, never from a provider URL:
 layout's `sizes`; activity rows use `thumb256`; the asset detail view uses
 `large`, and Open original links to `original`. Animated GIF previews come from
 the API. The variants are used only for image media with a unit. On the asset
-detail view, audio and video files with a unit load from the files route (see
-below) unless the file is the catalogue's top-level image field; HTML stays on its
-legacy path for now. Owner `/media/{id}` uploads, `data:` URIs, model and other
+detail view, HTML, audio and video files with a unit load from the files route (see
+below) unless the file is the catalogue's top-level image field. Owner `/media/{id}` uploads, `data:` URIs, model and other
 files, and anything without a unit keep their existing paths. Collection art derived
 from the latest mint is the one non-asset-view use of the variants (see below). Asset OG and Twitter
 metadata point at the absolute `thumb512` URL. Elements never set `crossorigin`
@@ -250,9 +249,12 @@ serve HTML documents (with their relative sub-resources), audio and video of a
 catalogued NFT from nftcdn's `/files/{i}/{path}` endpoint, signed server-side
 like the images. Signed URLs and the key never reach a response, header or log.
 A bare `/files/{k}` is the file itself (audio, video); `/files/{k}/` is the HTML
-directory form, whose relative links resolve under the same prefix. The storefront
-currently uses only the bare form for `<audio>`/`<video>`; HTML iframes stay on the
-legacy path (see above).
+directory form, whose relative links resolve under the same prefix (nftcdn documents
+the trailing slash as required for relative links in an IPFS directory). The
+storefront uses the bare form for `<audio>`/`<video>` and the directory form for the
+sandboxed HTML iframe (`sandbox="allow-scripts"`, `referrerPolicy="no-referrer"`).
+An iframe reports no load error, so a failed HTML document shows nftcdn's or the
+API's error text inside the frame; there is no legacy fallback for HTML.
 
 **Index mapping.** `{k}` is a position in the catalogue's `files` list; nftcdn's
 `{i}` is a position in the on-chain metadata `files` array. They differ, because

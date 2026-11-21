@@ -171,7 +171,7 @@ export function NftMedia({
   /**
    * The file's position in the catalogue's files list. Audio and video then load
    * through the API files route (falling back once to the legacy IPFS path on
-   * error); HTML keeps the legacy path.
+   * error); HTML loads the route's directory form so relative assets resolve.
    */
   file?: { unit: string; index: number };
 }) {
@@ -179,9 +179,11 @@ export function NftMedia({
   const src = mediaSrc(image, seed, kind);
   const mediaKind = classifyMedia(image || src, mime);
   const viaApi = file && isAssetUnit(file.unit) && Number.isInteger(file.index) && file.index >= 0 && file.index <= 255 ? file : undefined;
-  // Audio and video only: HTML iframes stay on the legacy path until relative-asset
-  // loading through the files route is verified on mainnet.
   const playableSrc = viaApi && (mediaKind === "audio" || mediaKind === "video") ? apiFileUrl(viaApi.unit, viaApi.index) : src;
+  // HTML uses the directory form (`files/{k}/`) so the document's relative links
+  // resolve under the same signed prefix. An iframe reports no load error, so
+  // there is no legacy fallback; the legacy path is used only without a file ref.
+  const documentSrc = viaApi && mediaKind === "html" ? apiFileUrl(viaApi.unit, viaApi.index, true) : src;
   const fallbackSrc = playableSrc !== src ? src : undefined;
   const object = fit === "contain" ? "object-contain" : "object-cover";
   const fill = `absolute inset-0 h-full w-full ${object}`;
@@ -228,7 +230,7 @@ export function NftMedia({
 
   if (mediaKind === "html") {
     if (controls) {
-      return <PendingIframe key={image || src} src={src} name={name} className={className} />;
+      return <PendingIframe key={documentSrc} src={documentSrc} name={name} className={className} />;
     }
     return (
       <div className={`absolute inset-0 ${className}`}>

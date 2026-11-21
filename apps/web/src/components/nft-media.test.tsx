@@ -285,11 +285,11 @@ describe("NftMedia asset route", () => {
     const file = { unit, index: 3 };
     const base = `https://api.aggro.pro/ipfs/asset/${unit}/files/3`;
 
-    it("keeps HTML on the legacy path, still sandboxed without referrer", () => {
+    it("loads HTML through the files route directory form, still sandboxed without referrer", () => {
       const image = "https://gateway.pinata.cloud/ipfs/Qm/index.html";
       const { container } = render(<NftMedia seed="u" name="Page" image={image} mime="text/html" file={file} controls />);
       const frame = container.querySelector("iframe");
-      expect(frame).toHaveAttribute("src", image);
+      expect(frame).toHaveAttribute("src", `https://api.aggro.pro/ipfs/asset/${file.unit}/files/${file.index}/`);
       expect(frame).toHaveAttribute("sandbox", "allow-scripts");
       expect(frame).toHaveAttribute("referrerPolicy", "no-referrer");
     });
