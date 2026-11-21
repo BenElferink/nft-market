@@ -26,6 +26,10 @@ const (
 	// ProtocolHeartbeatMax mirrors the console: a source worker whose process
 	// observation is older than this is not trusted to have a current head.
 	ProtocolHeartbeatMax = 45 * time.Second
+	// ProtocolTipFreshness mirrors the console's two minute node-head bound. A
+	// head observed longer ago is stale: the API withholds lag for it and the
+	// history never samples it.
+	ProtocolTipFreshness = 2 * time.Minute
 	protocolQueryTimeout = 30 * time.Second
 	maxJSSafeSlot        = 9007199254740991
 	// ProtocolHistoryInterval is the minimum spacing of history samples,
@@ -160,7 +164,9 @@ func MergeProtocolFacts(existing *ProtocolRollup, network string, tip *ProtocolR
 	row.CoveredSlot = covered
 	row.UpdatedAt = now.UTC()
 	var sampleTip *int64
-	if ValidProtocolTip(tip) && row.Tip != nil && row.Tip.Slot == tip.Slot && row.Tip.ObservedAt.Equal(tip.ObservedAt) {
+	// Only a head observed within ProtocolTipFreshness is sampled: a worker whose
+	// heartbeat continues while its head is frozen must not read as lag.
+	if age := now.Sub(tip.observedAtOrZero()); ValidProtocolTip(tip) && row.Tip != nil && row.Tip.Slot == tip.Slot && row.Tip.ObservedAt.Equal(tip.ObservedAt) && age >= 0 && age <= ProtocolTipFreshness {
 		slot := tip.Slot
 		sampleTip = &slot
 	}
@@ -168,17 +174,26 @@ func MergeProtocolFacts(existing *ProtocolRollup, network string, tip *ProtocolR
 	return row
 }
 
+func (t *ProtocolRollupTip) observedAtOrZero() time.Time {
+	if t == nil {
+		return time.Time{}
+	}
+	return t.ObservedAt
+}
+
 // appendProtocolHistory keeps the history bounded and ordered by At. A sample is
 // added only when none exists or the newest is at least ProtocolHistoryInterval
 // older than the new one, so a skewed clock (a sample at or before the newest)
-// can neither reorder nor duplicate. Samples older than ProtocolHistoryWindow
+// can neither reorder nor duplicate. Samples dated more than one interval after
+// the new one (a replica whose clock ran ahead) are dropped so they cannot block
+// appends forever. Samples older than ProtocolHistoryWindow
 // before the new sample are dropped, and at most ProtocolHistoryMaxSamples of
 // the newest remain.
 func appendProtocolHistory(history []ProtocolHistorySample, sample ProtocolHistorySample) []ProtocolHistorySample {
 	out := make([]ProtocolHistorySample, 0, len(history)+1)
 	cutoff := sample.At.Add(-ProtocolHistoryWindow)
 	for _, h := range history {
-		if h.At.IsZero() || h.At.Before(cutoff) || (len(out) > 0 && h.At.Before(out[len(out)-1].At)) {
+		if h.At.IsZero() || h.At.Before(cutoff) || h.At.After(sample.At.Add(ProtocolHistoryInterval)) || (len(out) > 0 && h.At.Before(out[len(out)-1].At)) {
 			continue
 		}
 		out = append(out, h)

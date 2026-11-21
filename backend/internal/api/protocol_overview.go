@@ -27,8 +27,6 @@ const (
 	// protocolWaitMargin is how long past protocolComputeTimeout a waiter keeps
 	// waiting for a computation that ignores its context before it gives up.
 	protocolWaitMargin = 500 * time.Millisecond
-	// protocolTipFreshness mirrors the console's two minute node-head bound.
-	protocolTipFreshness = 2 * time.Minute
 	// protocolTipFutureSkew tolerates small clock differences before an
 	// observation is treated as invalid.
 	protocolTipFutureSkew = 5 * time.Second
@@ -212,7 +210,7 @@ func deriveProtocolTip(obs *protocolTipObservation, covered *int64, now time.Tim
 	}
 	at := obs.ObservedAt.UTC().Format(time.RFC3339Nano)
 	tip.ObservedSlot, tip.ObservedAt = slotString(obs.Slot), &at
-	if now.Sub(obs.ObservedAt) > protocolTipFreshness {
+	if now.Sub(obs.ObservedAt) > store.ProtocolTipFreshness {
 		tip.Status = "stale"
 		return tip
 	}

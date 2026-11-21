@@ -73,7 +73,8 @@ Unknown is always `null`, never `0`.
   oldest first, at most 288 entries covering the last 24 hours; the rollup
   records one at most every 5 minutes. Slots are decimal strings or `null`
   (`stableTargetSlot` and `distanceSlots` derive per sample by the same rules
-  as the live fields and are `null` when their inputs were unknown), and it is
+  as the live fields; a sample whose head was older than two minutes has a
+  null `observedSlot`, so a stalled node never shows lag in the series), and it is
   `[]` when none was recorded yet. It never carries the block hash.
 - **venues.** `status` derives from the reviewed
   [market-profile registry](third-party-venues.md): `disabled` when the venue

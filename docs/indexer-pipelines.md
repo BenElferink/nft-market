@@ -36,10 +36,10 @@ Every 15 seconds it republishes the node head the chain-source worker already
 publishes (live `chain-source:<network>` lease, valid `chainTip`, heartbeat at
 most 45 s old) and the history cursor's covered slot; it opens no provider
 session. In the same locked write it appends a chain-tip history sample
-`{at, coveredSlot, tipSlot}` (slots null when unknown) to the row's optional
+`{at, coveredSlot, tipSlot}` (slots null when unknown; `tipSlot` is recorded only while the head was observed within 2 minutes, like the live `ok` status) to the row's optional
 `history` array when the newest sample is at least 5 minutes old or none
 exists; it keeps at most 288 samples, drops any older than 24 hours before the
-new sample, and never reorders or duplicates when a broker clock is skewed.
+new sample or more than 5 minutes after it (a fast broker clock), and never reorders or duplicates when a broker clock is skewed.
 Rows without `history` read as empty. Every writer takes a transaction advisory lock and merges, so an older
 observation never replaces a newer one. The per-venue listing and 1d/7d/30d
 sales aggregates are recomputed at most once every 10 minutes cluster-wide (a try-only

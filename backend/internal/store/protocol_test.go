@@ -346,3 +346,31 @@ func TestProtocolRollupHistoryPersistsAndLegacyRowsStillRead(t *testing.T) {
 		t.Fatalf("history after refresh: %+v %v", row.History, err)
 	}
 }
+
+func TestMergeProtocolFactsHistorySkipsStaleTipsAndPrunesFutureSamples(t *testing.T) {
+	base := time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)
+	covered := int64(7)
+	// A head observed over two minutes ago is stored but never sampled.
+	stale := &ProtocolRollupTip{Slot: 100, BlockHash: rollupHash, ObservedAt: base.Add(-ProtocolTipFreshness - time.Second)}
+	row := MergeProtocolFacts(nil, "mainnet", stale, &covered, base)
+	if row.Tip == nil || len(row.History) != 1 || row.History[0].TipSlot != nil || *row.History[0].CoveredSlot != 7 {
+		t.Fatalf("stale head sampled: %+v", row.History)
+	}
+	// Exactly at the bound is fresh; a head from the future is not sampled.
+	edge := &ProtocolRollupTip{Slot: 101, BlockHash: rollupHash, ObservedAt: base.Add(5*time.Minute - ProtocolTipFreshness)}
+	row = MergeProtocolFacts(&row, "mainnet", edge, &covered, base.Add(5*time.Minute))
+	if len(row.History) != 2 || row.History[1].TipSlot == nil || *row.History[1].TipSlot != 101 {
+		t.Fatalf("fresh head at the bound: %+v", row.History)
+	}
+	future := &ProtocolRollupTip{Slot: 102, BlockHash: rollupHash, ObservedAt: base.Add(11 * time.Minute)}
+	row = MergeProtocolFacts(&row, "mainnet", future, &covered, base.Add(10*time.Minute))
+	if len(row.History) != 3 || row.History[2].TipSlot != nil {
+		t.Fatalf("future head sampled: %+v", row.History)
+	}
+	// A sample from a clock running ahead is pruned instead of freezing appends.
+	ahead := ProtocolRollup{SchemaVersion: 1, Network: "mainnet", History: []ProtocolHistorySample{{At: base}, {At: base.Add(48 * time.Hour)}}}
+	got := MergeProtocolFacts(&ahead, "mainnet", nil, &covered, base.Add(10*time.Minute))
+	if len(got.History) != 2 || !got.History[0].At.Equal(base) || !got.History[1].At.Equal(base.Add(10*time.Minute)) {
+		t.Fatalf("future sample blocked history: %+v", got.History)
+	}
+}
