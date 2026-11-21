@@ -245,7 +245,9 @@ func TestStaleSourceCommitCannotOutliveReplacement(t *testing.T) {
 	if err = q.RecoverSourceClaims(store.WithWorkerLease(ctx, b)); err != nil {
 		t.Fatalf("replacement recovery: %v", err)
 	}
-	if err = <-commitErr; !errors.Is(err, store.ErrWorkerLeaseLost) {
+	// Recovery bumps the job token without waiting for the commit, so the final
+	// job update reports a lost claim; either error fences the stale commit.
+	if err = <-commitErr; !errors.Is(err, store.ErrWorkerLeaseLost) && !errors.Is(err, ErrLostClaim) {
 		t.Fatalf("stale commit: %v", err)
 	}
 	var effects int

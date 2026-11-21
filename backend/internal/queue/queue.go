@@ -136,6 +136,14 @@ func (q Queue) Fail(ctx context.Context, j *Job, cause error) error {
 	return nil
 }
 
+// Commit runs fn and completes the job in one transaction. The job row is not
+// locked while fn runs: a lock-free read only fails fast on an already lost
+// claim, so the 30 s claim heartbeat (Renew) never waits on a slow commit body.
+// The final UPDATE is the binding check; it takes the row lock and rechecks
+// token and deadline at clock_timestamp(), so a takeover that bumped the token
+// during fn makes it match no row and rolls back fn's writes. It runs before
+// lease.Assert to keep the lock order job row, then lease row (as in
+// RecoverSourceClaims). fn must not rely on holding the job row lock.
 func (q Queue) Commit(ctx context.Context, j *Job, fn func(pgx.Tx) error) error {
 	return q.DB.WithTx(ctx, func(tx pgx.Tx) error {
 		lease := store.WorkerLeaseFromContext(ctx)
@@ -149,7 +157,7 @@ func (q Queue) Commit(ctx context.Context, j *Job, fn func(pgx.Tx) error) error 
 			}
 		}
 		var live bool
-		e := tx.QueryRow(ctx, `SELECT claim_token=$2 AND locked_until>now() AND finished_at IS NULL FROM indexer_jobs WHERE id=$1::uuid FOR UPDATE`, j.ID, j.Token).Scan(&live)
+		e := tx.QueryRow(ctx, `SELECT claim_token=$2 AND locked_until>now() AND finished_at IS NULL FROM indexer_jobs WHERE id=$1::uuid`, j.ID, j.Token).Scan(&live)
 		if e != nil {
 			return e
 		}
