@@ -3,7 +3,6 @@ package indexer
 import (
 	"context"
 	"fmt"
-	"strings"
 	"testing"
 
 	"github.com/benelferink/nft-market/backend/internal/store"
@@ -58,7 +57,7 @@ func TestDatumMetadataDefersCollectionRefresh(t *testing.T) {
 	if err = e.DB.Pool.QueryRow(ctx, `SELECT logo,banner,COALESCE(body->>'latestMintImage',''),assets_complete,body->>'assetsComplete' FROM collections WHERE policy_id=$1`, p).Scan(&logo, &banner, &latest, &complete, &bodyComplete); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasSuffix(logo, "/ipfs/recovered") || banner != logo || latest != logo || !complete || bodyComplete != "true" {
+	if logo != "ipfs://recovered" || banner != logo || latest != logo || !complete || bodyComplete != "true" {
 		t.Fatal("artwork not exact in the metadata commit", logo, banner, latest, complete, bodyComplete)
 	}
 	var stale int64
