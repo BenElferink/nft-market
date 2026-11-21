@@ -16,6 +16,7 @@ import (
 
 const sourceLeaseTTL = time.Minute
 const sourceLeaseRenew = 10 * time.Second
+const sourceLeaseRenewAttemptTimeout = 10 * time.Second
 const workerDrainTimeout = 35 * time.Second
 
 var ErrWorkerDrainTimeout = errors.New("worker pipelines exceeded shutdown deadline")
@@ -171,6 +172,7 @@ func (e *Engine) sourceWorker(ctx context.Context, name string) error {
 	idle := idleBackoff{}
 	for ctx.Err() == nil {
 		acquireCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		acquiredAt := time.Now()
 		lease, err := e.DB.AcquireWorkerLease(acquireCtx, "chain-source:"+e.Provider.Config.Public.Network, e.ProcessID, sourceLeaseTTL)
 		timedOut := acquireCtx.Err() != nil && ctx.Err() == nil
 		cancel()
@@ -204,26 +206,7 @@ func (e *Engine) sourceWorker(ctx context.Context, name string) error {
 			return err
 		}
 		renewResult := make(chan error, 1)
-		go func() {
-			ticker := time.NewTicker(sourceLeaseRenew)
-			defer ticker.Stop()
-			for {
-				select {
-				case <-leaseCtx.Done():
-					renewResult <- nil
-					return
-				case <-ticker.C:
-					renewCtx, stop := context.WithTimeout(leaseCtx, 10*time.Second)
-					err := lease.Renew(renewCtx, sourceLeaseTTL)
-					stop()
-					if err != nil {
-						cancel()
-						renewResult <- err
-						return
-					}
-				}
-			}
-		}()
+		go func() { renewResult <- renewSourceLease(leaseCtx, cancel, lease, defaultLeaseRenewal, acquiredAt) }()
 		err = e.worker(leaseCtx, name)
 		cancel()
 		renewErr := <-renewResult
@@ -236,6 +219,90 @@ func (e *Engine) sourceWorker(ctx context.Context, name string) error {
 		return errors.Join(err, renewErr, releaseErr)
 	}
 	return nil
+}
+
+// leaseRenewer is the part of store.WorkerLease the renewal loop needs.
+type leaseRenewer interface {
+	Renew(ctx context.Context, ttl time.Duration) error
+}
+
+// leaseRenewal holds the renewal timing so tests can shrink it. The retry
+// budget is ttl-2*interval measured from the start of the last successful
+// renewal (the database sets the deadline at statement execution, no earlier
+// than that start). attemptTimeout must not exceed interval, so a final
+// attempt begun inside the budget ends before the lease deadline.
+type leaseRenewal struct {
+	ttl            time.Duration
+	interval       time.Duration
+	attemptTimeout time.Duration
+	backoff        time.Duration // first retry delay; doubles each attempt
+	now            func() time.Time
+}
+
+var defaultLeaseRenewal = leaseRenewal{
+	ttl:            sourceLeaseTTL,
+	interval:       sourceLeaseRenew,
+	attemptTimeout: sourceLeaseRenewAttemptTimeout,
+	backoff:        time.Second,
+	now:            time.Now,
+}
+
+// renewSourceLease renews every interval until ctx ends (returns nil) or the
+// lease is lost or unrenewable (cancels the pipelines via cancel and returns
+// the error).
+//
+// store.ErrWorkerLeaseLost (row missing, other owner, different fence or
+// expired deadline) is a definitive loss and cancels at once. Every other
+// error (attempt timeout, pool or network failure, 55P03) is transient: it is
+// retried with backoff, and nothing is cancelled until ttl-2*interval has
+// passed since the start of the last successful attempt (initially
+// acquiredAt, taken just before AcquireWorkerLease). Success resets the budget.
+// An invalid policy (attemptTimeout > interval, or no budget) is rejected.
+//
+// Safety: protected commits end in a locking Assert that rechecks owner, fence
+// and deadline against the database clock. Work that continues while renewal
+// is being retried therefore cannot commit after the lease is lost; the worst
+// case is wasted work.
+func renewSourceLease(ctx context.Context, cancel context.CancelFunc, l leaseRenewer, p leaseRenewal, acquiredAt time.Time) error {
+	budget := p.ttl - 2*p.interval
+	if p.attemptTimeout > p.interval || p.attemptTimeout <= 0 || p.interval <= 0 || budget <= 0 {
+		cancel()
+		return errors.New("invalid source lease renewal policy")
+	}
+	lastOK := acquiredAt
+	ticker := time.NewTicker(p.interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-ticker.C:
+		}
+		backoff := p.backoff
+		for attempt := 1; ; attempt++ {
+			started := p.now()
+			attemptCtx, stop := context.WithTimeout(ctx, p.attemptTimeout)
+			err := l.Renew(attemptCtx, p.ttl)
+			stop()
+			if err == nil {
+				lastOK = started
+				break
+			}
+			if ctx.Err() != nil {
+				return nil
+			}
+			remaining := budget - p.now().Sub(lastOK)
+			if errors.Is(err, store.ErrWorkerLeaseLost) || remaining <= 0 {
+				cancel()
+				return err
+			}
+			slog.Warn("chain source lease renewal failed; retrying", "attempt", attempt, "remaining_budget", remaining, "error", err)
+			if !pause(ctx, min(backoff, remaining)) {
+				return nil
+			}
+			backoff *= 2
+		}
+	}
 }
 
 // A quiet queue makes at most one claim every two seconds; fresh work resets

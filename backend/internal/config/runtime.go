@@ -33,7 +33,7 @@ func LoadForWorkload(command string) (Config, error) {
 	return c, err
 }
 
-// The broker observer may request a smaller fixed pool. Every pool remains
+// A workload may request a smaller fixed pool (the broker adds one reserved lease connection on top). Every pool remains
 // within its workload's reviewed allocation, including deployment overlap.
 func (c *Config) ConfigureRuntime(command string, poolOverride ...int32) error {
 	r := DatabaseRuntime{Platform: os.Getenv("RUNTIME_PLATFORM"), Workload: RuntimeWorkload(command), Mode: os.Getenv("DATABASE_CONNECTION_MODE"), StartupTimeout: 20 * time.Second, DrainTimeout: 35 * time.Second}

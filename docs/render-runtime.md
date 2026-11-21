@@ -19,11 +19,14 @@ or workspace billing, so syncing application services cannot replace the DB.
 | Role | Compute | SQL pool / login cap | Other authority |
 | --- | --- | --- | --- |
 | API | Starter | 2 / 4 | API mTLS identity; S3 media prefix read/write |
-| Broker | Standard | 4 / 10 | Broker mTLS identity; provider credentials/admission; S3 evidence prefix |
+| Broker | Standard | 4 + 1 reserved lease connection / 10 | Broker mTLS identity; provider credentials/admission; S3 evidence prefix |
 | Authorizer | Starter | 2 / 4 | Authorizer mTLS identity; exact AWS KMS key only |
 | Backup cron | Starter | 1 plus pg_dump 1 / 2 | Separate S3 backup prefix; read-only media/evidence version verification |
 
-Continuous login caps include two overlapping revisions. Never autoscale or
+Continuous login caps include two overlapping revisions; the broker uses 4 + 1
+reserved = 5 per revision, 10 over two, with zero headroom. Any extra broker-login
+session during an overlap is refused with 53300; raising that cap to 12 is a
+later operator option. Never autoscale or
 increase replicas without reviewing the shared connection budget. Use a 45-second
 Render shutdown allowance: the broker drains components within 35 seconds and
 request roles have bounded HTTP/SQL cleanup. Worker claims, leases, checkpoint

@@ -10,7 +10,11 @@ import (
 )
 
 type DB struct {
-	Pool      *pgxpool.Pool
+	Pool *pgxpool.Pool
+	// LeasePool is an optional single-connection pool reserved for source-lease
+	// renewal and release, so they never wait for a free Pool connection while
+	// pipeline transactions hold all of them. Nil means use Pool.
+	LeasePool *pgxpool.Pool
 	closeOnce sync.Once
 }
 type Querier interface {

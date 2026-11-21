@@ -8,9 +8,18 @@ only the broker owns provider credentials. See [private broker](private-chain-br
 
 ## Launch limits
 
-The broker workload pool is bounded to four connections. Two overlapping
-revisions therefore fit the login cap of ten. Runtime memory/process limits and
-native capacity acceptance are defined in [Render operations](render-runtime.md).
+The broker workload pool is bounded to four connections, plus one reserved
+connection (`DB.LeasePool`, a one-connection pool built from the same
+configuration) used only for source-lease renewal and release. Lease renewal
+therefore never waits for a free shared-pool connection when pipeline
+transactions hold all four. Two overlapping revisions use 2 x (4 + 1) = ten
+connections, exactly the broker login cap of ten. We accept zero headroom at a
+two-revision overlap: any extra broker-login session during an overlap is
+refused with 53300, and raising the cap to 12 is a later operator option. The
+lease connection sets `lock_timeout=5s` and `statement_timeout=8s` (below the
+10 s renewal attempt timeout) and `application_name=aggro:worker-lease`.
+Runtime memory/process limits and native capacity acceptance are defined in
+[Render operations](render-runtime.md).
 A Go soft memory limit is not a container memory limit.
 
 Each queue has one worker: chain discovery, policy, asset, market dispatch and
@@ -58,6 +67,21 @@ Every process receives a cryptographically random identity. Exactly one holds
 owns all discovery-queue work, including root cursor scheduling and historical
 metadata repair. Standby processes can still claim catalog and market jobs.
 
+Claim heartbeats (`Queue.Renew`) still use the shared pool. Their failures
+under a held `indexer_jobs` row lock are lock waits, which a reserved
+connection would not remove.
+
+A renewal that reports the lease gone, owned by another process, on a different
+fence or past its deadline (`ErrWorkerLeaseLost`) cancels both pipelines
+immediately. Any other renewal error (attempt timeout, pool or network failure,
+lock timeout) is retried with 1 s, 2 s, 4 s... backoff, and cancels only once 40
+seconds (TTL minus two renewal intervals) have passed since the start of the last
+successful renewal attempt (initially, just before lease acquisition); success
+resets that budget. The attempt timeout may not exceed the renewal interval. This is safe because every protected commit
+ends in a locking assertion of owner, fence and deadline, so work continued
+during retries cannot commit after the lease is lost; the worst case is wasted
+work.
+
 Every protected queue commit checks the source lease without locking before
 writing, then locks and rechecks owner, fence and deadline (database wall clock)
 as the final statement before commit. Renewal and takeover never wait on the
@@ -78,7 +102,7 @@ Alert on the `commit_ms` metric. Warn when p95 `commit_ms` exceeds 8000 ms for
 SIGTERM cancels both pipelines, stops new claims, interrupts network work and
 drains started engines before their resources close. Interrupted claims return
 without consuming a retry; already committed work remains committed. Startup,
-queue, lease-renewal or metrics-database failure cancels both pipelines. The
+queue, unrecoverable lease-renewal or metrics-database failure cancels both pipelines. The
 Render worker drain is bounded to 30 seconds within the broker supervisor's
 35-second bound; timeout is reported as a failure.
 A managed process restart opens the persisted checkpoint; it never installs an
