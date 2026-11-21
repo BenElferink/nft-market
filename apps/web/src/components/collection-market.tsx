@@ -9,6 +9,7 @@ import { publicAPI } from "@/lib/public-api";
 type Desk = Awaited<ReturnType<typeof publicAPI.collectionDesk>>;
 type Status = "loading" | "error" | "ready";
 const PAGE_SIZE = 50;
+const EMPTY_DESK = { collection: null, listings: [], offers: [], sales: [], latestMintImage: "", hasMore: false } as unknown as Desk;
 
 /** Header renders from the collection doc; the grid and activity each load, fail and retry on their own. */
 export function CollectionMarket({
@@ -27,21 +28,24 @@ export function CollectionMarket({
   useEffect(() => () => live.current?.abort(), []);
 
   const retryDesk = useCallback(async () => {
+    // Mirror the server loader: only Cardano has a desk; other chains are empty.
+    if (collection.chain !== "cardano") { setDesk(EMPTY_DESK); return; }
     live.current?.abort();
     const controller = (live.current = new AbortController());
     setDeskPending(true);
     try {
-      const next = await publicAPI.collectionDesk({ path: { chain: "cardano", policy: collection.policyId }, query: { view: "all", sort: "price", dir: "asc", limit: PAGE_SIZE }, signal: controller.signal });
+      const next = await publicAPI.collectionDesk({ path: { chain: collection.chain, policy: collection.policyId }, query: { view: "all", sort: "price", dir: "asc", limit: PAGE_SIZE }, signal: controller.signal });
       if (!controller.signal.aborted) setDesk(next);
     } catch { /* stays in the error state */ }
     if (!controller.signal.aborted) setDeskPending(false);
-  }, [collection.policyId]);
+  }, [collection.chain, collection.policyId]);
   const retryEvents = useCallback(async () => {
+    if (collection.chain !== "cardano") { setEvents([]); return; }
     setEventsPending(true);
     try { setEvents(await publicAPI.activity({ query: { policy: collection.policyId } })); }
     catch { /* stays in the error state */ }
     setEventsPending(false);
-  }, [collection.policyId]);
+  }, [collection.chain, collection.policyId]);
 
   const settled = initial !== undefined;
   const deskStatus: Status = desk ? "ready" : !settled || deskPending ? "loading" : "error";

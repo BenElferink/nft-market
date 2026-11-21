@@ -49,6 +49,22 @@ describe("CollectionMarket", () => {
     expect(screen.queryByTestId("assets-loading")).not.toBeInTheDocument();
   });
 
+  it("retries with the collection's chain and skips the Cardano desk for other chains", async () => {
+    const spy = vi.spyOn(publicAPI, "collectionDesk").mockResolvedValue(desk as never);
+    mount({ collection, initial: {} });
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(spy).toHaveBeenCalled());
+    expect(spy.mock.calls[0]?.[0]?.path).toEqual({ chain: collection.chain, policy });
+    cleanup();
+    spy.mockClear();
+    mount({ collection: { ...collection, chain: "other" as never }, initial: {} });
+    spy.mockClear();
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    // Retry itself must not hit the Cardano desk; it resolves to the empty path.
+    await waitFor(() => expect(screen.queryByTestId("assets-error")).not.toBeInTheDocument());
+    expect(spy.mock.calls.filter(([input]) => input.query?.view === "all")).toEqual([]);
+  });
+
   it("stays in the error state when Retry fails again", async () => {
     vi.spyOn(publicAPI, "collectionDesk").mockRejectedValue(new Error("503"));
     mount({ collection, initial: {} });
