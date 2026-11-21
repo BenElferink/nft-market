@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 func TestWorkerLeaseExclusivityAndReplacement(t *testing.T) {
@@ -138,5 +139,46 @@ func TestWorkerLeaseAcquireBehindLockReportsHeld(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestWorkerLeaseRenewSurvivesSharedPoolSaturation(t *testing.T) {
+	db, _ := integrationDB(t)
+	ctx := context.Background()
+	lease, err := db.AcquireWorkerLease(ctx, "chain-source:mainnet", "owner", time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := db.Pool.Config()
+	cfg.MaxConns, cfg.MinConns = 1, 0
+	reserved, err := pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reserved.Close()
+	// Hold every free shared-pool connection (the fixture may pin one).
+	for {
+		bctx, cancel := context.WithTimeout(ctx, 200*time.Millisecond)
+		tx, err := db.Pool.Begin(bctx)
+		cancel()
+		if err != nil {
+			break
+		}
+		defer tx.Rollback(ctx)
+	}
+	if db.Pool.Stat().IdleConns() != 0 || db.Pool.Stat().TotalConns() != db.Pool.Config().MaxConns {
+		t.Fatalf("shared pool not saturated: %+v", db.Pool.Stat())
+	}
+	renew := func(d time.Duration) error {
+		rctx, cancel := context.WithTimeout(ctx, d)
+		defer cancel()
+		return lease.Renew(rctx, time.Minute)
+	}
+	if err := renew(300 * time.Millisecond); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("without a reserved connection renewal should starve: %v", err)
+	}
+	db.LeasePool = reserved
+	if err := renew(2 * time.Second); err != nil {
+		t.Fatalf("renewal starved despite the reserved connection: %v", err)
 	}
 }

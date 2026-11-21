@@ -153,10 +153,39 @@ func startPool(ctx context.Context, c config.Config, pc *pgxpool.Config, verify 
 		db.Close()
 		return nil, errors.New("database startup or workload admission unavailable")
 	}
+	if c.Runtime.Workload == "worker" {
+		// One extra connection, outside the shared pool, for lease renewal. The
+		// broker login cap (10) covers two overlapping revisions of 4+1.
+		lc := pc.Copy()
+		lc.MaxConns, lc.MinConns = 1, 1
+		// Server-side bounds below the 10s renewal attempt timeout: a slow
+		// statement fails on its own instead of killing the only connection.
+		params := map[string]string{}
+		for k, v := range lc.ConnConfig.RuntimeParams {
+			params[k] = v
+		}
+		params["application_name"] = "aggro:worker-lease"
+		params["lock_timeout"] = "5s"
+		params["statement_timeout"] = "8s"
+		lc.ConnConfig.RuntimeParams = params
+		lease, err := pgxpool.NewWithConfig(ctx, lc)
+		if err != nil {
+			db.Close()
+			return nil, errors.New("database lease pool is unavailable")
+		}
+		db.LeasePool = lease
+		if err = lease.Ping(ctx); err != nil {
+			db.Close()
+			return nil, errors.New("database lease connection unavailable")
+		}
+	}
 	return db, nil
 }
 func (db *DB) Close() {
 	db.closeOnce.Do(func() {
+		if db.LeasePool != nil {
+			db.LeasePool.Close()
+		}
 		if db.Pool != nil {
 			db.Pool.Close()
 		}

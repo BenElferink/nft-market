@@ -20,7 +20,7 @@ type LoginSpec struct {
 }
 
 // LoginForGroup is the fixed native role allocation. Limits admit two revisions:
-// two connections per request service, broker four plus a separate observer one,
+// two connections per request service, broker four plus one reserved source-lease renewal connection,
 // and one backup connection. The combined limit is 20, not a capacity claim.
 func LoginForGroup(group string) (LoginSpec, error) {
 	limits := map[string]int{"aggro_render_api": 4, "aggro_render_broker": 10, "aggro_render_authorizer": 4, "aggro_render_backup": 2}

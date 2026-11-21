@@ -6,8 +6,10 @@ import (
 	"strconv"
 )
 
-// WorkerDatabasePoolLimit reserves one shared pool for both engines, lease
-// renewal and metrics. Growing replicas must not multiply a per-engine pool.
+// WorkerDatabasePoolLimit reserves one shared pool for both engines and
+// metrics. Source-lease renewal uses one further reserved connection outside
+// this limit (store.DB.LeasePool), so a revision holds this limit plus one.
+// Growing replicas must not multiply a per-engine pool.
 func WorkerDatabasePoolLimit() (int32, error) {
 	raw := os.Getenv("WORKER_DATABASE_MAX_CONNECTIONS")
 	if raw == "" {

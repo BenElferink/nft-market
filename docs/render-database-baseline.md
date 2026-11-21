@@ -213,7 +213,7 @@ skipped and runtime logins cannot create them.
 | `aggro_render_backup` | Whole-database SELECT, including private state required for recovery; writes only backup receipts and retained object-version references. No operational mutation or signing authority. |
 
 Login caps are API 4, broker 10, authorizer 4 and backup 2. These
-include two deployment revisions (broker main pool 4 per revision).
+include two deployment revisions (broker main pool 4 plus 1 reserved source-lease connection per revision, so 10 with no headroom).
 The backup runs one snapshot SQL session plus one pg_dump connection. Provisioning
 requires at least 26 usable server connections: 20 runtime slots plus 6 operator
 slots, after PostgreSQL's reserved slots.

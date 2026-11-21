@@ -7,6 +7,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // IsLockTimeout reports PostgreSQL lock_not_available (55P03), raised when a
@@ -47,11 +48,20 @@ func (db *DB) AcquireWorkerLease(ctx context.Context, name, owner string, ttl ti
 	return l, err
 }
 
+// leasePool prefers the reserved connection: renewal must not queue behind
+// pipeline transactions that hold every shared-pool connection.
+func (l *WorkerLease) leasePool() *pgxpool.Pool {
+	if l.DB.LeasePool != nil {
+		return l.DB.LeasePool
+	}
+	return l.DB.Pool
+}
+
 func (l *WorkerLease) Renew(ctx context.Context, ttl time.Duration) error {
 	if ttl <= 0 || ttl > 2*time.Minute {
 		return errors.New("invalid worker lease duration")
 	}
-	tag, err := l.DB.Pool.Exec(ctx, `UPDATE worker_leases SET lease_until=clock_timestamp()+make_interval(secs=>$4) WHERE name=$1 AND owner=$2 AND fence=$3 AND lease_until>clock_timestamp()`, l.Name, l.Owner, l.Token, ttl.Seconds())
+	tag, err := l.leasePool().Exec(ctx, `UPDATE worker_leases SET lease_until=clock_timestamp()+make_interval(secs=>$4) WHERE name=$1 AND owner=$2 AND fence=$3 AND lease_until>clock_timestamp()`, l.Name, l.Owner, l.Token, ttl.Seconds())
 	if err == nil && tag.RowsAffected() != 1 {
 		return ErrWorkerLeaseLost
 	}
@@ -59,7 +69,12 @@ func (l *WorkerLease) Renew(ctx context.Context, ttl time.Duration) error {
 }
 
 func (l *WorkerLease) Release(ctx context.Context) error {
-	tag, err := l.DB.Pool.Exec(ctx, `UPDATE worker_leases SET lease_until=clock_timestamp() WHERE name=$1 AND owner=$2 AND fence=$3`, l.Name, l.Owner, l.Token)
+	const q = `UPDATE worker_leases SET lease_until=clock_timestamp() WHERE name=$1 AND owner=$2 AND fence=$3`
+	tag, err := l.leasePool().Exec(ctx, q, l.Name, l.Owner, l.Token)
+	if err != nil && l.DB.LeasePool != nil && !errors.Is(err, ErrWorkerLeaseLost) && ctx.Err() == nil {
+		// The reserved connection failed; try once on the shared pool.
+		tag, err = l.DB.Pool.Exec(ctx, q, l.Name, l.Owner, l.Token)
+	}
 	if err == nil && tag.RowsAffected() != 1 {
 		return ErrWorkerLeaseLost
 	}
