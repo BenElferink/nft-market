@@ -14,7 +14,7 @@ import (
 func (e *Engine) persistHistoryBlock(ctx context.Context, tx pgx.Tx, block Block) error {
 	return e.persistHistoryBlockDeferred(ctx, tx, block, nil)
 }
-func (e *Engine) persistHistoryBlockDeferred(ctx context.Context, tx pgx.Tx, block Block, policies map[string]bool) error {
+func (e *Engine) persistHistoryBlockDeferred(ctx context.Context, tx pgx.Tx, block Block, policies map[string]*policyMediaState) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}

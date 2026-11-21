@@ -816,9 +816,9 @@ func (e *Engine) discover(ctx context.Context, j *queue.Job) (resultErr error) {
 		if current != databaseHeight && (e.historyEnabled() || len(blocks) > 0) {
 			return errors.New("chain checkpoint changed during pull")
 		}
-		var historyPolicies map[string]bool
+		var historyPolicies map[string]*policyMediaState
 		if e.historyEnabled() && len(blocks) > 1 {
-			historyPolicies = map[string]bool{}
+			historyPolicies = map[string]*policyMediaState{}
 		}
 		for blockIndex, b := range blocks {
 			if e.historyEnabled() {
@@ -881,6 +881,7 @@ func (e *Engine) discover(ctx context.Context, j *queue.Job) (resultErr error) {
 		if err := e.refreshHistoryCollections(ctx, tx, historyPolicies); err != nil {
 			return err
 		}
+		tr.mediaQueries = countMediaQueries(historyPolicies)
 		if e.historyEnabled() && atTip {
 			if _, err := tx.Exec(ctx, `UPDATE chain_history_cursor SET covered_slot=GREATEST(covered_slot,$1) WHERE chain='cardano'`, stableThrough); err != nil {
 				return err

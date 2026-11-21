@@ -129,10 +129,18 @@ the pull bounds, provider concurrency, queue leases or atomic cursor fences.
 
 Multi-block discovery commits collect changed policies and recompute collection
 totals once per policy after the final block, inside the same fenced transaction.
-Ledger persistence, asset projection and completeness invalidation still follow
-every block in order. Collection row locks and per-block artwork selection retain
-automatic artwork even if its asset burns later in that commit, without replacing
-owner-selected or uploaded media. Single-block pulls retain the original SQL path.
+Ledger persistence and asset projection still follow every block in order.
+Collection row locks and the latest-mint artwork statement (which also sets
+`assets_complete=false`) run on the first touch of a policy in each pull. A later
+block is additive for a policy when every changed unit is a newly inserted,
+non-reference (`000643b0`), non-`/media/` asset row; additive blocks skip the
+statement because the candidate set only grows. A policy with skipped blocks is
+pending and is evaluated before any non-additive block (update, burn, reference
+change or `/media/` image) mutates assets, so artwork is retained even if its
+asset burns later in that commit. The final `RefreshLockedCollection` recomputes
+the same media expression, so the end state equals per-block commits and
+owner-selected or uploaded media is never replaced. Single-block pulls retain
+the original SQL path.
 
 The market indexer keeps its existing concurrency, leases, bounded created/spent
 windows, durable child completion, venue decoders, settlement checks and atomic
@@ -366,7 +374,10 @@ Ogmios logs both), `stop_reason`, `blocks`, `bytes`, `minted_units`,
 `from_height`/`from_slot`, `to_height`/`to_slot`, and millisecond durations
 `open_ms` (checkpoint proof plus process/session setup), `stream_ms`,
 `stability_ms` (native only), `decode_ms`, `commit_ms`, `ack_ms` and
-`total_ms`. Stop reasons: `unit_bound` (48 minted units on Ogmios, 250 on native), `byte_bound`,
+`total_ms`, plus `media_queries`, the number of latest-mint artwork statements
+the multi-block commit ran. It counts only those evaluations: single-block pulls
+report 0 even though `RefreshCollection` runs the media expression, and the
+final aggregate is not counted. Stop reasons: `unit_bound` (48 minted units on Ogmios, 250 on native), `byte_bound`,
 `block_bound` (5000), `response_bound` (10000), `stream_budget` (the 6 s native
 or 90 s Ogmios time budget), `tip` (stable-tip cutoff), `provider_yield`
 (source ended after buffering blocks), `yield` (no new block; logged at

@@ -193,7 +193,7 @@ func (e *Engine) historyPoint(ctx context.Context) (provider.Point, error) {
 // reduceHistoryBlock applies an already decoded ordered block. Only retained
 // dependencies are resolved under the transaction locks; provider and codec work
 // has finished before the queue fence is acquired.
-func (e *Engine) reduceHistoryBlock(ctx context.Context, tx pgx.Tx, plan decodedHistoryBlock, refreshPolicies map[string]bool) error {
+func (e *Engine) reduceHistoryBlock(ctx context.Context, tx pgx.Tx, plan decodedHistoryBlock, refreshPolicies map[string]*policyMediaState) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -388,20 +388,39 @@ func (e *Engine) reduceHistoryBlock(ctx context.Context, tx pgx.Tx, plan decoded
 		units = append(units, unit)
 	}
 	sort.Strings(units)
-	policies := map[string]bool{}
+	projectUnits := make([]string, 0, len(units))
 	for _, unit := range units {
-		if err := e.projectHistoryAsset(ctx, tx, unit); err != nil {
-			return err
-		}
-		policies[unit[:56]] = true
+		projectUnits = append(projectUnits, unit)
 		if referenceUnit(unit) {
 			suffix := unit[64:]
 			for _, label := range []string{"000de140", "0014df10", "001bc280"} {
-				if err := e.projectHistoryAsset(ctx, tx, unit[:56]+label+suffix); err != nil {
-					return err
-				}
+				projectUnits = append(projectUnits, unit[:56]+label+suffix)
 			}
 		}
+	}
+	// Policies whose latest-mint media was skipped earlier in this pull are
+	// brought up to date before a block that could change the answer mutates
+	// assets. The policy row is already locked, so the pre-check is race-free.
+	if refreshPolicies != nil {
+		if err := e.flushPendingMedia(ctx, tx, refreshPolicies, projectUnits); err != nil {
+			return err
+		}
+	}
+	policies := map[string]bool{}
+	additive := map[string]bool{}
+	for _, unit := range projectUnits {
+		result, err := e.projectHistoryAssetResult(ctx, tx, unit)
+		if err != nil {
+			return err
+		}
+		policy := unit[:56]
+		if _, seen := additive[policy]; !seen {
+			additive[policy] = true
+		}
+		if !result.additive(unit) {
+			additive[policy] = false
+		}
+		policies[policy] = true
 	}
 	ids := []string{}
 	for policy := range policies {
@@ -420,7 +439,8 @@ func (e *Engine) reduceHistoryBlock(ctx context.Context, tx pgx.Tx, plan decoded
 		}
 		// Reference-only changes may precede any retained mint for this policy.
 		// Ensure the row once per pull before relying on its transaction lock.
-		if !refreshPolicies[policy] {
+		state := refreshPolicies[policy]
+		if state == nil {
 			if err := store.EnsureCollection(ctx, tx, policy); err != nil {
 				return err
 			}
@@ -429,9 +449,47 @@ func (e *Engine) reduceHistoryBlock(ctx context.Context, tx pgx.Tx, plan decoded
 			if _, err := tx.Exec(ctx, `SELECT policy_id FROM collections WHERE chain='cardano' AND policy_id=$1 FOR UPDATE`, policy); err != nil {
 				return err
 			}
+			state = &policyMediaState{}
+			refreshPolicies[policy] = state
 		}
+		// Across blocks that only add new, non-/media/ rows the candidate set
+		// only grows, so the latest-mint choice composes: evaluating once after
+		// the last such block gives the per-block result. The first evaluation
+		// still runs so a /media/ artwork frozen by it is observed exactly; the
+		// final RefreshLockedCollection applies the same media expression.
+		if state.evaluated && additive[policy] {
+			state.pending = true
+			continue
+		}
+		if err := refreshPolicyMedia(ctx, tx, policy, state); err != nil {
+			return err
+		}
+	}
+	return nil
+}
 
-		if _, err := tx.Exec(ctx, `WITH mint AS (
+// policyMediaState tracks one policy's latest-mint media across a multi-block pull.
+type policyMediaState struct {
+	evaluated    bool // an evaluation ran, so the policy row is locked and media is exact as of then
+	pending      bool // additive blocks since the last evaluation were skipped
+	mediaQueries int  // executions of the media statement, for tracing and tests
+}
+
+func countMediaQueries(policies map[string]*policyMediaState) int {
+	total := 0
+	for _, state := range policies {
+		total += state.mediaQueries
+	}
+	return total
+}
+
+// refreshPolicyMedia applies the latest-mint artwork rule to the locked policy row.
+// RefreshCollection retains the previous image when all imaged assets
+// disappear. That per-block fallback is preserved without repeating totals.
+func refreshPolicyMedia(ctx context.Context, tx pgx.Tx, policy string, state *policyMediaState) error {
+	state.mediaQueries++
+	state.evaluated, state.pending = true, false
+	_, err := tx.Exec(ctx, `WITH mint AS (
  SELECT image FROM assets WHERE chain='cardano' AND policy_id=$1 AND left(lower(asset_name),8)<>'000643b0' AND image<>''
  ORDER BY created_at_slot DESC NULLS LAST,fetched_at DESC,asset_name DESC LIMIT 1
 ), media AS (
@@ -441,17 +499,91 @@ func (e *Engine) reduceHistoryBlock(ctx context.Context, tx pgx.Tx, plan decoded
 )
 UPDATE collections SET assets_complete=false,logo=media.logo,banner=media.banner,
  body=body||jsonb_build_object('assetsComplete',false,'logo',media.logo,'banner',media.banner)
-FROM media WHERE chain='cardano' AND policy_id=$1`, policy); err != nil {
+FROM media WHERE chain='cardano' AND policy_id=$1`, policy)
+	return err
+}
+
+// flushPendingMedia evaluates pending policies that this block would change in
+// a non-additive way, observing the state after the previous block.
+func (e *Engine) flushPendingMedia(ctx context.Context, tx pgx.Tx, states map[string]*policyMediaState, units []string) error {
+	byPolicy := map[string][]string{}
+	for _, unit := range units {
+		if state := states[unit[:56]]; state != nil && state.pending {
+			byPolicy[unit[:56]] = append(byPolicy[unit[:56]], unit)
+		}
+	}
+	if len(byPolicy) == 0 {
+		return nil
+	}
+	all := []string{}
+	for _, list := range byPolicy {
+		all = append(all, list...)
+	}
+	existing := map[string]bool{}
+	rows, err := tx.Query(ctx, `SELECT unit FROM assets WHERE chain='cardano' AND unit=ANY($1)`, all)
+	if err != nil {
+		return err
+	}
+	for rows.Next() {
+		var unit string
+		if err = rows.Scan(&unit); err != nil {
+			rows.Close()
 			return err
 		}
-		// RefreshCollection retains the previous image when all imaged assets
-		// disappear. Preserve that per-block fallback without repeating totals.
-		refreshPolicies[policy] = true
+		existing[unit] = true
+	}
+	rows.Close()
+	if err = rows.Err(); err != nil {
+		return err
+	}
+	policies := make([]string, 0, len(byPolicy))
+	for policy := range byPolicy {
+		policies = append(policies, policy)
+	}
+	sort.Strings(policies)
+	for _, policy := range policies {
+		additive := true
+		for _, unit := range byPolicy[policy] {
+			if referenceUnit(unit) || existing[unit] {
+				additive = false
+				break
+			}
+			metadata, err := e.historyAssetDocument(ctx, tx, unit)
+			if err != nil {
+				return err
+			}
+			if metadata == nil || store.String(metadata, "quantity") == "0" || mediaImage(metadata) {
+				additive = false
+				break
+			}
+		}
+		if !additive {
+			if err = refreshPolicyMedia(ctx, tx, policy, states[policy]); err != nil {
+				return err
+			}
+		}
 	}
 	return nil
 }
 
-func (e *Engine) refreshHistoryCollections(ctx context.Context, tx pgx.Tx, policies map[string]bool) error {
+func mediaImage(metadata store.Document) bool {
+	image, _ := metadata["image"].(string)
+	return strings.Contains(image, "/media/")
+}
+
+// assetProjection reports what one projectHistoryAsset call did to assets.
+type assetProjection struct{ inserted, media bool }
+
+// additive reports whether the write can only add a non-/media/ candidate for
+// the latest-mint artwork choice.
+func (a assetProjection) additive(unit string) bool {
+	return a.inserted && !a.media && !referenceUnit(unit)
+}
+
+// refreshHistoryCollections aggregates each policy once after its final visible
+// state. RefreshLockedCollection recomputes the same latest-mint artwork as
+// refreshPolicyMedia, so a policy with skipped additive blocks needs no extra pass.
+func (e *Engine) refreshHistoryCollections(ctx context.Context, tx pgx.Tx, policies map[string]*policyMediaState) error {
 	ids := make([]string, 0, len(policies))
 	for policy := range policies {
 		ids = append(ids, policy)
@@ -543,31 +675,39 @@ func (e *Engine) historyAssetDocument(ctx context.Context, q store.Querier, unit
 }
 
 func (e *Engine) projectHistoryAsset(ctx context.Context, q store.Querier, unit string) error {
+	_, err := e.projectHistoryAssetResult(ctx, q, unit)
+	return err
+}
+
+func (e *Engine) projectHistoryAssetResult(ctx context.Context, q store.Querier, unit string) (assetProjection, error) {
+	var result assetProjection
 	metadata, err := e.historyAssetDocument(ctx, q, unit)
 	if err != nil {
-		return err
+		return result, err
 	}
 	if metadata == nil {
 		// A missing ledger row is not a proof of zero supply.
 		var burned bool
 		if err = q.QueryRow(ctx, `SELECT EXISTS(SELECT FROM chain_history_assets WHERE unit=$1 AND quantity=0)`, unit).Scan(&burned); err != nil {
-			return err
+			return result, err
 		}
 		if !burned {
-			return nil
+			return result, nil
 		}
 		if _, err = q.Exec(ctx, `DELETE FROM assets WHERE chain='cardano' AND unit=$1`, unit); err != nil {
-			return err
+			return result, err
 		}
-		return e.resolveHistoryAssetFailure(ctx, q, unit)
+		return result, e.resolveHistoryAssetFailure(ctx, q, unit)
 	}
-	if err = store.UpsertAsset(ctx, q, metadata); err != nil {
-		return err
+	result.inserted, err = store.UpsertAssetInserted(ctx, q, metadata)
+	if err != nil {
+		return result, err
 	}
+	result.media = mediaImage(metadata)
 	if metadata["complete"] == true {
-		return e.resolveHistoryAssetFailure(ctx, q, unit)
+		return result, e.resolveHistoryAssetFailure(ctx, q, unit)
 	}
-	return nil
+	return result, nil
 }
 
 func (e *Engine) historyCursor(ctx context.Context) (height, slot int64, hash string, err error) {

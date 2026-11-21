@@ -54,12 +54,12 @@ func (e *Engine) repairDatumMetadata(ctx context.Context, j *queue.Job, w Work) 
 		if err != nil {
 			return err
 		}
-		policies := map[string]bool{}
+		policies := map[string]*policyMediaState{}
 		if live {
 			ordered := []string{}
 			for _, unit := range units {
-				if referenceUnit(unit) && !policies[unit[:56]] {
-					policies[unit[:56]] = true
+				if referenceUnit(unit) && policies[unit[:56]] == nil {
+					policies[unit[:56]] = &policyMediaState{}
 					ordered = append(ordered, unit[:56])
 				}
 			}

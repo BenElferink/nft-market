@@ -33,7 +33,7 @@ func TestStableLoyaltySeesUnretainedTransactionsAndRejectsPhaseTwoFailures(t *te
 					if !deferred {
 						return e.persistHistoryBlock(ctx, tx, block)
 					}
-					policies := map[string]bool{}
+					policies := map[string]*policyMediaState{}
 					if err := e.persistHistoryBlockDeferred(ctx, tx, block, policies); err != nil {
 						return err
 					}
@@ -97,7 +97,7 @@ func TestCanceledDeferredHistoryDoesNotObserveStable(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	// A canceled block must return before touching the database or provider.
-	if err := (&Engine{}).persistHistoryBlockDeferred(ctx, nil, Block{}, map[string]bool{}); !errors.Is(err, context.Canceled) {
+	if err := (&Engine{}).persistHistoryBlockDeferred(ctx, nil, Block{}, map[string]*policyMediaState{}); !errors.Is(err, context.Canceled) {
 		t.Fatal("canceled history touched stable accounting", err)
 	}
 }
