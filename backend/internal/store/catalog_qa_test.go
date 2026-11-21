@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -218,6 +219,29 @@ func TestCollectionCommonWordsAreConservative(t *testing.T) {
 		{"星空 赤", "星空 青", ""},
 		{"星空の猫 赤", "星空の猫 青", "星空の猫"},
 		{"", "Berry Alba", ""},
+		{"ChilledKong", "ChilledKong8888", "ChilledKong"},
+		{"Ada Realm Plot x:-1 y:5", "Ada Realm Plot x:9 y:-1", "Ada Realm Plot"},
+		{"HOSKY C(ash Grab)NFT 1", "HOSKY C(ash Grab)NFT 99", "HOSKY C(ash Grab)NFT"},
+		{"HOSKY C(ash Grab)NFT 2282", "HOSKY C(ash Grab)NFT 2999", "HOSKY C(ash Grab)NFT"},
+		{"Kong1", "Kong9", "Kong"},
+		{"Kong", "Kongz 1", ""},
+		{"Berry 1", "Berry_9", ""},
+		{"Plot x:1", "Plot x:9", "Plot"},
+		{"Plot x:10", "Plot x:19", "Plot"},
+		{"Area51 Alien", "Area51 Base", "Area51"},
+		{"D20", "D6", ""},
+		{"Kong 1", "Promo", ""},
+		{"Kong1", "Kong19", "Kong"},
+		{"Area51", "Area519", "Area"},
+		{"Tile row:1", "Tile row:9", "Tile"},
+		{"Tile #1", "Tile #9", "Tile"},
+		{"Web3Kitty", "Web3Kitty 12", ""},
+		{"Area51", "Area51 Base", ""},
+		{"Area51 Alien", "Area51Base", ""},
+		{"CryptoD20 Red", "CryptoD20Blue", ""},
+		{"Part I: Co", "Part I: Zeta", "Part I"},
+		{"Gen 2: Co", "Gen 2: Zeta", "Gen 2"},
+		{"Cat Is: 1", "Cat Is: 9", "Cat Is"},
 	} {
 		if got := commonCollectionStem(row.first, row.last); got != row.want {
 			t.Errorf("commonCollectionStem(%q,%q)=%q want %q", row.first, row.last, got, row.want)
@@ -256,4 +280,51 @@ func TestCollectionSharedWordsRefreshNewAssetsBurnsAndOwnerTitle(t *testing.T) {
 	}
 	catalogAsset(t, db, p, "07", "1", "Unrelated", "", 4492807)
 	check("Chosen title")
+}
+
+// NFT-440: names reported on aggro.pro, end to end through UpsertAsset
+// (AssetStem) and the collection refresh.
+func TestCollectionTitlesForReportedCollections(t *testing.T) {
+	db := catalogDB(t)
+	ctx := context.Background()
+	for _, row := range []struct {
+		policy string
+		names  []string
+		want   string
+	}{
+		{"c56d4cceb8a8550534968e1bf165137ca41e908d2d780cc1402079bd", []string{"ChilledKong", "ChilledKong1000", "ChilledKong8888", "ChilledKong2"}, "ChilledKong"},
+		{"b5240b3ae40bca2cc56b0fdfd7553724ccd18c56a98937d6b6f76265", []string{"Ada Realm Plot x:-27 y:75", "Ada Realm Plot x:9 y:-1", "Ada Realm Plot x:-1 y:5"}, "Ada Realm Plot"},
+		{"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1", []string{"HOSKY C(ash Grab)NFT 2282", "HOSKY C(ash Grab)NFT 17", "HOSKY C(ash Grab)NFT 9031"}, "HOSKY C(ash Grab)NFT"},
+		{"a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2", []string{"Lonely Piece"}, "Lonely Piece"},
+		{"a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3", []string{"Kong 1", "Promo"}, "Policy a3a3a3a3"},
+	} {
+		for i, name := range row.names {
+			catalogAsset(t, db, row.policy, fmt.Sprintf("%02x", i+1), "1", name, "", int64(4492800+i))
+		}
+		// A CIP-68 reference token never takes part in the title.
+		catalogAsset(t, db, row.policy, "000643b0ff", "1", "Reference unrelated", "", 4492900)
+		refresh(t, db, row.policy)
+		doc, err := db.Collection(ctx, row.policy)
+		if err != nil || String(doc, "title") != row.want {
+			t.Errorf("%s title=%q want %q (%v)", row.policy[:8], String(doc, "title"), row.want, err)
+		}
+	}
+}
+
+func TestDeriveCollectionTitleMatchesRefreshRules(t *testing.T) {
+	p := "c56d4cceb8a8550534968e1bf165137ca41e908d2d780cc1402079bd"
+	for _, row := range []struct {
+		stems      int
+		stem, a, b string
+		want       string
+	}{
+		{1, "Solo", "Solo", "Solo", "Solo"},
+		{2, "Kong", "ChilledKong", "ChilledKong8888", "ChilledKong"},
+		{2, "", "Kong 1", "Promo", "Policy c56d4cce"},
+		{0, "", "", "", "Policy c56d4cce"},
+	} {
+		if got := DeriveCollectionTitle(p, row.stems, row.stem, row.a, row.b); got != row.want {
+			t.Errorf("DeriveCollectionTitle(%d,%q,%q,%q)=%q want %q", row.stems, row.stem, row.a, row.b, got, row.want)
+		}
+	}
 }

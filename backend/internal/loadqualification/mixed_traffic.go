@@ -79,7 +79,7 @@ type mixedCollectionWire struct {
 
 func collectionMatches(raw json.RawMessage, policy string) bool {
 	var c mixedCollectionWire
-	return json.Unmarshal(raw, &c) == nil && c.Policy == policy && c.Chain == "cardano" && c.Title == "Policy 00000000" && c.Count != nil && *c.Count == 64 && c.Assets != nil && *c.Assets == 64 && c.Floor == mixedPrice && c.Volume == mixedVolume
+	return json.Unmarshal(raw, &c) == nil && c.Policy == policy && c.Chain == "cardano" && c.Title == "LoadAsset" && c.Count != nil && *c.Count == 64 && c.Assets != nil && *c.Assets == 64 && c.Floor == mixedPrice && c.Volume == mixedVolume
 }
 
 func knownItems(raw json.RawMessage, count int) ([]json.RawMessage, bool) {

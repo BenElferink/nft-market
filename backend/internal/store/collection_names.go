@@ -58,24 +58,54 @@ func AssetStem(name string) string {
 	return stem
 }
 
-// commonCollectionStem is a fallback for disagreeing display stems. Require
-// whole, case-sensitive words shared by every name, not a coincidental substring.
-// Exact stems and owner titles retain precedence in RefreshLockedCollection.
+// DeriveCollectionTitle is the title RefreshLockedCollection stores for a
+// collection without an owner title: the single shared stem, else the common
+// stem of the sorted extremes, else "Policy xxxxxxxx". stems, stem, first and
+// last aggregate the stored collection_stem of the policy's non-reference
+// assets. RefreshLockedCollection derives the same title in SQL; the
+// collection-title-refresh operator command calls this function, and a test
+// compares its result with the refresh job's for every fixture policy.
+func DeriveCollectionTitle(policy string, stems int, stem, first, last string) string {
+	if stems == 1 {
+		return stem
+	}
+	if title := commonCollectionStem(first, last); title != "" {
+		return title
+	}
+	return "Policy " + policy[:min(8, len(policy))]
+}
+
+// commonCollectionStem is a fallback for disagreeing display stems. first and
+// last are the minimum and maximum stems in C (byte) collation, so every live
+// stem sorts between them and shares their common prefix. Exact stems and
+// owner titles retain precedence in RefreshLockedCollection.
+//
+// The prefix is cut where a name could not continue a word, and inner
+// punctuation is kept ("HOSKY C(ash Grab)NFT"). A cut after a letter or digit
+// is accepted only when every character that could follow it in the sorted
+// range is a digit or the end of the name, so "Kong1".."Kong9" and
+// "Kong".."Kong8888" give "Kong" while "Kong".."Kongz 1" and "Berry".."BerryBlue"
+// give nothing. Trailing edition labels such as "x:" are dropped.
 func commonCollectionStem(first, last string) string {
-	wordRune := func(r rune) bool { return unicode.IsLetter(r) || unicode.IsNumber(r) || unicode.IsMark(r) }
 	a, b := []rune(first), []rune(last)
 	shared := 0
 	for shared < len(a) && shared < len(b) && a[shared] == b[shared] {
 		shared++
 	}
-	// The delimiter itself must belong to the common prefix: differing
-	// delimiters could sort around an intervening name such as BerryXYZ.
+	cut := shared
 	if first != last {
-		for shared > 0 && wordRune(a[shared-1]) {
-			shared--
+		for cut > 0 && !validStemCut(a, b, cut, shared) {
+			cut--
 		}
 	}
-	prefix := strings.Join(strings.FieldsFunc(string(a[:shared]), func(r rune) bool { return !wordRune(r) }), " ")
+	prefix := strings.TrimRightFunc(string(a[:cut]), unicode.IsSpace)
+	if m := stemLabel.FindStringSubmatchIndex(prefix); m != nil {
+		token := prefix[m[4]:m[5]]
+		if stemLabelWords[strings.ToLower(token)] || len(token) == 1 && token[0] >= 'a' && token[0] <= 'z' {
+			prefix = prefix[:m[2]]
+		}
+	}
+	prefix = strings.Join(strings.Fields(strings.TrimRight(prefix, " \t_-:;,.|/\\#=+*~(<[{&@")), " ")
 	letters := 0
 	for _, r := range prefix {
 		if unicode.IsLetter(r) {
@@ -90,4 +120,38 @@ func commonCollectionStem(first, last string) string {
 		return ""
 	}
 	return prefix
+}
+
+var stemLabel = regexp.MustCompile(`(^|\s)([^\s:=]+)[:=]$`)
+var stemLabelWords = map[string]bool{"x": true, "y": true, "z": true, "id": true, "no": true, "nr": true, "num": true, "lat": true, "lon": true, "lng": true, "row": true, "col": true}
+
+func stemWordRune(r rune) bool {
+	return unicode.IsLetter(r) || unicode.IsNumber(r) || unicode.IsMark(r)
+}
+
+// validStemCut reports whether cutting both names after k runes is safe, given
+// that they share their first `shared` runes. After a letter the cut is safe
+// only when everything that follows it in the shared prefix is digits and each
+// name then ends or continues with a digit, so "Kong1".."Kong19" cut to "Kong"
+// but "Web3Kitty".."Web3Kitty 12" never cut inside "Web3Kitty".
+func validStemCut(a, b []rune, k, shared int) bool {
+	before := a[k-1]
+	if !stemWordRune(before) {
+		return true
+	}
+	if unicode.IsNumber(before) {
+		return false // another digit may sort between any two digits
+	}
+	isDigit := func(r rune) bool { return r >= '0' && r <= '9' }
+	for _, r := range a[k:shared] {
+		if !isDigit(r) {
+			return false
+		}
+	}
+	for _, name := range [][]rune{a, b} {
+		if shared < len(name) && !isDigit(name[shared]) {
+			return false
+		}
+	}
+	return true
 }

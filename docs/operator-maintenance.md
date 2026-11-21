@@ -269,3 +269,62 @@ The inverse converts every `ipfs://` value on the same fields, including ones th
 indexer wrote after NFT-408, so it restores the gateway form on all rows, not only
 backfilled ones. Backfill then inverse on rows that were all gateway-form is byte
 identical (tested); a backup restore is the fallback for anything else.
+
+## Collection title refresh (NFT-440)
+
+`backend operator collection-title-refresh [--dry-run|--apply] [--inverse
+MANIFEST] [--batch-size N] [--sleep DURATION]` recomputes `collections.title`
+and `body.title` for every collection with `store.DeriveCollectionTitle`, the Go
+form of the rules the collection-refresh job applies in SQL (a test compares the
+two on fixture policies). The job recomputes a title only when a policy's assets change, so
+dormant collections keep titles derived before the NFT-440 fix until this runs.
+Re-enqueuing every policy is not an option: it reruns the whole aggregation and
+leaves no diff or undo.
+
+**What changes.** Only the title, in both columns. A collection is skipped when
+`title_owner_set` is true (the owner's title is never overwritten), when it has
+no non-reference assets, or when the derived title already equals the stored one.
+Assets and their stored stems are untouched. The derivation reads the same
+inputs as the job: CIP-68 reference tokens (`000643b0`) excluded, the minimum and
+maximum stored `collection_stem` in C collation.
+
+**Output.** Every proposed change is one JSON line on stdout,
+`{"policy":"…","old":"…","new":"…"}`. The last line is a summary object whose
+`summary` key holds the counters (`scanned`, `ownerSet`, `noAssets`,
+`unchanged`, `unsafeSkipped`, `planned`, `applied`, `skippedChanged`).
+`unsafeSkipped` counts changes the inverse could not restore (a policy that is
+not 56 hex characters, or a title over 1000 bytes); they are not written. Progress goes to stderr. Save stdout: it is the manifest the
+inverse needs. The default is a dry run: it reads in read-only transactions and
+claims no fence.
+
+**Apply.** `--apply` claims a `repair` fence like `media-ref-backfill`
+(same workload configuration and six-hour bound, see
+[Media reference backfill](#media-reference-backfill-nft-409)). It walks
+collections by `policy_id` in keyset batches (default 200, up to 2000). Each
+batch is one short transaction that rechecks the exact fence, locks the batch's
+collection rows with the lock the refresh job takes, then reads their stems in a
+second statement (so the snapshot is taken after the lock and cannot predate a
+refresh that held it), and runs
+`UPDATE … SET title=$new, body=body||{'title':$new} WHERE policy_id=$1 AND
+title_owner_set IS NOT TRUE AND title=$old`. A title that changed in the
+meantime no longer matches `$old`, so a concurrent refresh is never overwritten
+and a rerun is a no-op. Lock timeouts and deadlocks are retried as in the media
+backfill.
+
+**Procedure.**
+
+1. Dry run, saving stdout: `... operator collection-title-refresh >titles.jsonl`.
+   Review the summary and the changes. Attach the summary to the ticket.
+2. Apply, after approval: `... operator collection-title-refresh --apply
+   >titles-applied.jsonl`.
+3. A second dry run must plan 0 changes. Run `... operator queue-kick market`
+   so the home page's top-collections rollup picks up the new titles.
+
+**Rollback.** `... operator collection-title-refresh --inverse titles-applied.jsonl`
+is a dry run that counts the rows it would restore; add `--apply` to restore each
+old title where the title still equals the manifest's new one. A title changed
+since (by a refresh or an owner) is left alone and counted as `skippedChanged`.
+Run `queue-kick market` afterwards, as above. The inverse lasts only while the
+NFT-440 derivation is rolled back too: the next asset change of a policy
+re-derives the new title. The manifest is validated first: 56-hex policies, a non-empty new title, titles up to 1000
+bytes (an old title may be empty), no unknown fields, no policy repeated with different titles.
