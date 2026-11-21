@@ -20,6 +20,8 @@ type historyPullTrace struct {
 	decode    time.Duration // original block decoding before the SQL fence
 	commit    time.Duration // fenced SQL commit
 	ack       time.Duration // cursor re-read plus native acknowledgement
+
+	mediaQueries int // latest-mint media statements run by the commit
 }
 
 func newHistoryPullTrace(source string) *historyPullTrace {
@@ -99,7 +101,7 @@ func (e *Engine) recordHistoryPull(tr *historyPullTrace, fromHeight, fromSlot in
 	reason := historyStopReason(pull.stop, err)
 	attrs := []any{"source", tr.source, "stop_reason", reason, "blocks", len(pull.blocks), "bytes", pull.bytes, "minted_units", countMintedUnits(pull.blocks),
 		"from_height", fromHeight, "from_slot", fromSlot, "to_height", toHeight, "to_slot", toSlot,
-		"open_ms", ms(tr.open), "stream_ms", ms(tr.stream), "stability_ms", ms(tr.stability), "decode_ms", ms(tr.decode), "commit_ms", ms(tr.commit), "ack_ms", ms(tr.ack), "total_ms", ms(total)}
+		"open_ms", ms(tr.open), "stream_ms", ms(tr.stream), "stability_ms", ms(tr.stability), "decode_ms", ms(tr.decode), "commit_ms", ms(tr.commit), "ack_ms", ms(tr.ack), "total_ms", ms(total), "media_queries", tr.mediaQueries}
 	if class := historyErrorClass(err); class != "" {
 		attrs = append(attrs, "error_class", class)
 	}

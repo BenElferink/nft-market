@@ -316,16 +316,24 @@ func (db *DB) Activity(ctx context.Context, policy, unit string) ([]Document, er
 }
 
 func UpsertAsset(ctx context.Context, q Querier, d Document) error {
+	_, err := UpsertAssetInserted(ctx, q, d)
+	return err
+}
+
+// UpsertAssetInserted is UpsertAsset that also reports whether a new assets row
+// was inserted, as opposed to an existing row being updated or deleted.
+func UpsertAssetInserted(ctx context.Context, q Querier, d Document) (bool, error) {
 	u := String(d, "unit")
 	if len(u) < 56 {
-		return errors.New("invalid asset")
+		return false, errors.New("invalid asset")
 	}
 	if String(d, "quantity") == "0" {
 		_, e := q.Exec(ctx, `DELETE FROM assets WHERE chain='cardano' AND unit=$1`, u)
-		return e
+		return false, e
 	}
-	_, e := q.Exec(ctx, `INSERT INTO assets(chain,unit,policy_id,asset_name,quantity,complete,fetched_at,created_at_slot,name,image,body,collection_stem) VALUES('cardano',$1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb,$11) ON CONFLICT(chain,unit) DO UPDATE SET quantity=EXCLUDED.quantity,complete=EXCLUDED.complete,fetched_at=EXCLUDED.fetched_at,created_at_slot=COALESCE(assets.created_at_slot,EXCLUDED.created_at_slot),name=EXCLUDED.name,image=EXCLUDED.image,body=EXCLUDED.body,collection_stem=EXCLUDED.collection_stem`, u, u[:56], u[56:], d["quantity"], d["complete"], assetFetchedAt(d), d["createdAtSlot"], d["name"], d["image"], JSON(d), AssetStem(String(d, "name")))
-	return e
+	var inserted bool
+	e := q.QueryRow(ctx, `INSERT INTO assets(chain,unit,policy_id,asset_name,quantity,complete,fetched_at,created_at_slot,name,image,body,collection_stem) VALUES('cardano',$1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb,$11) ON CONFLICT(chain,unit) DO UPDATE SET quantity=EXCLUDED.quantity,complete=EXCLUDED.complete,fetched_at=EXCLUDED.fetched_at,created_at_slot=COALESCE(assets.created_at_slot,EXCLUDED.created_at_slot),name=EXCLUDED.name,image=EXCLUDED.image,body=EXCLUDED.body,collection_stem=EXCLUDED.collection_stem RETURNING (xmax = 0)`, u, u[:56], u[56:], d["quantity"], d["complete"], assetFetchedAt(d), d["createdAtSlot"], d["name"], d["image"], JSON(d), AssetStem(String(d, "name"))).Scan(&inserted)
+	return inserted, e
 }
 func UpsertListing(ctx context.Context, q Querier, d Document, run string) error {
 	normalizeMarketOrder(d)

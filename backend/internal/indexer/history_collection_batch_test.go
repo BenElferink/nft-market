@@ -45,7 +45,7 @@ func persistHistoryCollectionPull(ctx context.Context, e *Engine, tx pgx.Tx, blo
 	if len(blocks) == 1 {
 		deferred = false
 	}
-	policies := map[string]bool{}
+	policies := map[string]*policyMediaState{}
 	for _, block := range blocks {
 		var err error
 		if deferred {
@@ -170,7 +170,7 @@ func TestHistoryCollectionDeferredAtomicFailureAndCancellation(t *testing.T) {
 	for _, failure := range []string{"rollback", "cancel", "refresh"} {
 		t.Run(failure, func(t *testing.T) {
 			err := e.DB.WithTx(ctx, func(tx pgx.Tx) error {
-				policies := map[string]bool{}
+				policies := map[string]*policyMediaState{}
 				if err := e.persistHistoryBlockDeferred(ctx, tx, blocks[0], policies); err != nil {
 					return err
 				}
@@ -564,7 +564,13 @@ func TestHistoryCollectionDeferredBurnThenPartialRemint(t *testing.T) {
 				t.Fatal(counted.aggregations)
 			}
 		}
-		if counted.invalidations != 3 {
+		// The burn block evaluates the media statement; the final remint only
+		// inserts a row (its image is preserved), so its evaluation is skipped.
+		wantInvalidations := 3
+		if deferred {
+			wantInvalidations = 2
+		}
+		if counted.invalidations != wantInvalidations {
 			tx.Rollback(ctx)
 			t.Fatal(counted.invalidations)
 		}
