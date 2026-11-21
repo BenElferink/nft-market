@@ -1110,6 +1110,10 @@ export interface components {
             logo: string;
             /** @description Collection banner reference. It is a content reference, not necessarily a browser-fetchable URL: IPFS media is stored as ipfs://{cid}[/path][?filename=...] (rows written before NFT-408 may still hold a gateway https URL), other values are https URLs or this API's /media/{id}. Render it through this API: /ipfs/asset/{unit}/{variant} when a unit is known, otherwise /ipfs/{cid}[/path]. */
             banner: string;
+            /** @description Unit of the newest ordinary NFT of this policy whose image is the logo, for IPFS logos only. Serve the logo through /ipfs/asset/{unit}/{variant}. Absent when the logo is not IPFS media or no NFT carries it. */
+            logoUnit?: string;
+            /** @description Unit of the newest ordinary NFT of this policy whose image is the banner, for IPFS banners only. Serve the banner through /ipfs/asset/{unit}/{variant}. Absent when the banner is not IPFS media or no NFT carries it. */
+            bannerUnit?: string;
             socials: {
                 twitter?: string;
                 discord?: string;
@@ -1322,6 +1326,10 @@ export interface components {
             image?: string;
             unit?: string;
             title?: string;
+            /** @description Collection logo reference (same forms as CollectionRecord.logo). Prefer collectionLogoUnit. */
+            collectionLogo?: string;
+            /** @description Unit for the collection logo (see CollectionRecord.logoUnit). Serve the logo through /ipfs/asset/{unit}/{variant}. Absent when the logo is not IPFS media or no NFT carries it. */
+            collectionLogoUnit?: string;
             collectionTitle?: string;
             /** @enum {string} */
             offerKind?: "asset" | "collection";
@@ -2724,6 +2732,8 @@ export interface operations {
                 content: {
                     "application/json": {
                         image: string;
+                        /** @description Unit of the latest minted ordinary NFT with an image (the same asset as CollectionRecord.latestMintUnit). Serve it through /ipfs/asset/{unit}/{variant}. Absent when there is no such mint. */
+                        unit?: string;
                     };
                 };
             };

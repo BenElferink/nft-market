@@ -10,6 +10,7 @@ import (
 	"github.com/benelferink/nft-market/backend/internal/queue"
 	"github.com/benelferink/nft-market/backend/internal/store"
 	"github.com/jackc/pgx/v5"
+	"log/slog"
 	"math/big"
 	"net/url"
 	"sort"
@@ -18,9 +19,19 @@ import (
 	"time"
 )
 
+// collectionMediaUnitBatch bounds one periodic media-unit pass.
+const collectionMediaUnitBatch = 50
+
 func (e *Engine) marketStart(ctx context.Context, j *queue.Job) error {
 	if err := e.DB.RefreshHome(ctx); err != nil {
 		return err
+	}
+	// Resolves collection logo/banner units for collections no catalogue refresh
+	// has touched since NFT-429. Bounded and idempotent; never blocks dispatch.
+	if settled, err := e.DB.BackfillCollectionMediaUnits(ctx, collectionMediaUnitBatch); err != nil {
+		slog.Warn("collection media unit pass failed", "error", err)
+	} else if settled > 0 {
+		slog.Info("collection media unit pass", "settled", settled)
 	}
 	return e.marketDispatch(ctx, j)
 }

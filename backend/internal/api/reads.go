@@ -151,7 +151,18 @@ func (s *Server) mintImage(r *http.Request) (any, error) {
 		return nil, err
 	}
 	image, err := s.DB.LatestMint(r.Context(), p)
-	return store.Document{"image": image}, err
+	if err != nil {
+		return nil, err
+	}
+	unit, err := s.DB.LatestMintUnit(r.Context(), p)
+	if err != nil {
+		return nil, err
+	}
+	out := store.Document{"image": image}
+	if unit != "" {
+		out["unit"] = unit
+	}
+	return out, nil
 }
 func (s *Server) asset(r *http.Request) (any, error) {
 	u, err := assetUnit(r)

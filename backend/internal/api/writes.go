@@ -214,12 +214,18 @@ func (s *Server) settings(r *http.Request) (any, error) {
 		socials["website"] = b.Website
 	}
 	body := store.Document{"title": b.Title, "description": b.Description, "logo": b.Logo, "banner": b.Banner, "socials": socials, "titleOwnerSet": true, "mediaOwnerSet": true}
-	result, err := s.DB.Pool.Exec(r.Context(), `UPDATE collections SET title=$3,description=$4,logo=$5,banner=$6,socials=$7::jsonb,title_owner_set=true,media_owner_set=true,cms_revision=cms_revision+1,updated_at=$8,body=body||$9::jsonb WHERE chain='cardano' AND policy_id=$1 AND cms_revision=$2`, p, b.Revision, b.Title, b.Description, b.Logo, b.Banner, store.JSON(socials), time.Now().UnixMilli(), store.JSON(body))
+	err = s.DB.WithTx(r.Context(), func(tx pgx.Tx) error {
+		result, err := tx.Exec(r.Context(), `UPDATE collections SET title=$3,description=$4,logo=$5,banner=$6,socials=$7::jsonb,title_owner_set=true,media_owner_set=true,cms_revision=cms_revision+1,updated_at=$8,body=body||$9::jsonb WHERE chain='cardano' AND policy_id=$1 AND cms_revision=$2`, p, b.Revision, b.Title, b.Description, b.Logo, b.Banner, store.JSON(socials), time.Now().UnixMilli(), store.JSON(body))
+		if err != nil {
+			return err
+		}
+		if result.RowsAffected() != 1 {
+			return publicError{409, "Collection settings changed. Refresh and sign again."}
+		}
+		return store.RefreshCollectionMediaUnits(r.Context(), tx, p)
+	})
 	if err != nil {
 		return nil, err
-	}
-	if result.RowsAffected() != 1 {
-		return nil, publicError{409, "Collection settings changed. Refresh and sign again."}
 	}
 	return s.collection(r)
 }

@@ -39,6 +39,45 @@ The storefront reads both forms and renders them identically, encoding spaces an
 non-ASCII path text once (and lowercasing a base32upper CIDv1) when it builds the API
 URL; saved carts keep old strings. SQL that matches on `/media/` is unaffected.
 
+## Collection art units
+
+Collection art that is IPFS media loads through `/ipfs/asset/{unit}/{variant}` like
+NFT images, using units the API resolves and stores in the collection body:
+
+- `logoUnit` / `bannerUnit` on `CollectionRecord` (also inside `CollectionDesk.collection`):
+  the unit of the newest ordinary NFT of the policy whose `image` is the logo / banner.
+  "Newest" is `latestMintOrderSQL`, so derived art (the latest mint's image) resolves to
+  `latestMintUnit`. Matching is on the value and its literal prefix-swapped twin
+  (`https://gateway.pinata.cloud/ipfs/X` and `ipfs://X`), so it is exact for rows in either
+  stored form before the NFT-409 backfill. The key is absent for `/media/` uploads, other
+  HTTPS values, an empty value, or an IPFS value no NFT carries; clients then keep the
+  `/ipfs/{cid}` or direct path.
+- `collectionLogoUnit` next to `collectionLogo` on activity rows (from the collection's
+  `logoUnit`; the logo of collection-offer rows).
+- `unit` on `GET /collections/{chain}/{policy}/mint-image` (same value as `latestMintUnit`).
+
+Units are written, not computed on read: `RefreshLockedCollection` calls
+`store.RefreshCollectionMediaUnits` in its transaction, and the signed settings save
+calls it in the same transaction as the logo/banner UPDATE. A body marker
+`mediaUnitsFor` (not in the API schema) records the logo/banner pair last resolved.
+Collections no refresh has touched are settled by `BackfillCollectionMediaUnits`, run by
+the periodic `market-start` job: at most 50 collections per pass with an IPFS logo or
+banner whose marker differs from the current pair, `FOR UPDATE SKIP LOCKED`. A collection
+that matches no NFT gets the marker only, so the backlog drains and a settled pass is a
+no-op. No operator command or owner-DSN run is needed. A collection whose `body` is not a
+JSON object is skipped (it cannot take keys). Each pass that settles rows logs
+`collection media unit pass settled=N`. Resolved and unresolved counts, read-only:
+
+```sql
+SELECT count(*) FILTER (WHERE body ? 'logoUnit' OR body ? 'bannerUnit') AS resolved,
+       count(*) FILTER (WHERE NOT (body ? 'logoUnit' OR body ? 'bannerUnit')) AS unresolved,
+       count(*) FILTER (WHERE body->>'mediaUnitsFor' IS DISTINCT FROM COALESCE(logo,'')||E'\n'||COALESCE(banner,'')) AS pending
+FROM catalogue.collections
+WHERE chain='cardano' AND jsonb_typeof(body)='object'
+  AND (logo LIKE 'ipfs://%' OR logo LIKE 'https://gateway.pinata.cloud/ipfs/%'
+    OR banner LIKE 'ipfs://%' OR banner LIKE 'https://gateway.pinata.cloud/ipfs/%');
+```
+
 ## Browser behavior
 
 Every image has its API `src` in the initial server HTML. Cards, logos and gallery

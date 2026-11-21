@@ -169,6 +169,103 @@ func setLatestMint(collection Document, image, unit string) {
 		collection["latestMintUnit"] = unit
 	}
 }
+
+const pinataIPFSPrefix = "https://gateway.pinata.cloud/ipfs/"
+
+// ipfsMediaForms returns the stored forms of an IPFS media value: itself and
+// its literal prefix-swapped twin (the pre-NFT-409 gateway URL and ipfs://).
+// It returns nil for anything else (/media/, other https, empty), which gets
+// no unit.
+func ipfsMediaForms(value string) []string {
+	if rest, ok := strings.CutPrefix(value, "ipfs://"); ok && rest != "" {
+		return []string{value, pinataIPFSPrefix + rest}
+	}
+	if rest, ok := strings.CutPrefix(value, pinataIPFSPrefix); ok && rest != "" {
+		return []string{value, "ipfs://" + rest}
+	}
+	return nil
+}
+
+// collectionMediaUnit is the unit of the newest ordinary NFT of the policy whose
+// image is the given collection media, or "" when the media is not IPFS or no
+// NFT carries it. Ordering is latestMintOrderSQL, so derived (latest-mint) art
+// resolves to latestMintUnit.
+func collectionMediaUnit(ctx context.Context, q Querier, policy, value string) (string, error) {
+	forms := ipfsMediaForms(value)
+	if forms == nil {
+		return "", nil
+	}
+	var unit string
+	e := q.QueryRow(ctx, `SELECT unit FROM assets WHERE chain='cardano' AND policy_id=$1 AND `+nftSQL+` AND image=ANY($2::text[]) `+latestMintOrderSQL+` LIMIT 1`, policy, forms).Scan(&unit)
+	if errors.Is(e, pgx.ErrNoRows) {
+		return "", nil
+	}
+	return unit, e
+}
+
+// RefreshCollectionMediaUnits sets body.logoUnit and body.bannerUnit from the
+// collection's current logo and banner, and removes a key whose media is not
+// IPFS or matches no NFT. mediaUnitsFor records the resolved logo/banner pair so
+// the periodic pass can tell a settled collection from one never resolved.
+func RefreshCollectionMediaUnits(ctx context.Context, q Querier, policy string) error {
+	var logo, banner string
+	e := q.QueryRow(ctx, `SELECT COALESCE(logo,''),COALESCE(banner,'') FROM collections WHERE chain='cardano' AND policy_id=$1`, policy).Scan(&logo, &banner)
+	if errors.Is(e, pgx.ErrNoRows) {
+		return nil
+	}
+	if e != nil {
+		return e
+	}
+	patch := Document{"mediaUnitsFor": logo + "\n" + banner}
+	for key, value := range map[string]string{"logoUnit": logo, "bannerUnit": banner} {
+		unit, e := collectionMediaUnit(ctx, q, policy, value)
+		if e != nil {
+			return e
+		}
+		if unit != "" {
+			patch[key] = unit
+		}
+	}
+	// A non-object body cannot take keys (an array would grow by one element, a
+	// scalar raises); it is left alone and the periodic pass skips it.
+	_, e = q.Exec(ctx, `UPDATE collections SET body=(body-ARRAY['logoUnit','bannerUnit'])||$2::jsonb WHERE chain='cardano' AND policy_id=$1 AND jsonb_typeof(body)='object'`, policy, JSON(patch))
+	return e
+}
+
+// BackfillCollectionMediaUnits resolves at most limit collections with an IPFS
+// logo or banner whose units were never resolved for the current values, and
+// returns how many it settled. A collection with no matching NFT is settled too
+// (marker only), so every pass shrinks the backlog and a settled pass is a no-op.
+func (db *DB) BackfillCollectionMediaUnits(ctx context.Context, limit int) (int, error) {
+	settled := 0
+	err := db.WithTx(ctx, func(tx pgx.Tx) error {
+		rows, e := tx.Query(ctx, `SELECT policy_id FROM collections WHERE chain='cardano' AND jsonb_typeof(body)='object' AND (logo LIKE 'ipfs://%' OR logo LIKE $2 OR banner LIKE 'ipfs://%' OR banner LIKE $2) AND body->>'mediaUnitsFor' IS DISTINCT FROM COALESCE(logo,'')||E'\n'||COALESCE(banner,'') ORDER BY policy_id LIMIT $1 FOR UPDATE SKIP LOCKED`, limit, pinataIPFSPrefix+"%")
+		if e != nil {
+			return e
+		}
+		var policies []string
+		for rows.Next() {
+			var p string
+			if e = rows.Scan(&p); e != nil {
+				rows.Close()
+				return e
+			}
+			policies = append(policies, p)
+		}
+		rows.Close()
+		if e = rows.Err(); e != nil {
+			return e
+		}
+		for _, p := range policies {
+			if e = RefreshCollectionMediaUnits(ctx, tx, p); e != nil {
+				return e
+			}
+		}
+		settled = len(policies)
+		return nil
+	})
+	return settled, err
+}
 func (db *DB) Desk(ctx context.Context, policy string, limit, offset int) (Document, error) {
 	collection, e := db.Collection(ctx, policy)
 	if e != nil {
@@ -332,7 +429,7 @@ func (db *DB) Activity(ctx context.Context, policy, unit string) ([]Document, er
 		focusJoin = ` LEFT JOIN LATERAL (SELECT unit FROM activity_members m WHERE m.chain=a.chain AND m.activity_id=a.id AND m.policy_id=$1 AND m.unit<>'' ORDER BY CASE m.role WHEN 'traded' THEN 0 WHEN 'offered' THEN 1 ELSE 2 END,m.unit LIMIT 1) member ON true LEFT JOIN assets focused ON focused.chain=a.chain AND focused.unit=member.unit`
 		projection = ` || CASE WHEN a.body->>'priceScope'='order' THEN jsonb_build_object('unit',COALESCE(member.unit,''),'policyId',$1::text,'name',COALESCE(NULLIF(focused.name,''),substr(member.unit,57),''),'image',COALESCE(focused.image,'')) ELSE '{}'::jsonb END`
 	}
-	query := `SELECT a.body||jsonb_build_object('collectionLogo',COALESCE(c.logo,''),'collectionTitle',COALESCE(c.title,''))` + projection + ` FROM activity a LEFT JOIN collections c ON c.chain=a.chain AND c.policy_id=` + collectionPolicy + focusJoin + ` LEFT JOIN assets catalogue ON catalogue.chain=a.chain AND catalogue.unit=a.unit WHERE a.chain='cardano' AND ` + ordinaryNFTDiscoverySQL("a.body", "catalogue.quantity", "COALESCE(catalogue.asset_name,NULLIF(substring(a.unit from 57),''),a.body->'asset'->>'assetName')")
+	query := `SELECT a.body||jsonb_build_object('collectionLogo',COALESCE(c.logo,''),'collectionTitle',COALESCE(c.title,''))||jsonb_strip_nulls(jsonb_build_object('collectionLogoUnit',c.body->>'logoUnit'))` + projection + ` FROM activity a LEFT JOIN collections c ON c.chain=a.chain AND c.policy_id=` + collectionPolicy + focusJoin + ` LEFT JOIN assets catalogue ON catalogue.chain=a.chain AND catalogue.unit=a.unit WHERE a.chain='cardano' AND ` + ordinaryNFTDiscoverySQL("a.body", "catalogue.quantity", "COALESCE(catalogue.asset_name,NULLIF(substring(a.unit from 57),''),a.body->'asset'->>'assetName')")
 	args := []any{}
 	if unit != "" {
 		args = append(args, unit)
@@ -447,7 +544,10 @@ func RefreshLockedCollection(ctx context.Context, tx pgx.Tx, policy string) erro
       'floorLovelace',book.floor,'bestBidLovelace',bids.best,'volumeLovelace',volume.total)
       ||CASE WHEN COALESCE((SELECT is_nft FROM mint),false) THEN jsonb_build_object('latestMintUnit',(SELECT unit FROM mint)) ELSE '{}'::jsonb END
     FROM stats,book,bids,volume,derived WHERE chain='cardano' AND policy_id=$1`, policy, commonCollectionStem(first, last))
-	return e
+	if e != nil {
+		return e
+	}
+	return RefreshCollectionMediaUnits(ctx, tx, policy)
 }
 
 // RefreshLockedCollectionMedia recomputes only the latest-mint artwork fields
@@ -470,7 +570,11 @@ UPDATE collections SET assets_complete=CASE WHEN $2::boolean THEN false ELSE ass
  body=(body-'latestMintUnit')||CASE WHEN $2::boolean THEN '{"assetsComplete":false}'::jsonb ELSE '{}'::jsonb END||jsonb_build_object('logo',media.logo,'banner',media.banner,'latestMintImage',COALESCE((SELECT image FROM mint),''))
  ||CASE WHEN COALESCE((SELECT is_nft FROM mint),false) THEN jsonb_build_object('latestMintUnit',(SELECT unit FROM mint)) ELSE '{}'::jsonb END
 FROM media WHERE chain='cardano' AND policy_id=$1`, policy, markIncomplete)
-	return err
+	if err != nil {
+		return err
+	}
+	// Keep logoUnit/bannerUnit in step with the logo and banner just written.
+	return RefreshCollectionMediaUnits(ctx, tx, policy)
 }
 
 // Market writes do not change asset metadata, NFT identities, mint bounds or
