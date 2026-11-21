@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { apiMediaCardSources, apiMediaUrl, assetOgImages, isAssetUnit } from "./api-media";
+import { apiFileUrl, apiMediaCardSources, apiMediaUrl, assetOgImages, isAssetUnit } from "./api-media";
 
 const unit = "a".repeat(56) + "48656c64";
 
@@ -25,6 +25,20 @@ describe("apiMediaUrl", () => {
     expect(isAssetUnit(undefined)).toBe(false);
     expect(isAssetUnit("not-a-unit")).toBe(false);
     expect(isAssetUnit("ab")).toBe(false);
+  });
+});
+
+describe("apiFileUrl", () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("builds the bare file URL and the HTML directory URL on the API origin", () => {
+    vi.stubEnv("NEXT_PUBLIC_API_URL", "https://api.example.test/v1/");
+    expect(apiFileUrl(unit, 2)).toBe(`https://api.example.test/ipfs/asset/${unit}/files/2`);
+    expect(apiFileUrl(unit.toUpperCase(), 0, true)).toBe(`https://api.example.test/ipfs/asset/${unit}/files/0/`);
+  });
+
+  it("rejects an index the route cannot address", () => {
+    for (const index of [-1, 256, 1.5, Number.NaN]) expect(() => apiFileUrl(unit, index)).toThrow(RangeError);
   });
 });
 

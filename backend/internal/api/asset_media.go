@@ -71,11 +71,25 @@ func (s *Server) assetImage(proxy *media.AssetProxy) http.HandlerFunc {
 // are coalesced per unit, serialized to one database query at a time, and each
 // lookup has its own 2 second budget independent of any single client.
 func (s *Server) assetVerdict(ctx context.Context, unit string) (store.AssetImage, error) {
-	if v, ok := s.assetGate.get(unit); ok {
+	return s.cachedAssetLookup(&s.assetGate, "i:"+unit, unit, func() AssetGate {
+		if s.AssetGate != nil {
+			return s.AssetGate
+		}
+		if s.DB == nil {
+			return nil
+		}
+		return s.DB.AssetImageGate
+	})
+}
+
+// cachedAssetLookup is the shared cache, singleflight and serialization behind
+// both asset routes. key separates the flight groups; cache separates verdicts.
+func (s *Server) cachedAssetLookup(cache *assetGateCache, key, unit string, pick func() AssetGate) (store.AssetImage, error) {
+	if v, ok := cache.get(unit); ok {
 		return v, nil
 	}
-	result, err, _ := s.assetFlight.Do(unit, func() (any, error) {
-		if v, ok := s.assetGate.get(unit); ok {
+	result, err, _ := s.assetFlight.Do(key, func() (any, error) {
+		if v, ok := cache.get(unit); ok {
 			return v, nil
 		}
 		lookupCtx, cancel := context.WithTimeout(context.Background(), assetLookupTimeout)
@@ -87,18 +101,15 @@ func (s *Server) assetVerdict(ctx context.Context, unit string) (store.AssetImag
 		case <-lookupCtx.Done():
 			return nil, lookupCtx.Err()
 		}
-		lookup := s.AssetGate
+		lookup := pick()
 		if lookup == nil {
-			if s.DB == nil {
-				return nil, context.Canceled
-			}
-			lookup = s.DB.AssetImageGate
+			return nil, context.Canceled
 		}
 		v, err := lookup(lookupCtx, unit)
 		if err != nil {
 			return nil, err // never cached
 		}
-		s.assetGate.put(unit, v)
+		cache.put(unit, v)
 		return v, nil
 	})
 	if err != nil {

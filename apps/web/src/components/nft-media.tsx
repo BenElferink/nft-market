@@ -6,7 +6,7 @@ import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { ArtKind } from "@/lib/art";
 import { artPath, mediaSrc } from "@/lib/art";
 import { MediaImage, MediaSkeleton } from "@/components/media-image";
-import { apiMediaCardSources, apiMediaUrl, isAssetUnit } from "@/lib/api-media";
+import { apiFileUrl, apiMediaCardSources, apiMediaUrl, isAssetUnit } from "@/lib/api-media";
 import { classifyMedia, mediaKindLabel, type MediaKind } from "@/lib/media-kind";
 
 export function MediaWell({
@@ -44,6 +44,8 @@ type PlaybackProps = {
   controls: boolean;
   poster: string;
   mediaKind: "audio" | "video";
+  /** Legacy source tried once if the primary (API files route) source fails. */
+  fallbackSrc?: string;
 };
 
 function NativeMediaAttempt({ src, name, className, fill, controls, poster, mediaKind, onFailure }: PlaybackProps & { onFailure: () => void }) {
@@ -85,7 +87,7 @@ function NativeMediaAttempt({ src, name, className, fill, controls, poster, medi
   );
 }
 
-function PlaybackSession(props: PlaybackProps & { onRetry: () => void }) {
+function PlaybackSession(props: PlaybackProps & { onRetry: () => void; onFallBack: () => void }) {
   const [failed, setFailed] = useState(false);
   if (failed) return (
     <div role="status" aria-label={`${props.name} unavailable`} className={`${props.mediaKind === "audio" ? "relative min-h-14" : "absolute inset-0"} z-[3] flex flex-wrap items-center justify-center gap-2 bg-black/75 p-2 text-xs text-white`}>
@@ -93,12 +95,16 @@ function PlaybackSession(props: PlaybackProps & { onRetry: () => void }) {
       {props.controls ? <button type="button" onClick={props.onRetry} className="underline">Retry media</button> : null}
     </div>
   );
-  return <NativeMediaAttempt {...props} onFailure={() => setFailed(true)} />;
+  return <NativeMediaAttempt {...props} onFailure={() => (props.fallbackSrc ? props.onFallBack() : setFailed(true))} />;
 }
 
 function PendingPlayback(props: PlaybackProps) {
   const [retry, setRetry] = useState(0);
-  return <PlaybackSession key={JSON.stringify([props.src, props.mediaKind, retry])} {...props} onRetry={() => setRetry(value => value + 1)} />;
+  // The first failure of an API files source switches once to the legacy source
+  // before "Media unavailable" is shown.
+  const [fellBack, setFellBack] = useState(false);
+  const src = fellBack && props.fallbackSrc ? props.fallbackSrc : props.src;
+  return <PlaybackSession key={JSON.stringify([src, props.mediaKind, retry])} {...props} src={src} fallbackSrc={fellBack ? undefined : props.fallbackSrc} onFallBack={() => setFellBack(true)} onRetry={() => setRetry(value => value + 1)} />;
 }
 
 function iframeLoadState(frame: HTMLIFrameElement | null): boolean {
@@ -146,6 +152,7 @@ export function NftMedia({
   priority = false,
   compact = kind === "logo",
   unit,
+  file,
 }: {
   seed: string;
   name: string;
@@ -161,10 +168,21 @@ export function NftMedia({
   compact?: boolean;
   /** Catalogue unit; image kinds then load through the API asset route. */
   unit?: string;
+  /**
+   * The file's position in the catalogue's files list. Audio and video then load
+   * through the API files route (falling back once to the legacy IPFS path on
+   * error); HTML keeps the legacy path.
+   */
+  file?: { unit: string; index: number };
 }) {
   const poster = artPath(seed, kind);
   const src = mediaSrc(image, seed, kind);
   const mediaKind = classifyMedia(image || src, mime);
+  const viaApi = file && isAssetUnit(file.unit) && Number.isInteger(file.index) && file.index >= 0 && file.index <= 255 ? file : undefined;
+  // Audio and video only: HTML iframes stay on the legacy path until relative-asset
+  // loading through the files route is verified on mainnet.
+  const playableSrc = viaApi && (mediaKind === "audio" || mediaKind === "video") ? apiFileUrl(viaApi.unit, viaApi.index) : src;
+  const fallbackSrc = playableSrc !== src ? src : undefined;
   const object = fit === "contain" ? "object-contain" : "object-cover";
   const fill = `absolute inset-0 h-full w-full ${object}`;
 
@@ -184,7 +202,8 @@ export function NftMedia({
       <PendingPlayback
         key={JSON.stringify([image || src, mediaKind])}
         mediaKind="video"
-        src={src}
+        src={playableSrc}
+        fallbackSrc={fallbackSrc}
         name={name}
         className={className}
         fill={fill}
@@ -201,7 +220,7 @@ export function NftMedia({
         <div className="absolute inset-0 z-[2] bg-black/45" />
         <div className="absolute inset-x-3 bottom-3 z-[2]">
           <p className="mb-2 text-[11px] uppercase tracking-[0.16em] text-white/80">Audio</p>
-          {controls ? <PendingPlayback key={JSON.stringify([image || src, mediaKind])} src={src} name={name} className={className} fill={fill} controls={controls} poster={poster} mediaKind="audio" /> : <KindBadge kind="audio" />}
+          {controls ? <PendingPlayback key={JSON.stringify([image || src, mediaKind])} src={playableSrc} fallbackSrc={fallbackSrc} name={name} className={className} fill={fill} controls={controls} poster={poster} mediaKind="audio" /> : <KindBadge kind="audio" />}
         </div>
       </div>
     );

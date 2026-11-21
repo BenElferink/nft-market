@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -34,7 +35,7 @@ func TestAssetImageGateListsOnlyImagesAndDetectsGIF(t *testing.T) {
 		{"not catalogued", p + "ff", AssetImage{}},
 	} {
 		got, err := db.AssetImageGate(ctx, test.unit)
-		if err != nil || got != test.want {
+		if err != nil || !reflect.DeepEqual(got, test.want) {
 			t.Errorf("%s: got %+v err=%v want %+v", test.name, got, err, test.want)
 		}
 	}

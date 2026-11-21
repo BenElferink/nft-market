@@ -139,6 +139,24 @@ func displayText(v any) string {
 	return metadataSafeText(JoinText(v))
 }
 
+// MetadataFileSources returns the normalized source of every entry of the
+// stored raw metadata tree's files array, index-aligned with that array ("" for
+// an entry Metadata would skip). It applies the same rule Metadata uses to build
+// the display files list, so a display file's src can be matched back to the
+// index nftcdn's /files endpoint addresses.
+func MetadataFileSources(tree any) []string {
+	rows, _ := mapOf(tree)["files"].([]any)
+	out := make([]string, len(rows))
+	for i, row := range rows {
+		src := MediaURL(row)
+		if m := mapOf(row); m != nil {
+			src = MediaURL(first(m, "src", "image"))
+		}
+		out[i] = src
+	}
+	return out
+}
+
 func Metadata(v any) store.Document {
 	d := mapOf(v)
 	out := store.Document{}

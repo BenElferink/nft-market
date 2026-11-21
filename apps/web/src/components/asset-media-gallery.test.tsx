@@ -61,3 +61,48 @@ describe("AssetMediaGallery asset route", () => {
     expect(hero().getAttribute("src")).toMatch(new RegExp(`/ipfs/${cid}/two.png$`));
   });
 });
+
+describe("AssetMediaGallery files route", () => {
+  const cid = "QmSRFNTxHizrcoXuNb2oKbkSgKpt6npXw8PN7WEh6hLSbQ";
+  const gateway = `https://gateway.pinata.cloud/ipfs/${cid}`;
+  const files = (extra: object[]) => ({
+    ...listing,
+    image: `${gateway}/hero.png`,
+    files: [{ src: `${gateway}/hero.png`, mime: "image/png" }, ...extra] as Listing["files"],
+  });
+
+  it("addresses a file by its position in the catalogue files list, not the display order", () => {
+    // The catalogue lists the synthesized image first, so the audio is files[1].
+    const { container } = render(<AssetMediaGallery listing={files([{ src: `${gateway}/a.mp3`, mime: "audio/mpeg" }])} />);
+    fireEvent.click(screen.getAllByTestId("asset-media-thumb")[1]!);
+    expect(container.querySelector('[data-testid="asset-media"] audio')).toHaveAttribute("src", `https://api.aggro.pro/ipfs/asset/${listing.asset.unit}/files/1`);
+  });
+
+  it("keeps HTML on the legacy iframe path", () => {
+    const { container } = render(<AssetMediaGallery listing={files([{ src: `${gateway}/index.html`, mime: "text/html" }])} />);
+    fireEvent.click(screen.getAllByTestId("asset-media-thumb")[1]!);
+    expect(container.querySelector("iframe")?.getAttribute("src")).toContain(`/ipfs/${cid}/index.html`);
+    expect(container.querySelector("iframe")?.getAttribute("src")).not.toContain("/files/");
+  });
+
+  it("skips the files route when the media is the synthesized image field", () => {
+    const video = `${gateway}/v.mp4`;
+    const { container } = render(<AssetMediaGallery listing={{ ...listing, image: video, files: [{ src: video, mime: "video/mp4" }] }} />);
+    expect(container.querySelector('[data-testid="asset-media"] video')?.getAttribute("src")).toContain(`/ipfs/${cid}/v.mp4`);
+    expect(container.querySelector('[data-testid="asset-media"] video')?.getAttribute("src")).not.toContain("/files/");
+  });
+
+  it("serves audio and video by the bare file URL", () => {
+    const { container } = render(<AssetMediaGallery listing={files([{ src: `${gateway}/a.mp3`, mime: "audio/mpeg" }, { src: `${gateway}/v.mp4`, mime: "video/mp4" }])} />);
+    fireEvent.click(screen.getAllByTestId("asset-media-thumb")[1]!);
+    expect(container.querySelector('[data-testid="asset-media"] audio')).toHaveAttribute("src", `https://api.aggro.pro/ipfs/asset/${listing.asset.unit}/files/1`);
+    fireEvent.click(screen.getAllByTestId("asset-media-thumb")[2]!);
+    expect(container.querySelector('[data-testid="asset-media"] video')).toHaveAttribute("src", `https://api.aggro.pro/ipfs/asset/${listing.asset.unit}/files/2`);
+  });
+
+  it("keeps the legacy path when the file is not in the catalogue files list", () => {
+    const { container } = render(<AssetMediaGallery listing={{ ...listing, image: `${gateway}/index.html`, files: undefined }} />);
+    expect(container.querySelector("iframe")).toHaveAttribute("src", expect.stringContaining(`/ipfs/${cid}/index.html`));
+    expect(container.querySelector("iframe")?.getAttribute("src")).not.toContain("/files/");
+  });
+});
