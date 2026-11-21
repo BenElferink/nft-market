@@ -8978,6 +8978,47 @@
         ],
         "additionalProperties": false
       },
+      "ProtocolTipSample": {
+        "type": "object",
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "observedSlot": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "coveredSlot": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "stableTargetSlot": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "distanceSlots": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "at",
+          "observedSlot",
+          "coveredSlot",
+          "stableTargetSlot",
+          "distanceSlots"
+        ],
+        "additionalProperties": false
+      },
       "ProtocolTip": {
         "type": "object",
         "properties": {
@@ -9021,6 +9062,14 @@
           },
           "stabilitySlots": {
             "type": "integer"
+          },
+          "history": {
+            "type": "array",
+            "maxItems": 288,
+            "description": "Chain-tip samples taken at most every 5 minutes over the last 24 hours, oldest first. Empty when none were recorded.",
+            "items": {
+              "$ref": "#/components/schemas/ProtocolTipSample"
+            }
           }
         },
         "required": [
@@ -9030,7 +9079,8 @@
           "stableTargetSlot",
           "coveredSlot",
           "distanceSlots",
-          "stabilitySlots"
+          "stabilitySlots",
+          "history"
         ],
         "additionalProperties": false
       },

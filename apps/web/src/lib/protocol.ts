@@ -9,6 +9,7 @@ export type ProtocolProfile = components["schemas"]["ProtocolProfile"];
 export type ProtocolLiquidity = components["schemas"]["ProtocolLiquidity"];
 export type VenueStatus = ProtocolVenue["status"];
 export type TipStatus = ProtocolTip["status"];
+export type ProtocolTipSample = components["schemas"]["ProtocolTipSample"];
 
 const UNKNOWN = "—";
 
@@ -84,6 +85,54 @@ export function aggroActions(): string[] {
   return AGGRO_ACTION_ORDER.filter(action => VENUE_CAPABILITIES.aggro[action]);
 }
 
+/** Every action any venue can support, buy-side first; each card renders this same fixed list. */
+const ACTION_DISPLAY_ORDER = {
+  buy: 0, offer: 1, collectionOffer: 2, cancelOffer: 3, list: 4, updatePrice: 5, unlist: 6, acceptOffer: 7, migrate: 8,
+} satisfies Record<VenueAction, number>; // a new VenueAction fails to compile until it is placed here
+export const ALL_ACTIONS: readonly VenueAction[] = (Object.keys(ACTION_DISPLAY_ORDER) as VenueAction[]).sort(
+  (a, b) => ACTION_DISPLAY_ORDER[a] - ACTION_DISPLAY_ORDER[b],
+);
+
+export interface VenueLogo {
+  src: string;
+  /** Logos drawn for light backgrounds need a light tile in dark mode too. */
+  tile: "any" | "light";
+}
+/** Venue row key (JPG v2/v3 merge under "jpg") to its logo. Venues without an entry keep the initials tile. */
+export const VENUE_LOGO: Record<string, VenueLogo> = {
+  aggro: { src: "/brands/aggro.svg", tile: "any" },
+  jpg: { src: "/brands/venues/jpg-store.svg", tile: "any" },
+  "jpg-v2": { src: "/brands/venues/jpg-store.svg", tile: "any" },
+  "jpg-v3": { src: "/brands/venues/jpg-store.svg", tile: "any" },
+  wayup: { src: "/brands/venues/wayup.svg", tile: "any" },
+  flipr: { src: "/brands/venues/flipr.svg", tile: "any" },
+  tokhun: { src: "/brands/venues/tokhun.svg", tile: "light" },
+  genesishouse: { src: "/brands/venues/genesishouse.svg", tile: "any" },
+  tokenriot: { src: "/brands/venues/tokenriot.svg", tile: "any" },
+  jamonbread: { src: "/brands/venues/jamonbread.png", tile: "any" },
+  crashr: { src: "/brands/venues/crashr.png", tile: "light" },
+  cnftio: { src: "/brands/venues/cnftio.png", tile: "any" },
+};
+
+/** Why a venue is disabled; mirrors docs/third-party-venues.md. */
+const DISABLED_REASON: Record<string, string> = {
+  tokhun: "Disabled for safety. Tokhun's on-chain contract doesn't verify ownership, price, payment or delivery, so trades can't be routed through it safely.",
+  crashr: "Disabled until verified. No verified mainnet deployment matches Crashr's audited contract source.",
+};
+export function disabledReason(venue: string): string {
+  return DISABLED_REASON[venue] ?? "Not supported on Aggro yet.";
+}
+
+export interface TipPoint { at: number; value: number | null }
+/** One series from the tip history; slots fit a double, malformed or null samples become gaps. */
+export function tipSeries(history: readonly ProtocolTipSample[] | undefined, field: "coveredSlot" | "distanceSlots"): TipPoint[] {
+  return (history ?? []).map(sample => {
+    const raw = sample[field];
+    const value = raw != null && /^\d+$/.test(raw) ? Number(raw) : null;
+    return { at: Date.parse(sample.at), value: value != null && Number.isFinite(value) ? value : null };
+  });
+}
+
 export interface VenueSales { count: number; volumeLovelace: bigint }
 export interface VenueLiquidity {
   listingCount: number;
@@ -93,6 +142,8 @@ export interface VenueProfileRow extends ProtocolProfile { venue: string }
 export interface VenueRow {
   key: string;
   label: string;
+  logo: VenueLogo | null;
+  disabledReason: string | null;
   status: VenueStatus;
   actions: string[];
   profiles: VenueProfileRow[];
@@ -151,6 +202,8 @@ export function buildVenueRows(venues: readonly ProtocolVenue[]): VenueRow[] {
       merged.set(key, {
         key,
         label: VENUE_LABEL[venue.venue as Venue] ?? venue.venue,
+        logo: VENUE_LOGO[key] ?? null,
+        disabledReason: null,
         status: venue.status,
         actions: [...actions],
         profiles,
@@ -165,6 +218,7 @@ export function buildVenueRows(venues: readonly ProtocolVenue[]): VenueRow[] {
     existing.liquidity = addLiquidity(existing.liquidity, liquidity);
   }
   const rows = [...merged.values()];
+  for (const row of rows) row.disabledReason = row.status === "disabled" ? disabledReason(row.key) : null;
   const known = rows.every(row => row.liquidity);
   const total = known ? rows.reduce((sum, row) => sum + row.liquidity!.sales["30d"].volumeLovelace, 0n) : 0n;
   for (const row of rows) {

@@ -26,8 +26,20 @@ const (
 	// ProtocolHeartbeatMax mirrors the console: a source worker whose process
 	// observation is older than this is not trusted to have a current head.
 	ProtocolHeartbeatMax = 45 * time.Second
-	protocolQueryTimeout = 30 * time.Second
-	maxJSSafeSlot        = 9007199254740991
+	// ProtocolTipFreshness mirrors the console's two minute node-head bound. A
+	// head observed longer ago is stale: the API withholds lag for it and the
+	// history never samples it.
+	ProtocolTipFreshness = 2 * time.Minute
+	// ProtocolTipFutureSkew tolerates small clock differences between the
+	// chain-source worker and the reader before a head counts as invalid.
+	ProtocolTipFutureSkew = 5 * time.Second
+	protocolQueryTimeout  = 30 * time.Second
+	maxJSSafeSlot         = 9007199254740991
+	// ProtocolHistoryInterval is the minimum spacing of history samples,
+	// ProtocolHistoryMaxSamples the cap and ProtocolHistoryWindow the age limit.
+	ProtocolHistoryInterval   = 5 * time.Minute
+	ProtocolHistoryMaxSamples = 288
+	ProtocolHistoryWindow     = 24 * time.Hour
 )
 
 var protocolBlockHash = regexp.MustCompile(`^[0-9a-f]{64}$`)
@@ -68,6 +80,14 @@ type ProtocolRollupLiquidity struct {
 	Venues     map[string]ProtocolVenueLiquidity `json:"venues"`
 }
 
+// ProtocolHistorySample is one point of the chain-tip history. Either slot is
+// null when it was unknown at sampling time; unknown is never stored as zero.
+type ProtocolHistorySample struct {
+	At          time.Time `json:"at"`
+	CoveredSlot *int64    `json:"coveredSlot"`
+	TipSlot     *int64    `json:"tipSlot"`
+}
+
 // ProtocolRollup is the versioned document stored in operations.home_rollups.
 // Every field other than the version, network and update time may be null:
 // unknown is never stored as zero.
@@ -78,6 +98,8 @@ type ProtocolRollup struct {
 	CoveredSlot   *int64                   `json:"coveredSlot"`
 	Liquidity     *ProtocolRollupLiquidity `json:"liquidity"`
 	UpdatedAt     time.Time                `json:"updatedAt"`
+	// History is optional: rows written before it existed decode with none.
+	History []ProtocolHistorySample `json:"history,omitempty"`
 }
 
 // ValidProtocolTip applies the console's node-head validation to a stored tip.
@@ -144,7 +166,51 @@ func MergeProtocolFacts(existing *ProtocolRollup, network string, tip *ProtocolR
 	}
 	row.CoveredSlot = covered
 	row.UpdatedAt = now.UTC()
+	var sampleTip *int64
+	// Only a head observed within ProtocolTipFreshness is sampled: a worker whose
+	// heartbeat continues while its head is frozen must not read as lag.
+	if age := now.Sub(tip.observedAtOrZero()); ValidProtocolTip(tip) && row.Tip != nil && row.Tip.Slot == tip.Slot && row.Tip.ObservedAt.Equal(tip.ObservedAt) && age >= -ProtocolTipFutureSkew && age <= ProtocolTipFreshness {
+		slot := tip.Slot
+		sampleTip = &slot
+	}
+	row.History = appendProtocolHistory(row.History, ProtocolHistorySample{At: now.UTC(), CoveredSlot: covered, TipSlot: sampleTip})
 	return row
+}
+
+func (t *ProtocolRollupTip) observedAtOrZero() time.Time {
+	if t == nil {
+		return time.Time{}
+	}
+	return t.ObservedAt
+}
+
+// appendProtocolHistory keeps the history bounded and ordered by At. A sample is
+// added only when none exists or the newest is at least ProtocolHistoryInterval
+// older than the new one, so a skewed clock (a sample at or before the newest)
+// can neither reorder nor duplicate. Samples dated more than one interval after
+// the new one (a replica whose clock ran ahead) are dropped so they cannot block
+// appends forever. Samples older than ProtocolHistoryWindow
+// before the new sample are dropped, and at most ProtocolHistoryMaxSamples of
+// the newest remain.
+func appendProtocolHistory(history []ProtocolHistorySample, sample ProtocolHistorySample) []ProtocolHistorySample {
+	out := make([]ProtocolHistorySample, 0, len(history)+1)
+	cutoff := sample.At.Add(-ProtocolHistoryWindow)
+	for _, h := range history {
+		if h.At.IsZero() || h.At.Before(cutoff) || h.At.After(sample.At.Add(ProtocolHistoryInterval)) || (len(out) > 0 && h.At.Before(out[len(out)-1].At)) {
+			continue
+		}
+		out = append(out, h)
+	}
+	if len(out) == 0 || sample.At.Sub(out[len(out)-1].At) >= ProtocolHistoryInterval {
+		out = append(out, sample)
+	}
+	if len(out) > ProtocolHistoryMaxSamples {
+		out = out[len(out)-ProtocolHistoryMaxSamples:]
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }
 
 // readNodeTip ports the console's node-head read and validation: the latest

@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 400" width="400" height="400">
+  <defs>
+    <linearGradient id="flipr-bg" x1="0.15" y1="0.9" x2="0.9" y2="0.1">
+      <stop offset="0" stop-color="#2D8CF0"/>
+      <stop offset="0.55" stop-color="#2FC0F4"/>
+      <stop offset="1" stop-color="#37EAF6"/>
+    </linearGradient>
+  </defs>
+  <circle cx="200" cy="200" r="196" fill="url(#flipr-bg)"/>
+  <g fill="#FFFFFF" stroke="#FFFFFF" stroke-width="18" stroke-linejoin="round">
+    <polygon points="149,190 95,276 203,276"/>
+    <polygon points="200,106 254,190 228,232 172,148"/>
+    <polygon points="268,224 240,276 297,276"/>
+  </g>
+</svg>

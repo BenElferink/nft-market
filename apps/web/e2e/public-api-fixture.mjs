@@ -226,12 +226,20 @@ function protocolOverview() {
   const profile = (id, role, paymentHash, actions) => ({ id, role, paymentHash, actions });
   const venue = (name, status, actions, profiles, liquidityRow) => ({ venue: name, status, actions, profiles, liquidity: liquidityRow });
   const observedAt = new Date(Date.now() - 12_000).toISOString();
+  // 24 h of 15-minute samples: coverage climbs with a few catch-up bursts; a handful of samples are missing.
+  const history = Array.from({ length: 96 }, (_, i) => {
+    const at = new Date(Date.now() - (95 - i) * 900_000).toISOString();
+    if ([20, 21, 22, 57, 71].includes(i)) return { at, observedSlot: null, coveredSlot: null, stableTargetSlot: null, distanceSlots: null };
+    const target = 163_448_752 - (95 - i) * 900;
+    const distance = Math.round(1752 + 2600 * Math.abs(Math.sin(i / 9)) * (i < 60 ? 1 : 0.35) + (i % 7) * 40);
+    return { at, observedSlot: String(target + 2160), coveredSlot: String(target - distance), stableTargetSlot: String(target), distanceSlots: String(distance) };
+  });
   return {
     generatedAt: new Date().toISOString(),
     chains: [{
       chain: "cardano",
       network: "mainnet",
-      tip: { status: "ok", observedSlot: "163450912", observedAt, stableTargetSlot: "163448752", coveredSlot: "163447000", distanceSlots: "1752", stabilitySlots: 2160 },
+      tip: { status: "ok", observedSlot: "163450912", observedAt, stableTargetSlot: "163448752", coveredSlot: "163447000", distanceSlots: "1752", stabilitySlots: 2160, history },
       venues: [
         venue("aggro", "pending", [], [], liquidity(42, sales(1, 120), sales(6, 900), sales(21, 4200))),
         venue("jpg-v2", "pending", ["buy", "unlist", "migrate"], [profile("jpg-v2-ask", "ask", "a".repeat(56), ["buy", "unlist", "migrate"])], liquidity(5000, sales(40, 6000), sales(260, 41000), sales(900, 160000))),

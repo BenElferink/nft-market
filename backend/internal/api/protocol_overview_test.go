@@ -459,3 +459,69 @@ func TestProtocolHandlerReturnsMemoizedDocumentThroughWrap(t *testing.T) {
 		t.Fatalf("the row must be read at most once per memo window, got %d", f.calls.Load())
 	}
 }
+
+func TestProtocolHistoryDerivesStableAndDistancePerSampleWithNulls(t *testing.T) {
+	at := time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)
+	got := deriveProtocolHistory([]store.ProtocolHistorySample{
+		{At: at, TipSlot: i64(10000), CoveredSlot: i64(5000)},
+		{At: at.Add(5 * time.Minute), TipSlot: i64(10000), CoveredSlot: i64(9000)}, // covered ahead clamps
+		{At: at.Add(10 * time.Minute), TipSlot: i64(100), CoveredSlot: i64(0)},     // young chain
+		{At: at.Add(15 * time.Minute), TipSlot: nil, CoveredSlot: i64(42)},
+		{At: at.Add(20 * time.Minute), TipSlot: i64(10000), CoveredSlot: nil},
+		{At: at.Add(25 * time.Minute)},
+	})
+	want := [][5]string{
+		{at.Format(time.RFC3339Nano), "10000", "5000", "7840", "2840"},
+		{at.Add(5 * time.Minute).Format(time.RFC3339Nano), "10000", "9000", "7840", "0"},
+		{at.Add(10 * time.Minute).Format(time.RFC3339Nano), "100", "0", "0", "0"},
+		{at.Add(15 * time.Minute).Format(time.RFC3339Nano), "<nil>", "42", "<nil>", "<nil>"},
+		{at.Add(20 * time.Minute).Format(time.RFC3339Nano), "10000", "<nil>", "7840", "<nil>"},
+		{at.Add(25 * time.Minute).Format(time.RFC3339Nano), "<nil>", "<nil>", "<nil>", "<nil>"},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("len %d", len(got))
+	}
+	for i, w := range want {
+		g := got[i]
+		if g.At != w[0] || str(g.ObservedSlot) != w[1] || str(g.CoveredSlot) != w[2] || str(g.StableTargetSlot) != w[3] || str(g.DistanceSlots) != w[4] {
+			t.Fatalf("sample %d: %+v", i, g)
+		}
+	}
+	if empty := deriveProtocolHistory(nil); empty == nil || len(empty) != 0 {
+		t.Fatal("no history must be an empty array")
+	}
+	many := make([]store.ProtocolHistorySample, 300)
+	for i := range many {
+		many[i] = store.ProtocolHistorySample{At: at.Add(time.Duration(i) * time.Minute)}
+	}
+	if capped := deriveProtocolHistory(many); len(capped) != 288 || capped[0].At != many[12].At.Format(time.RFC3339Nano) {
+		t.Fatalf("cap keeps the newest 288: %d", len(capped))
+	}
+}
+
+func TestProtocolHistoryAppearsOnTheWireAndDefaultsToEmpty(t *testing.T) {
+	now := time.Now()
+	row := rollupRow(now, 10000, time.Second, i64(5000), nil, time.Second)
+	row.History = []store.ProtocolHistorySample{{At: now.Add(-time.Hour), TipSlot: i64(9000), CoveredSlot: i64(4000)}}
+	snap, err := collectProtocol(context.Background(), &fakeProtocolSources{row: row}, "mainnet")
+	if err != nil {
+		t.Fatal(err)
+	}
+	projected, err := projectResponse("GET /protocol", buildProtocolOverview("mainnet", snap, time.Now()))
+	if err != nil {
+		t.Fatalf("history violates the contract: %v", err)
+	}
+	raw, _ := json.Marshal(projected)
+	if !strings.Contains(string(raw), `"history":[{"at":`) || !strings.Contains(string(raw), `"distanceSlots":"2840"`) || strings.Contains(strings.ToLower(string(raw)), "blockhash") {
+		t.Fatalf("history wire: %s", raw)
+	}
+	snap, _ = collectProtocol(context.Background(), &fakeProtocolSources{}, "mainnet")
+	projected, err = projectResponse("GET /protocol", buildProtocolOverview("mainnet", snap, time.Now()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ = json.Marshal(projected)
+	if !strings.Contains(string(raw), `"history":[]`) {
+		t.Fatalf("empty history: %s", raw)
+	}
+}

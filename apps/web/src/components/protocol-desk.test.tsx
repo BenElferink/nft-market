@@ -29,6 +29,7 @@ const okTip: ProtocolTip = {
   coveredSlot: "123456789012000000",
   distanceSlots: "343518",
   stabilitySlots: 2160,
+  history: [],
 };
 function overview(tip: ProtocolTip = okTip, venues: ProtocolVenue[] = [venue("aggro")]): ProtocolOverview {
   const chain: ProtocolChain = { chain: "cardano", network: "mainnet", tip, venues };
@@ -48,6 +49,8 @@ const release: ContractRelease = {
 };
 const view = (data = overview(), rel: ContractRelease | null = release) => render(<ProtocolDesk overview={data} release={rel} now={NOW} />);
 const stat = (id: string) => screen.getByTestId(id);
+const supportedActions = (card: HTMLElement) =>
+  [...within(card).getByTestId("venue-actions").querySelectorAll<HTMLElement>("[data-supported='true']")].map(li => li.dataset.action);
 
 describe("chain tip", () => {
   it("shows a synced tip with exactly grouped big slots and the observed age", () => {
@@ -61,7 +64,6 @@ describe("chain tip", () => {
     expect(stat("tip-observed")).toHaveTextContent("123,456,789,012,345,678");
     expect(stat("tip-distance")).toHaveTextContent("343,518 slots");
     expect(screen.getByTestId("tip-age")).toHaveTextContent("Observed 12 s ago");
-    expect(screen.getByText(/node head minus 2,160 slots/)).toBeInTheDocument();
   });
   it("labels a stale tip and keeps withheld values unknown rather than zero", () => {
     view(overview({ ...okTip, status: "stale", stableTargetSlot: null, distanceSlots: null }));
@@ -71,7 +73,7 @@ describe("chain tip", () => {
     expect(stat("tip-distance").querySelector("dd")).toHaveTextContent(/^—$/);
   });
   it("labels an unavailable tip with every unknown value as a dash", () => {
-    view(overview({ status: "unavailable", observedSlot: null, observedAt: null, stableTargetSlot: null, coveredSlot: null, distanceSlots: null, stabilitySlots: 2160 }));
+    view(overview({ status: "unavailable", observedSlot: null, observedAt: null, stableTargetSlot: null, coveredSlot: null, distanceSlots: null, stabilitySlots: 2160, history: [] }));
     expect(screen.getByTestId("tip-status")).toHaveTextContent("Unavailable");
     for (const id of ["tip-covered", "tip-target", "tip-observed", "tip-distance"]) expect(stat(id).querySelector("dd")).toHaveTextContent(/^—$/);
     expect(screen.queryByTestId("tip-age")).not.toBeInTheDocument();
@@ -101,7 +103,7 @@ describe("venues", () => {
     expect(within(jpg[0]).getByTestId("venue-sales-30d")).toHaveTextContent("₳9,007,199,254,740,994");
     expect(within(jpg[0]).getByTestId("venue-status")).toHaveTextContent("Active");
     expect(within(jpg[0]).getAllByTestId("venue-profile")).toHaveLength(2);
-    expect(within(jpg[0]).getByTestId("venue-actions")).toHaveTextContent("Buy · Unlist");
+    expect(supportedActions(jpg[0])).toEqual(["buy", "unlist"]);
   });
   it("uses readable status labels and sorts active/pending by 30d volume with disabled last", () => {
     view(overview(okTip, venues));
@@ -109,19 +111,15 @@ describe("venues", () => {
     expect(cards.map(card => card.dataset.venue)).toEqual(["jpg", "aggro", "wayup", "tokhun"]);
     const tokhun = cards.at(-1)!;
     expect(within(tokhun).getByTestId("venue-status")).toHaveTextContent("Disabled");
-    expect(within(tokhun).getByTestId("venue-actions")).toHaveTextContent("None");
+    expect(within(tokhun).queryByTestId("venue-actions")).not.toBeInTheDocument();
     expect(within(cards[1]).getByTestId("venue-status")).toHaveTextContent("Pending activation");
-    expect(within(cards[2]).getByTestId("venue-actions")).toHaveTextContent("Accept offer · Cancel offer");
+    expect(supportedActions(cards[2])).toEqual(["cancelOffer", "acceptOffer"]);
   });
   it("derives Aggro's actions from the shared capability matrix, not the empty API list", () => {
     view(overview(okTip, [venue("aggro")]));
-    const text = screen.getByTestId("venue-actions").textContent!;
+    const card = screen.getByTestId("venue-card");
     expect(VENUE_CAPABILITIES.aggro.collectionOffer).toBe(true);
-    expect(text).toContain("Buy");
-    expect(text).toContain("List");
-    expect(text).toContain("Collection offer");
-    expect(text).toContain("Update price");
-    expect(text).not.toContain("Migrate");
+    expect(supportedActions(card)).toEqual(["buy", "offer", "collectionOffer", "cancelOffer", "list", "updatePrice", "unlist", "acceptOffer"]);
   });
   it("computes share of total 30d volume and leaves unknown liquidity as a dash", () => {
     view(overview(okTip, [venue("aggro", { liquidity: liquidity(1, "3000000") }), venue("wayup", { liquidity: liquidity(1, "1000000") })]));
@@ -212,8 +210,98 @@ describe("review fixes", () => {
     expect(within(card).getByTestId("venue-sales-30d")).toHaveTextContent("2 sales");
     expect(within(card).getByTestId("venue-share")).toHaveTextContent("<0.1%");
   });
-  it("labels the action list on every card", () => {
+  it("labels the action list on every non-disabled card", () => {
     view();
-    expect(screen.getAllByText("Supported actions").length).toBe(screen.getAllByTestId("venue-card").length);
+    expect(screen.getAllByText(/^Supported (actions|once active)$/).length).toBe(screen.getAllByTestId("venue-card").length);
+  });
+});
+
+describe("fixed action matrix", () => {
+  it("lists every action on every card with text for supported and unsupported", () => {
+    view(overview(okTip, [venue("wayup", { actions: ["buy"] }), venue("flipr", { actions: [] })]));
+    for (const card of screen.getAllByTestId("venue-card")) {
+      const items = within(card).getByTestId("venue-actions").querySelectorAll("li");
+      expect(items).toHaveLength(9);
+      for (const li of items) expect(li.textContent).toMatch(/Supported|Not supported/);
+    }
+    const wayup = screen.getAllByTestId("venue-card").find(c => c.dataset.venue === "wayup")!;
+    expect(wayup.querySelector("[data-action='buy']")).toHaveTextContent(/Buy\s*Supported/);
+    expect(wayup.querySelector("[data-action='buy']")).not.toHaveTextContent("Not supported");
+    expect(wayup.querySelector("[data-action='list']")).toHaveTextContent("Not supported");
+  });
+});
+
+describe("activation boundary on action marks", () => {
+  it("uses success green and 'Supported actions' only for active venues", () => {
+    view(overview(okTip, [venue("wayup", { status: "active", actions: ["buy"] }), venue("flipr", { status: "pending", actions: ["buy"] })]));
+    const card = (id: string) => screen.getAllByTestId("venue-card").find(c => c.dataset.venue === id)!;
+    const mark = (id: string) => card(id).querySelector("[data-action='buy'] svg")!;
+    expect(within(card("wayup")).getByText("Supported actions")).toBeInTheDocument();
+    expect(mark("wayup")).toHaveClass("text-up");
+    expect(within(card("flipr")).getByText("Supported once active")).toBeInTheDocument();
+    expect(within(card("flipr")).queryByText("Supported actions")).not.toBeInTheDocument();
+    expect(mark("flipr")).not.toHaveClass("text-up");
+    expect(card("flipr").querySelector("[data-action='buy']")).toHaveTextContent("Supported");
+  });
+});
+
+describe("disabled venues", () => {
+  const disabled = (id: ProtocolVenue["venue"]) => venue(id, { status: "disabled", actions: ["buy"], profiles: [{ id: `${id}-ask`, role: "ask", paymentHash: "1".repeat(56), actions: [] }], liquidity: liquidity(7, "1000000", 4) });
+  it("shows only logo, name, badge, reason and profiles with a specific reason per venue", () => {
+    view(overview(okTip, [disabled("tokhun"), disabled("crashr"), disabled("flipr")]));
+    const card = (id: string) => screen.getAllByTestId("venue-card").find(c => c.dataset.venue === id)!;
+    expect(within(card("tokhun")).getByTestId("venue-disabled-reason")).toHaveTextContent("Disabled for safety. Tokhun's on-chain contract doesn't verify ownership, price, payment or delivery");
+    expect(within(card("crashr")).getByTestId("venue-disabled-reason")).toHaveTextContent("Disabled until verified. No verified mainnet deployment matches Crashr's audited contract source");
+    expect(within(card("flipr")).getByTestId("venue-disabled-reason")).toHaveTextContent("Not supported on Aggro yet.");
+    for (const id of ["tokhun", "crashr", "flipr"]) {
+      const c = card(id);
+      expect(within(c).queryByTestId("venue-actions")).not.toBeInTheDocument();
+      expect(within(c).queryByTestId("venue-listings")).not.toBeInTheDocument();
+      expect(within(c).queryByTestId("venue-share")).not.toBeInTheDocument();
+      expect(within(c).queryByTestId("venue-sales-30d")).not.toBeInTheDocument();
+      expect(within(c).getByText(/Registry profiles/)).toBeInTheDocument();
+    }
+  });
+});
+
+describe("venue logos", () => {
+  it("renders decorative logos with light tiles where needed", () => {
+    view(overview(okTip, [venue("aggro"), venue("jpg-v2"), venue("jpg-v3"), venue("crashr"), venue("flipr"), venue("tokenriot")]));
+    const card = (id: string) => screen.getAllByTestId("venue-card").find(c => c.dataset.venue === id)!;
+    const img = (id: string) => within(card(id)).getByTestId("venue-logo").querySelector("img");
+    expect(img("aggro")).toHaveAttribute("src", "/brands/aggro.svg");
+    expect(img("aggro")).toHaveAttribute("alt", "");
+    expect(img("jpg")).toHaveAttribute("src", "/brands/venues/jpg-store.svg");
+    expect(screen.getAllByTestId("venue-card").filter(c => c.dataset.venue === "jpg")).toHaveLength(1);
+    expect(within(card("crashr")).getByTestId("venue-logo")).toHaveAttribute("data-tile", "light");
+    expect(within(card("aggro")).getByTestId("venue-logo")).toHaveAttribute("data-tile", "default");
+    expect(img("flipr")).toHaveAttribute("src", "/brands/venues/flipr.svg");
+    expect(img("tokenriot")).toHaveAttribute("src", "/brands/venues/tokenriot.svg");
+  });
+});
+
+describe("chain tip sparklines", () => {
+  const sample = (at: string, covered: string | null, distance: string | null) => ({ at, observedSlot: null, coveredSlot: covered, stableTargetSlot: null, distanceSlots: distance });
+  it("draws labelled sparklines with gaps, colours the distance and shows a status dot", () => {
+    const history = [
+      sample("2026-11-20T10:00:00Z", "100", "50"),
+      sample("2026-11-20T10:05:00Z", null, null),
+      sample("2026-11-20T10:10:00Z", "130", "20"),
+      sample("2026-11-20T10:15:00Z", "140", "10"),
+    ];
+    view(overview({ ...okTip, history }));
+    const sparks = screen.getAllByTestId("spark");
+    expect(sparks).toHaveLength(2);
+    expect(sparks[1]).toHaveAttribute("role", "img");
+    expect(sparks[1].getAttribute("aria-label")).toBe("Distance to target: 3 samples over the last 24 hours, latest 10 slots, 1 missing");
+    // A null sample breaks the line into separate segments.
+    expect(sparks[1].querySelector("path")!.getAttribute("d")!.match(/M/g)).toHaveLength(2);
+    expect(stat("tip-distance").querySelector("dd")).toHaveClass("text-accent");
+    expect(screen.getByTestId("tip-dot")).toHaveClass("bg-up");
+  });
+  it("shows No trend yet with fewer than two samples", () => {
+    view(overview({ ...okTip, history: [sample("2026-11-20T10:00:00Z", "100", "50")] }));
+    expect(screen.getAllByText("No trend yet")).toHaveLength(2);
+    expect(screen.queryByTestId("spark")).not.toBeInTheDocument();
   });
 });

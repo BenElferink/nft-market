@@ -1870,6 +1870,14 @@ export interface components {
             profiles: components["schemas"]["ProtocolProfile"][];
             liquidity: null | components["schemas"]["ProtocolLiquidity"];
         };
+        ProtocolTipSample: {
+            /** Format: date-time */
+            at: string;
+            observedSlot: string | null;
+            coveredSlot: string | null;
+            stableTargetSlot: string | null;
+            distanceSlots: string | null;
+        };
         ProtocolTip: {
             /** @enum {string} */
             status: "ok" | "stale" | "unavailable";
@@ -1879,6 +1887,8 @@ export interface components {
             coveredSlot: string | null;
             distanceSlots: string | null;
             stabilitySlots: number;
+            /** @description Chain-tip samples taken at most every 5 minutes over the last 24 hours, oldest first. Empty when none were recorded. */
+            history: components["schemas"]["ProtocolTipSample"][];
         };
         ProtocolChain: {
             chain: components["schemas"]["ChainId"];
