@@ -3,6 +3,8 @@ import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { CollectionCard } from "./collection-card";
 import type { CollectionRecord } from "@aggro/types";
 
+const cid = "QmSRFNTxHizrcoXuNb2oKbkSgKpt6npXw8PN7WEh6hLSbQ";
+
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
@@ -71,11 +73,11 @@ describe("CollectionCard", () => {
     const observer = vi.fn();
     vi.stubGlobal("fetch", fetcher);
     vi.stubGlobal("IntersectionObserver", observer);
-    render(<CollectionCard collection={collection({ latestMintImage: "ipfs://known-mint" })} />);
+    render(<CollectionCard collection={collection({ latestMintImage: `ipfs://${cid}/known.png` })} />);
     const images = [...document.querySelectorAll("img")];
     expect(images).toHaveLength(2);
     for (const image of images) {
-      expect(image).toHaveAttribute("src", "https://gateway.pinata.cloud/ipfs/known-mint");
+      expect(image).toHaveAttribute("src", `https://api.aggro.pro/ipfs/${cid}/known.png`);
       expect(image).toHaveAttribute("loading", "lazy");
     }
     expect(fetcher).not.toHaveBeenCalled();
@@ -97,7 +99,7 @@ describe("CollectionCard", () => {
     );
     vi.stubGlobal(
       "fetch",
-      vi.fn().mockImplementation(async () => new Response('{"image":"ipfs://mint"}', { headers: { "content-type": "application/json" } })),
+      vi.fn().mockImplementation(async () => new Response(`{"image":"ipfs://${cid}/mint.png"}`, { headers: { "content-type": "application/json" } })),
     );
     render(<CollectionCard collection={collection()} />);
     expect(vi.mocked(fetch)).not.toHaveBeenCalled();
@@ -107,7 +109,7 @@ describe("CollectionCard", () => {
     );
     await waitFor(() => {
       const srcs = [...document.querySelectorAll("img")].map((img) => img.getAttribute("src"));
-      expect(srcs).toContain("https://gateway.pinata.cloud/ipfs/mint");
+      expect(srcs).toContain(`https://api.aggro.pro/ipfs/${cid}/mint.png`);
     });
   });
 

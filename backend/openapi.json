@@ -5472,7 +5472,8 @@
         "type": "object",
         "properties": {
           "src": {
-            "type": "string"
+            "type": "string",
+            "description": "Media reference for one file of the NFT. It is a content reference, not necessarily a browser-fetchable URL: IPFS media is stored as ipfs://{cid}[/path][?filename=...] (rows written before NFT-408 may still hold a gateway https URL), other values are https URLs or this API's /media/{id}. Render it through this API: /ipfs/asset/{unit}/{variant} when a unit is known, otherwise /ipfs/{cid}[/path]."
           },
           "mime": {
             "type": "string"
@@ -5508,7 +5509,8 @@
             "type": "string"
           },
           "image": {
-            "type": "string"
+            "type": "string",
+            "description": "Media reference for the listed NFT. It is a content reference, not necessarily a browser-fetchable URL: IPFS media is stored as ipfs://{cid}[/path][?filename=...] (rows written before NFT-408 may still hold a gateway https URL), other values are https URLs or this API's /media/{id}. Render it through this API: /ipfs/asset/{unit}/{variant} when a unit is known, otherwise /ipfs/{cid}[/path]."
           },
           "files": {
             "type": "array",
@@ -5724,10 +5726,12 @@
             "type": "string"
           },
           "logo": {
-            "type": "string"
+            "type": "string",
+            "description": "Collection logo reference. It is a content reference, not necessarily a browser-fetchable URL: IPFS media is stored as ipfs://{cid}[/path][?filename=...] (rows written before NFT-408 may still hold a gateway https URL), other values are https URLs or this API's /media/{id}. Render it through this API: /ipfs/asset/{unit}/{variant} when a unit is known, otherwise /ipfs/{cid}[/path]."
           },
           "banner": {
-            "type": "string"
+            "type": "string",
+            "description": "Collection banner reference. It is a content reference, not necessarily a browser-fetchable URL: IPFS media is stored as ipfs://{cid}[/path][?filename=...] (rows written before NFT-408 may still hold a gateway https URL), other values are https URLs or this API's /media/{id}. Render it through this API: /ipfs/asset/{unit}/{variant} when a unit is known, otherwise /ipfs/{cid}[/path]."
           },
           "socials": {
             "type": "object",
@@ -5816,7 +5820,8 @@
             "type": "integer"
           },
           "latestMintImage": {
-            "type": "string"
+            "type": "string",
+            "description": "Media reference of the latest minted NFT; prefer latestMintUnit. It is a content reference, not necessarily a browser-fetchable URL: IPFS media is stored as ipfs://{cid}[/path][?filename=...] (rows written before NFT-408 may still hold a gateway https URL), other values are https URLs or this API's /media/{id}. Render it through this API: /ipfs/asset/{unit}/{variant} when a unit is known, otherwise /ipfs/{cid}[/path]."
           },
           "latestMintUnit": {
             "type": "string",
@@ -5863,7 +5868,8 @@
             "type": "string"
           },
           "image": {
-            "type": "string"
+            "type": "string",
+            "description": "Media reference for the sold NFT. It is a content reference, not necessarily a browser-fetchable URL: IPFS media is stored as ipfs://{cid}[/path][?filename=...] (rows written before NFT-408 may still hold a gateway https URL), other values are https URLs or this API's /media/{id}. Render it through this API: /ipfs/asset/{unit}/{variant} when a unit is known, otherwise /ipfs/{cid}[/path]."
           },
           "priceLovelace": {
             "type": "string"
@@ -6524,7 +6530,8 @@
             "type": "string"
           },
           "image": {
-            "type": "string"
+            "type": "string",
+            "description": "Media reference for the NFT the event concerns. It is a content reference, not necessarily a browser-fetchable URL: IPFS media is stored as ipfs://{cid}[/path][?filename=...] (rows written before NFT-408 may still hold a gateway https URL), other values are https URLs or this API's /media/{id}. Render it through this API: /ipfs/asset/{unit}/{variant} when a unit is known, otherwise /ipfs/{cid}[/path]."
           },
           "unit": {
             "type": "string"
@@ -6782,7 +6789,8 @@
             }
           },
           "latestMintImage": {
-            "type": "string"
+            "type": "string",
+            "description": "Media reference of the latest minted NFT; prefer latestMintUnit. It is a content reference, not necessarily a browser-fetchable URL: IPFS media is stored as ipfs://{cid}[/path][?filename=...] (rows written before NFT-408 may still hold a gateway https URL), other values are https URLs or this API's /media/{id}. Render it through this API: /ipfs/asset/{unit}/{variant} when a unit is known, otherwise /ipfs/{cid}[/path]."
           },
           "latestMintUnit": {
             "type": "string",
@@ -7490,10 +7498,12 @@
             "type": "integer"
           },
           "logo": {
-            "type": "string"
+            "type": "string",
+            "description": "Collection logo reference; send back the stored value unchanged or an approved /media/{id} URL. It is a content reference, not necessarily a browser-fetchable URL: IPFS media is stored as ipfs://{cid}[/path][?filename=...] (rows written before NFT-408 may still hold a gateway https URL), other values are https URLs or this API's /media/{id}. Render it through this API: /ipfs/asset/{unit}/{variant} when a unit is known, otherwise /ipfs/{cid}[/path]."
           },
           "banner": {
-            "type": "string"
+            "type": "string",
+            "description": "Collection banner reference; send back the stored value unchanged or an approved /media/{id} URL. It is a content reference, not necessarily a browser-fetchable URL: IPFS media is stored as ipfs://{cid}[/path][?filename=...] (rows written before NFT-408 may still hold a gateway https URL), other values are https URLs or this API's /media/{id}. Render it through this API: /ipfs/asset/{unit}/{variant} when a unit is known, otherwise /ipfs/{cid}[/path]."
           },
           "twitter": {
             "type": "string"
@@ -7557,7 +7567,8 @@
             "type": "string"
           },
           "image": {
-            "type": "string"
+            "type": "string",
+            "description": "Media reference for the held NFT. It is a content reference, not necessarily a browser-fetchable URL: IPFS media is stored as ipfs://{cid}[/path][?filename=...] (rows written before NFT-408 may still hold a gateway https URL), other values are https URLs or this API's /media/{id}. Render it through this API: /ipfs/asset/{unit}/{variant} when a unit is known, otherwise /ipfs/{cid}[/path]."
           }
         },
         "required": [

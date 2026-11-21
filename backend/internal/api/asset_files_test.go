@@ -3,6 +3,7 @@ package api
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
@@ -51,7 +52,13 @@ func TestAssetFileIndexMapping(t *testing.T) {
 	}{
 		// The indexer synthesizes files[0] from the image and dedups by src, so
 		// positions differ from the on-chain array.
-		"synthesized image first":                {fmt.Sprintf(`[{"src":%q},{"src":%q},{"src":%q}]`, a, b, c), metadata, []int16{1, 0, 2}},
+		"synthesized image first": {fmt.Sprintf(`[{"src":%q},{"src":%q},{"src":%q}]`, a, b, c), metadata, []int16{1, 0, 2}},
+		// Rows written before ipfs:// references hold gateway URLs; rows written
+		// after hold ipfs://. Both must map, including a mix in one catalogue.
+		"old gateway-form catalogue":             {fmt.Sprintf(`[{"src":%q},{"src":%q},{"src":%q}]`, a, b, c), metadata, []int16{1, 0, 2}},
+		"new ipfs-form catalogue":                {`[{"src":"ipfs://QmA/a.png"},{"src":"ipfs://QmB/index.html"},{"src":"ipfs://QmC/c.mp3"}]`, metadata, []int16{1, 0, 2}},
+		"mixed-form catalogue":                   {fmt.Sprintf(`[{"src":%q},{"src":"ipfs://QmB/index.html"}]`, a), metadata, []int16{1, 0}},
+		"old form with filename":                 {`[{"src":"https://gateway.pinata.cloud/ipfs/QmA/a.png?filename=a.png"}]`, `{"files":["ipfs://QmA/a.png?filename=a.png"]}`, []int16{0}},
 		"synthesized image absent from metadata": {fmt.Sprintf(`[{"src":"https://gateway.pinata.cloud/ipfs/QmZ/z.png"},{"src":%q}]`, b), metadata, []int16{-1, 0}},
 		"metadata files not an array":            {fmt.Sprintf(`[{"src":%q}]`, a), `{"files":{"src":"ipfs://QmA/a.png"}}`, []int16{-1}},
 		"no metadata":                            {fmt.Sprintf(`[{"src":%q}]`, a), `{}`, []int16{-1}},
@@ -65,6 +72,26 @@ func TestAssetFileIndexMapping(t *testing.T) {
 				t.Fatalf("got %v want %v", got, test.want)
 			}
 		})
+	}
+}
+
+// Rows written before ipfs:// references are the legacy gateway prefix plus the
+// raw on-chain content verbatim, so paths that need escaping must still map.
+func TestAssetFileIndexMapsLegacyRowsWithEscapedPaths(t *testing.T) {
+	const legacy = "https://gateway.pinata.cloud/ipfs/"
+	for _, name := range []string{"a b.mp3", "ártwork.mp3", "a (1).mp3", "a#b.mp3", "a%zz.mp3", "a%20b.mp3", "a%2Fb.mp3", "a?filename=a b.mp3"} {
+		raw := "QmA/" + name
+		metadata, _ := json.Marshal(map[string]any{"files": []any{"ipfs://QmOther/x.png", "ipfs://" + raw}})
+		for form, src := range map[string]string{"legacy": legacy + raw, "ref": "ipfs://" + raw} {
+			files, _ := json.Marshal([]map[string]string{{"src": src}})
+			if got := assetFileIndex(files, metadata); fmt.Sprint(got) != "[1]" {
+				t.Errorf("%s %q: got %v want [1]", form, name, got)
+			}
+		}
+		other, _ := json.Marshal([]map[string]string{{"src": legacy + "QmA/different.mp3"}})
+		if got := assetFileIndex(other, metadata); fmt.Sprint(got) != "[-1]" {
+			t.Errorf("%q: different file mapped: %v", name, got)
+		}
 	}
 }
 

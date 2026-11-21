@@ -1,5 +1,6 @@
-import { collectionMediaLocked, collectionMediaRef, resolveCollectionMedia, type CollectionRecord } from "@aggro/types";
+import { collectionMediaLocked, collectionMediaRef, collectionStockPath, resolveCollectionMedia, type CollectionRecord } from "@aggro/types";
 import { apiMediaUrl, isAssetUnit } from "@/lib/api-media";
+import { browserGatewayUrl } from "@/lib/ipfs-gateway";
 import { classifyMedia } from "@/lib/media-kind";
 
 /**
@@ -36,5 +37,7 @@ export function collectionOgImage(collection: CollectionRecord, latestMintImage?
   const unit = collectionMintUnit(collection, latestMintImage);
   if (unit) return apiMediaUrl(unit, "thumb512");
   const media = resolveCollectionMedia(collection, latestMintImage);
-  return media.banner || media.logo;
+  const image = media.banner || media.logo;
+  // A crawler cannot fetch an ipfs:// content reference; give it the API URL.
+  return image.startsWith("ipfs://") ? browserGatewayUrl(image) || collectionStockPath("banner") : image;
 }

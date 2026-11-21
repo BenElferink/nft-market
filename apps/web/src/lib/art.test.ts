@@ -16,7 +16,8 @@ describe("stock art", () => {
   });
   it("disables arbitrary-CID server optimization while preserving direct media", () => {
     expect(nextConfig.images?.unoptimized).toBe(true);
-    expect(mediaSrc("ipfs://test", "test")).toBe("https://gateway.pinata.cloud/ipfs/test");
+    // An invalid ipfs:// reference has no fetchable form and never becomes a gateway URL.
+    expect(mediaSrc("ipfs://test", "test")).toBe("/art/token.svg");
   });
   it("uses one transparent neutral placeholder for every asset seed", () => {
     const svg = renderArtSvg("alpha-unit", "token");
@@ -35,7 +36,11 @@ describe("stock art", () => {
     expect(mediaSrc("/api/art/abc?kind=banner", "abc")).toBe("/art/banner.svg");
     expect(mediaSrc("/api/art/abc?kind=logo", "abc", "token")).toBe("/art/logo.svg");
     expect(mediaSrc("/demo/clip.webm", "abc")).toBe("/demo/clip.webm");
-    expect(mediaSrc("ipfs://QmHash", "abc")).toBe("https://gateway.pinata.cloud/ipfs/QmHash");
+    expect(mediaSrc("ipfs://QmHash", "abc")).toBe("/art/token.svg");
+    const cid = "QmSRFNTxHizrcoXuNb2oKbkSgKpt6npXw8PN7WEh6hLSbQ";
+    for (const stored of [`ipfs://${cid}/a.png?filename=a.png`, `https://gateway.pinata.cloud/ipfs/${cid}/a.png?filename=a.png`]) {
+      expect(mediaSrc(stored, "abc")).toBe(`https://api.aggro.pro/ipfs/${cid}/a.png?filename=a.png`);
+    }
     expect(mediaSrc(undefined, "seed")).toBe("/art/token.svg");
     expect(mediaSrc(undefined, "seed", "banner")).toBe("/art/banner.svg");
     expect(mediaSrc(undefined, "seed", "logo")).toBe("/art/logo.svg");

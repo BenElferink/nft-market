@@ -37,7 +37,7 @@ func TestMetadataGeneralSemanticTreeAndDeterministicTraits(t *testing.T) {
 			t.Fatalf("publisher field escaped semantic namespace: %s", key)
 		}
 	}
-	if got["name"] != "SpaceBud" || got["description"] != "A bud" || got["image"] != "https://gateway.pinata.cloud/ipfs/art" {
+	if got["name"] != "SpaceBud" || got["description"] != "A bud" || got["image"] != "ipfs://art" {
 		t.Fatal(got)
 	}
 	want := []store.Document{
@@ -173,7 +173,7 @@ func TestMetadataMergeSemanticSourceFallback(t *testing.T) {
 	before := string(store.JSON(current)) + string(store.JSON(incoming))
 	got := MergeMetadata(current, incoming)
 	tree := mapOf(got["metadata"])
-	if got["name"] != "current" || got["image"] != "https://gateway.pinata.cloud/ipfs/art" || !reflect.DeepEqual(tree["traits"], []any{"Hat"}) || !reflect.DeepEqual(tree["properties"], store.Document{"color": "Red", "nil": nil, "rarity": json.Number("3")}) {
+	if got["name"] != "current" || got["image"] != "ipfs://art" || !reflect.DeepEqual(tree["traits"], []any{"Hat"}) || !reflect.DeepEqual(tree["properties"], store.Document{"color": "Red", "nil": nil, "rarity": json.Number("3")}) {
 		t.Fatal(got)
 	}
 	expectedTraits, valid := metadataTraits(tree)
@@ -218,7 +218,7 @@ func TestMetadataLegacyLabelZeroRetainsCustomAssetFields(t *testing.T) {
 	if unrelated := CIP25(store.Document{"0": store.Document{"asset": store.Document{"custom": math.NaN()}}}, p+hex.EncodeToString([]byte("Bud"))); len(unrelated) != 0 {
 		t.Fatal("unattributed label0 affected asset", unrelated)
 	}
-	if !reflect.DeepEqual(got["metadata"], asset) || got["name"] != "Bud" || got["image"] != "https://gateway.pinata.cloud/ipfs/art" || len(got["traits"].([]store.Document)) != 4 {
+	if !reflect.DeepEqual(got["metadata"], asset) || got["name"] != "Bud" || got["image"] != "ipfs://art" || len(got["traits"].([]store.Document)) != 4 {
 		t.Fatal(got)
 	}
 }

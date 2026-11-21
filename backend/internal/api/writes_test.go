@@ -586,6 +586,56 @@ func TestApprovedMediaRejectsAnotherPolicyAndPrivateObjectKeys(t *testing.T) {
 	}
 }
 
+// Unchanged logo/banner values must keep saving across the stored-form change:
+// a settings form opened while the row held a gateway URL echoes that string,
+// and the stored value may since have become an ipfs:// reference (or the
+// reverse). No database is needed because equality returns before the lookup.
+func TestApprovedMediaAcceptsUnchangedValueInEitherStoredForm(t *testing.T) {
+	s := Server{Config: config.Config{Public: config.Public{APIOrigin: "https://api.aggro.pro"}}}
+	const cid = "QmSRFNTxHizrcoXuNb2oKbkSgKpt6npXw8PN7WEh6hLSbQ"
+	old := "https://gateway.pinata.cloud/ipfs/" + cid + "/logo%20a.png?filename=logo.png"
+	ref := "ipfs://" + cid + "/logo%20a.png?filename=logo.png"
+	for name, test := range map[string]struct{ raw, existing string }{
+		"old echoed, ref stored": {old, ref}, "ref echoed, old stored": {ref, old},
+		"old echoed, old stored": {old, old}, "ref echoed, ref stored": {ref, ref},
+		"cleared": {"", ref},
+	} {
+		if !s.approvedMedia(context.Background(), strings.Repeat("a", 56), test.raw, test.existing) {
+			t.Errorf("%s: unchanged value rejected", name)
+		}
+	}
+	// A stored legacy value whose path needs escaping, echoed back by the CMS in
+	// its escaped form, is still the unchanged value.
+	stored := "https://gateway.pinata.cloud/ipfs/" + cid + "/a (1).png"
+	for _, echoed := range []string{"ipfs://" + cid + "/a%20(1).png", "ipfs://" + cid + "/a%20%281%29.png", "ipfs://" + cid + "/a (1).png"} {
+		if !s.approvedMedia(context.Background(), strings.Repeat("a", 56), echoed, stored) {
+			t.Errorf("unchanged escaped logo rejected: stored %q echoed %q", stored, echoed)
+		}
+	}
+	if s.approvedMedia(context.Background(), strings.Repeat("a", 56), "ipfs://"+cid+"/other.png", old) {
+		t.Error("a different IPFS reference must still require uploaded media")
+	}
+}
+
+func TestSettingsStoresExistingBytesForEchoedSameMedia(t *testing.T) {
+	const cid = "QmSRFNTxHizrcoXuNb2oKbkSgKpt6npXw8PN7WEh6hLSbQ"
+	ref := "ipfs://" + cid + "/a (1).png"
+	upload := "https://api.aggro.pro/media/" + strings.Repeat("a", 32)
+	for _, test := range []struct{ raw, existing, want string }{
+		{"https://gateway.pinata.cloud/ipfs/" + cid + "/a (1).png", ref, ref},
+		{"ipfs://" + cid + "/a%20(1).png", ref, ref},
+		{"https://ipfs.io/ipfs/" + cid + "/a%20(1).png", ref, ref},
+		{ref, ref, ref},
+		{"", ref, ""},
+		{upload, ref, upload},
+		{"ipfs://" + cid + "/other.png", ref, "ipfs://" + cid + "/other.png"},
+	} {
+		if got := storedMedia(test.raw, test.existing); got != test.want {
+			t.Errorf("storedMedia(%q, %q) = %q, want %q", test.raw, test.existing, got, test.want)
+		}
+	}
+}
+
 func (f *ownershipFixture) resyncRequest() *http.Request {
 	stamp := time.Now().UnixMilli()
 	stake, address, key := f.ownerDetails()

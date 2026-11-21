@@ -1,4 +1,4 @@
-import type { AssetMedia } from "@aggro/types";
+import { mediaKey, type AssetMedia } from "@aggro/types";
 
 export type MediaKind = "image" | "video" | "audio" | "model" | "html" | "unknown";
 
@@ -57,8 +57,10 @@ export function listingFiles(listing: { image?: string; files?: AssetMedia[] }):
   const out: AssetMedia[] = [];
   for (const item of [{ src: listing.image ?? "" }, ...(listing.files ?? [])]) {
     const src = item.src?.trim();
-    if (!src || seen.has(src)) continue;
-    seen.add(src);
+    // Rows written before ipfs:// references hold gateway URLs: dedupe by canonical form.
+    const key = mediaKey(src ?? "");
+    if (!src || seen.has(key)) continue;
+    seen.add(key);
     const next: AssetMedia = { src };
     if (item.mime) next.mime = item.mime;
     if (item.name) next.name = item.name;

@@ -30,7 +30,32 @@ describe("classifyMedia", () => {
   });
 });
 
+describe("ipfs:// references classify like the equivalent gateway URL", () => {
+  const cid = "QmSRFNTxHizrcoXuNb2oKbkSgKpt6npXw8PN7WEh6hLSbQ";
+  it.each([
+    ["image.png?filename=x.png", "image"],
+    ["image.png", "image"],
+    ["art.webp", "image"],
+    ["clip.mp4", "video"],
+    ["track.mp3?filename=t.mp3", "audio"],
+    ["model.glb", "model"],
+    ["index.html", "html"],
+    ["", "image"],
+    ["?filename=x.png", "image"],
+  ])("%s", (tail, kind) => {
+    const path = tail && !tail.startsWith("?") ? `/${tail}` : tail;
+    expect(classifyMedia(`ipfs://${cid}${path}`)).toBe(kind);
+    expect(classifyMedia(`ipfs://${cid}${path}`)).toBe(classifyMedia(`https://gateway.pinata.cloud/ipfs/${cid}${path}`));
+    expect(classifyMedia(`ipfs://${cid}${path}`, "application/octet-stream")).toBe(classifyMedia(`https://gateway.pinata.cloud/ipfs/${cid}${path}`, "application/octet-stream"));
+  });
+});
+
 describe("listingFiles", () => {
+  it("dedupes an image stored as an old gateway URL against its ipfs:// files entry", () => {
+    const cid = "QmSRFNTxHizrcoXuNb2oKbkSgKpt6npXw8PN7WEh6hLSbQ";
+    expect(listingFiles({ image: `https://gateway.pinata.cloud/ipfs/${cid}/a.png`, files: [{ src: `ipfs://${cid}/a.png` }, { src: `ipfs://${cid}/b.mp3` }] }))
+      .toEqual([{ src: `https://gateway.pinata.cloud/ipfs/${cid}/a.png` }, { src: `ipfs://${cid}/b.mp3` }]);
+  });
   it("prepends the primary image and skips duplicate srcs", () => {
     expect(listingFiles({ image: "/a.svg" })).toEqual([{ src: "/a.svg" }]);
     expect(

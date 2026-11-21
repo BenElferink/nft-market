@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import type { Listing } from "@aggro/types";
+import { sameMediaRef, type Listing } from "@aggro/types";
 import { MediaWell, NftMedia } from "@/components/nft-media";
 import { listingFiles } from "@/lib/media-kind";
 
@@ -10,12 +10,12 @@ export function AssetMediaGallery({ listing }: { listing: Listing }) {
   const [index, setIndex] = useState(0);
   const active = files[Math.min(index, Math.max(files.length - 1, 0))];
   // The asset image variants serve the catalogue image only, never alternate files.
-  const unitFor = (src?: string) => (src === listing.image ? listing.asset.unit : undefined);
+  const unitFor = (src?: string) => (sameMediaRef(src, listing.image) ? listing.asset.unit : undefined);
   // Audio and video load through the API files route, addressed by the file's
   // position in the catalogue's own files list (not the display order, which
   // prepends the image). The image field can be synthesized into files[0] without
   // being on-chain file metadata the route can address, so it stays on the legacy path.
-  const fileIndex = active && active.src !== listing.image ? (listing.files ?? []).findIndex(file => file.src === active.src) : -1;
+  const fileIndex = active && !sameMediaRef(active.src, listing.image) ? (listing.files ?? []).findIndex(file => sameMediaRef(file.src, active.src)) : -1;
 
   return (
     <div className="min-w-0 w-full space-y-3" data-testid="asset-media-gallery">

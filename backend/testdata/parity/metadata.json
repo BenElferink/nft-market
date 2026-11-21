@@ -32,14 +32,14 @@
       },
       "expected": {
         "name": "SpaceBud #10",
-        "image": "https://gateway.pinata.cloud/ipfs/QmHash",
+        "image": "ipfs://QmHash",
         "files": [
           {
-            "src": "https://gateway.pinata.cloud/ipfs/QmHash",
+            "src": "ipfs://QmHash",
             "mime": "image/png"
           },
           {
-            "src": "https://gateway.pinata.cloud/ipfs/QmClip",
+            "src": "ipfs://QmClip",
             "mime": "video/mp4",
             "name": "clip"
           }
@@ -163,10 +163,10 @@
         "image": "https://ipfs.io/ipfs/QmHash?filename=art.png"
       },
       "expected": {
-        "image": "https://gateway.pinata.cloud/ipfs/QmHash?filename=art.png",
+        "image": "ipfs://QmHash?filename=art.png",
         "files": [
           {
-            "src": "https://gateway.pinata.cloud/ipfs/QmHash?filename=art.png"
+            "src": "ipfs://QmHash?filename=art.png"
           }
         ],
         "metadata": {
@@ -182,10 +182,10 @@
         "image": "IPFS://ipfs/QmHash"
       },
       "expected": {
-        "image": "https://gateway.pinata.cloud/ipfs/QmHash",
+        "image": "ipfs://QmHash",
         "files": [
           {
-            "src": "https://gateway.pinata.cloud/ipfs/QmHash"
+            "src": "ipfs://QmHash"
           }
         ],
         "metadata": {
@@ -201,10 +201,10 @@
         "image": "Qmaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
       },
       "expected": {
-        "image": "https://gateway.pinata.cloud/ipfs/Qmaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "image": "ipfs://Qmaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         "files": [
           {
-            "src": "https://gateway.pinata.cloud/ipfs/Qmaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            "src": "ipfs://Qmaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
           }
         ],
         "metadata": {
@@ -220,10 +220,10 @@
         "image": "ipfs/QmHash"
       },
       "expected": {
-        "image": "https://gateway.pinata.cloud/ipfs/QmHash",
+        "image": "ipfs://QmHash",
         "files": [
           {
-            "src": "https://gateway.pinata.cloud/ipfs/QmHash"
+            "src": "ipfs://QmHash"
           }
         ],
         "metadata": {
@@ -296,10 +296,10 @@
       },
       "expected": {
         "name": "Bud",
-        "image": "https://gateway.pinata.cloud/ipfs/QmFallback",
+        "image": "ipfs://QmFallback",
         "files": [
           {
-            "src": "https://gateway.pinata.cloud/ipfs/QmFallback"
+            "src": "ipfs://QmFallback"
           }
         ],
         "metadata": {
@@ -335,13 +335,13 @@
       },
       "expected": {
         "name": "Bud",
-        "image": "https://gateway.pinata.cloud/ipfs/QmCNFT",
+        "image": "ipfs://QmCNFT",
         "files": [
           {
-            "src": "https://gateway.pinata.cloud/ipfs/QmCNFT"
+            "src": "ipfs://QmCNFT"
           },
           {
-            "src": "https://gateway.pinata.cloud/ipfs/QmMovie",
+            "src": "ipfs://QmMovie",
             "mime": "video/mp4"
           }
         ],
@@ -367,10 +367,10 @@
       "input": "d8799fbf446e616d6547526566204e465445696d6167654c697066733a2f2f516d526566ff01ff",
       "expected": {
         "name": "Ref NFT",
-        "image": "https://gateway.pinata.cloud/ipfs/QmRef",
+        "image": "ipfs://QmRef",
         "files": [
           {
-            "src": "https://gateway.pinata.cloud/ipfs/QmRef"
+            "src": "ipfs://QmRef"
           }
         ],
         "metadata": {
@@ -393,10 +393,10 @@
       },
       "expected": {
         "name": "Bud",
-        "image": "https://gateway.pinata.cloud/ipfs/QmMerge",
+        "image": "ipfs://QmMerge",
         "files": [
           {
-            "src": "https://gateway.pinata.cloud/ipfs/QmMerge"
+            "src": "ipfs://QmMerge"
           }
         ],
         "description": "Original",

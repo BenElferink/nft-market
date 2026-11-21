@@ -1027,6 +1027,7 @@ export interface components {
             value: string;
         };
         AssetMedia: {
+            /** @description Media reference for one file of the NFT. It is a content reference, not necessarily a browser-fetchable URL: IPFS media is stored as ipfs://{cid}[/path][?filename=...] (rows written before NFT-408 may still hold a gateway https URL), other values are https URLs or this API's /media/{id}. Render it through this API: /ipfs/asset/{unit}/{variant} when a unit is known, otherwise /ipfs/{cid}[/path]. */
             src: string;
             mime?: string;
             name?: string;
@@ -1038,6 +1039,7 @@ export interface components {
             utxo: components["schemas"]["UtxoRef"];
             asset: components["schemas"]["AssetRef"];
             name: string;
+            /** @description Media reference for the listed NFT. It is a content reference, not necessarily a browser-fetchable URL: IPFS media is stored as ipfs://{cid}[/path][?filename=...] (rows written before NFT-408 may still hold a gateway https URL), other values are https URLs or this API's /media/{id}. Render it through this API: /ipfs/asset/{unit}/{variant} when a unit is known, otherwise /ipfs/{cid}[/path]. */
             image: string;
             files?: components["schemas"]["AssetMedia"][];
             priceLovelace: string;
@@ -1104,7 +1106,9 @@ export interface components {
             titleOwnerSet?: boolean;
             mediaOwnerSet?: boolean;
             description: string;
+            /** @description Collection logo reference. It is a content reference, not necessarily a browser-fetchable URL: IPFS media is stored as ipfs://{cid}[/path][?filename=...] (rows written before NFT-408 may still hold a gateway https URL), other values are https URLs or this API's /media/{id}. Render it through this API: /ipfs/asset/{unit}/{variant} when a unit is known, otherwise /ipfs/{cid}[/path]. */
             logo: string;
+            /** @description Collection banner reference. It is a content reference, not necessarily a browser-fetchable URL: IPFS media is stored as ipfs://{cid}[/path][?filename=...] (rows written before NFT-408 may still hold a gateway https URL), other values are https URLs or this API's /media/{id}. Render it through this API: /ipfs/asset/{unit}/{variant} when a unit is known, otherwise /ipfs/{cid}[/path]. */
             banner: string;
             socials: {
                 twitter?: string;
@@ -1135,6 +1139,7 @@ export interface components {
             catalogRetryableErrors?: number;
             catalogGapParked?: boolean;
             revision?: number;
+            /** @description Media reference of the latest minted NFT; prefer latestMintUnit. It is a content reference, not necessarily a browser-fetchable URL: IPFS media is stored as ipfs://{cid}[/path][?filename=...] (rows written before NFT-408 may still hold a gateway https URL), other values are https URLs or this API's /media/{id}. Render it through this API: /ipfs/asset/{unit}/{variant} when a unit is known, otherwise /ipfs/{cid}[/path]. */
             latestMintImage?: string;
             /** @description Unit of the latest minted NFT with an image, excluding CIP-68 reference tokens. Serve it through /ipfs/asset/{unit}/{variant}. Absent when the collection has no such mint. */
             latestMintUnit?: string;
@@ -1155,6 +1160,7 @@ export interface components {
             chain?: components["schemas"]["ChainId"];
             asset: components["schemas"]["AssetRef"];
             name: string;
+            /** @description Media reference for the sold NFT. It is a content reference, not necessarily a browser-fetchable URL: IPFS media is stored as ipfs://{cid}[/path][?filename=...] (rows written before NFT-408 may still hold a gateway https URL), other values are https URLs or this API's /media/{id}. Render it through this API: /ipfs/asset/{unit}/{variant} when a unit is known, otherwise /ipfs/{cid}[/path]. */
             image: string;
             priceLovelace: string;
             soldAt: string;
@@ -1312,6 +1318,7 @@ export interface components {
             /** @enum {string} */
             kind: "list" | "unlist" | "update-price" | "sale" | "bid" | "accept" | "reject" | "cancel" | "update-auction" | "redeem-activity";
             policyId?: string;
+            /** @description Media reference for the NFT the event concerns. It is a content reference, not necessarily a browser-fetchable URL: IPFS media is stored as ipfs://{cid}[/path][?filename=...] (rows written before NFT-408 may still hold a gateway https URL), other values are https URLs or this API's /media/{id}. Render it through this API: /ipfs/asset/{unit}/{variant} when a unit is known, otherwise /ipfs/{cid}[/path]. */
             image?: string;
             unit?: string;
             title?: string;
@@ -1367,6 +1374,7 @@ export interface components {
             listings: components["schemas"]["Listing"][];
             offers: components["schemas"]["Offer"][];
             sales: components["schemas"]["Sale"][];
+            /** @description Media reference of the latest minted NFT; prefer latestMintUnit. It is a content reference, not necessarily a browser-fetchable URL: IPFS media is stored as ipfs://{cid}[/path][?filename=...] (rows written before NFT-408 may still hold a gateway https URL), other values are https URLs or this API's /media/{id}. Render it through this API: /ipfs/asset/{unit}/{variant} when a unit is known, otherwise /ipfs/{cid}[/path]. */
             latestMintImage: string;
             /** @description Unit of the latest minted NFT with an image, excluding CIP-68 reference tokens. Serve it through /ipfs/asset/{unit}/{variant}. Absent when the collection has no such mint. */
             latestMintUnit?: string;
@@ -1533,7 +1541,9 @@ export interface components {
             ownerStakeKey: string;
             ownerAddress: string;
             royaltyBps: number;
+            /** @description Collection logo reference; send back the stored value unchanged or an approved /media/{id} URL. It is a content reference, not necessarily a browser-fetchable URL: IPFS media is stored as ipfs://{cid}[/path][?filename=...] (rows written before NFT-408 may still hold a gateway https URL), other values are https URLs or this API's /media/{id}. Render it through this API: /ipfs/asset/{unit}/{variant} when a unit is known, otherwise /ipfs/{cid}[/path]. */
             logo: string;
+            /** @description Collection banner reference; send back the stored value unchanged or an approved /media/{id} URL. It is a content reference, not necessarily a browser-fetchable URL: IPFS media is stored as ipfs://{cid}[/path][?filename=...] (rows written before NFT-408 may still hold a gateway https URL), other values are https URLs or this API's /media/{id}. Render it through this API: /ipfs/asset/{unit}/{variant} when a unit is known, otherwise /ipfs/{cid}[/path]. */
             banner: string;
             twitter: string;
             discord: string;
@@ -1549,6 +1559,7 @@ export interface components {
             quantity?: string;
             decimals?: number;
             name: string;
+            /** @description Media reference for the held NFT. It is a content reference, not necessarily a browser-fetchable URL: IPFS media is stored as ipfs://{cid}[/path][?filename=...] (rows written before NFT-408 may still hold a gateway https URL), other values are https URLs or this API's /media/{id}. Render it through this API: /ipfs/asset/{unit}/{variant} when a unit is known, otherwise /ipfs/{cid}[/path]. */
             image?: string;
         };
         ReleaseScript: {

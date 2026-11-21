@@ -3,10 +3,41 @@
 Valid IPFS media loads through one public API request:
 `GET /ipfs/{CID}/{encoded path}?filename=...`. The API uses only the free public
 `gateway.pinata.cloud` gateway, without credentials. Ordinary HTTPS,
-Arweave and approved private owner uploads retain their sources. Existing stored
-metadata and API media fields remain compatible; safe stored URLs from the retired
-dedicated gateway normalize to public delivery. No database migration is needed.
+Arweave and approved private owner uploads retain their sources.
 Arbitrary Next.js optimization stays disabled.
+
+## Stored form
+
+The indexer stores IPFS media as a content reference, never as a gateway URL:
+`ipfs://{CID}[/{encoded path}][?filename=...]`. `indexer.MediaURL` produces it from
+`ipfs://` values, `ipfs://ipfs/` values, `ipfs/` paths, bare CIDs and the known
+gateway URLs (the public gateway, `ipfs.io`, `dweb.link`, `nftstorage.link`,
+`cloudflare-ipfs.com`, `w3s.link` and the retired dedicated gateway). Validation is
+unchanged, including rejection of unsafe retired-gateway URLs. Arweave (`ar://`
+becomes `https://arweave.net/...`), other HTTPS URLs and `/media/{id}` values are
+unchanged. The API fields `image`, `files[].src`, `logo`, `banner` and
+`latestMintImage` therefore carry a content reference, not a browser-fetchable
+URL; clients render it through `/ipfs/asset/{unit}/...` when they know the unit and
+through `/ipfs/{CID}...` otherwise. The storefront never rebuilds a gateway URL
+from a reference.
+
+Rows written before this change keep the `https://gateway.pinata.cloud/ipfs/...`
+form until a backfill converts them. That form is the literal prefix
+`https://gateway.pinata.cloud/ipfs/` followed by the raw content, byte for byte, so
+the NFT-409 conversion is the literal prefix swap `https://gateway.pinata.cloud/ipfs/`
+to `ipfs://`: the exact, lossless inverse for indexer-written rows. It must not use
+`CanonicalMediaRef` or `MediaURL`, which re-parse and may re-escape the path.
+
+Both forms must work everywhere, so stored values are compared by a decoded key,
+not by string or by re-normalizing with `MediaURL`: the CID, the percent-decoded path
+(tolerant: an invalid escape keeps its raw text) and the raw query, compared as bytes
+(`indexer.MediaKey` / `SameMedia`; `mediaKey` / `sameMediaRef` in the storefront,
+with identical equality). `url.Parse` is not used because it drops `#...`. The key is
+used by the files route index mapping, the collection settings `approvedMedia`
+unchanged-value check, and the storefront's image, files and duplicate checks.
+The storefront reads both forms and renders them identically, encoding spaces and
+non-ASCII path text once (and lowercasing a base32upper CIDv1) when it builds the API
+URL; saved carts keep old strings. SQL that matches on `/media/` is unaffected.
 
 ## Browser behavior
 
@@ -262,7 +293,8 @@ the indexer prepends the image to `files` when there is one and drops duplicate
 sources. The files gate lookup therefore reads `body.files` (the catalogue list)
 and `body.metadata.files` (the raw array), normalizes each raw entry with the
 indexer's own `MediaURL` rule (`indexer.MetadataFileSources`) and maps each
-`files[k].src` to the first raw entry with the same normalized source. A `files[k]`
+`files[k].src` to the first raw entry with the same comparison key (see Stored form).
+Catalogue rows in either stored form (gateway URL or `ipfs://`) therefore map. A `files[k]`
 with no match (for example an image taken from the top-level `image` field that is
 not also in `files`) has no nftcdn index and is a 404, as is an unknown `k`, a
 unit with no catalogue row, a CIP-68 reference token, or an `{i}` nftcdn does not

@@ -338,6 +338,22 @@ describe("cart breakdown", () => {
     expect(screen.getByText(/nothing here yet/i)).toBeInTheDocument();
   });
 
+  it("keeps a cart saved before ipfs:// references, whose image is a gateway URL", async () => {
+    const cid = "QmSRFNTxHizrcoXuNb2oKbkSgKpt6npXw8PN7WEh6hLSbQ";
+    const old = { ...alpha, image: `https://gateway.pinata.cloud/ipfs/${cid}/a.png?filename=a.png` };
+    const raw = JSON.stringify([old, { ...alpha, id: "ref", utxo: { txHash: "cd".repeat(32), index: 1 }, image: `ipfs://${cid}/b.png` }]);
+    localStorage.setItem(CART_STORAGE_KEY, raw);
+    window.dispatchEvent(new StorageEvent("storage", { key: CART_STORAGE_KEY, newValue: raw }));
+    render(wrap(null));
+    await waitFor(() => expect(screen.getByRole("button", { name: /cart, \d+ items?/i })).toBeInTheDocument());
+    fireEvent.click(screen.getByRole("button", { name: /^cart/i }));
+    const drawer = await screen.findByTestId("cart-drawer");
+    // The saved rows still render, and their media goes through the API only.
+    expect(drawer).toHaveTextContent("Alpha");
+    expect(drawer.querySelector(`img[src*="gateway.pinata.cloud"]`)).toBeNull();
+    expect(JSON.parse(localStorage.getItem(CART_STORAGE_KEY)!)[0].image).toBe(old.image);
+  });
+
   it("adopts listings written by another tab", async () => {
     render(wrap(<AddToCart listing={alpha} />));
     await waitFor(() => expect(screen.getByRole("button", { name: "Cart" })).toBeInTheDocument());
