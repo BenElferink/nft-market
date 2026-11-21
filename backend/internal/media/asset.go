@@ -45,9 +45,28 @@ type AssetProxy struct {
 	breaker breaker
 }
 
-// Serve answers one GET or HEAD request from upstreamURL.
+// Serve answers one GET or HEAD image request from upstreamURL.
 func (p *AssetProxy) Serve(w http.ResponseWriter, r *http.Request, upstreamURL string) {
-	w.Header().Set("Content-Security-Policy", assetCSP)
+	p.serve(w, r, upstreamURL, false)
+}
+
+// ServeFile answers one GET or HEAD request for a token's file (HTML document,
+// sub-resource, audio or video) from upstreamURL. It shares the image route's
+// breaker, admission pool, range, size and truncation rules, but allows the same
+// MIME types as /ipfs and serves every response under the /ipfs sandbox CSP.
+// nftcdn's own CSP and CORS headers are never forwarded. HTML documents get
+// Referrer-Policy strict-origin so the page can embed third-party players;
+// everything else stays no-referrer.
+func (p *AssetProxy) ServeFile(w http.ResponseWriter, r *http.Request, upstreamURL string) {
+	p.serve(w, r, upstreamURL, true)
+}
+
+func (p *AssetProxy) serve(w http.ResponseWriter, r *http.Request, upstreamURL string, file bool) {
+	csp, allow := assetCSP, allowedAssetMIME
+	if file {
+		csp, allow = ipfsSandbox, allowedIPFSMIME
+	}
+	w.Header().Set("Content-Security-Policy", csp)
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
@@ -77,7 +96,7 @@ func (p *AssetProxy) Serve(w http.ResponseWriter, r *http.Request, upstreamURL s
 		transport:           p.Transport,
 		timeout:             assetRequestDeadline,
 		headerTimeout:       headerTimeout,
-		allowMIME:           allowedAssetMIME,
+		allowMIME:           allow,
 		userAgent:           assetUpstreamUserAgent,
 		ifNoneMatch:         revalidate,
 		distinguishNotFound: true,
@@ -111,6 +130,9 @@ func (p *AssetProxy) Serve(w http.ResponseWriter, r *http.Request, upstreamURL s
 		cache(w.Header())
 		w.WriteHeader(http.StatusNotModified)
 		return
+	}
+	if file && res.mediaType == "text/html" {
+		w.Header().Set("Referrer-Policy", "strict-origin")
 	}
 	streamUpstream(w, r, res.response, res.first, res.mediaType, res.contentRange, cache)
 }

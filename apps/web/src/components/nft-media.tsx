@@ -6,7 +6,7 @@ import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { ArtKind } from "@/lib/art";
 import { artPath, mediaSrc } from "@/lib/art";
 import { MediaImage, MediaSkeleton } from "@/components/media-image";
-import { apiMediaCardSources, apiMediaUrl, isAssetUnit } from "@/lib/api-media";
+import { apiFileUrl, apiMediaCardSources, apiMediaUrl, isAssetUnit } from "@/lib/api-media";
 import { classifyMedia, mediaKindLabel, type MediaKind } from "@/lib/media-kind";
 
 export function MediaWell({
@@ -146,6 +146,7 @@ export function NftMedia({
   priority = false,
   compact = kind === "logo",
   unit,
+  file,
 }: {
   seed: string;
   name: string;
@@ -161,10 +162,18 @@ export function NftMedia({
   compact?: boolean;
   /** Catalogue unit; image kinds then load through the API asset route. */
   unit?: string;
+  /**
+   * The file's position in the catalogue's files list. HTML, audio and video then
+   * load through the API files route instead of the legacy IPFS path.
+   */
+  file?: { unit: string; index: number };
 }) {
   const poster = artPath(seed, kind);
   const src = mediaSrc(image, seed, kind);
   const mediaKind = classifyMedia(image || src, mime);
+  const viaApi = file && isAssetUnit(file.unit) && Number.isInteger(file.index) && file.index >= 0 && file.index <= 255 ? file : undefined;
+  // An HTML document needs the directory form so its relative assets resolve under the route.
+  const playableSrc = viaApi && mediaKind !== "image" ? apiFileUrl(viaApi.unit, viaApi.index, mediaKind === "html") : src;
   const object = fit === "contain" ? "object-contain" : "object-cover";
   const fill = `absolute inset-0 h-full w-full ${object}`;
 
@@ -184,7 +193,7 @@ export function NftMedia({
       <PendingPlayback
         key={JSON.stringify([image || src, mediaKind])}
         mediaKind="video"
-        src={src}
+        src={playableSrc}
         name={name}
         className={className}
         fill={fill}
@@ -201,7 +210,7 @@ export function NftMedia({
         <div className="absolute inset-0 z-[2] bg-black/45" />
         <div className="absolute inset-x-3 bottom-3 z-[2]">
           <p className="mb-2 text-[11px] uppercase tracking-[0.16em] text-white/80">Audio</p>
-          {controls ? <PendingPlayback key={JSON.stringify([image || src, mediaKind])} src={src} name={name} className={className} fill={fill} controls={controls} poster={poster} mediaKind="audio" /> : <KindBadge kind="audio" />}
+          {controls ? <PendingPlayback key={JSON.stringify([image || src, mediaKind])} src={playableSrc} name={name} className={className} fill={fill} controls={controls} poster={poster} mediaKind="audio" /> : <KindBadge kind="audio" />}
         </div>
       </div>
     );
@@ -209,7 +218,7 @@ export function NftMedia({
 
   if (mediaKind === "html") {
     if (controls) {
-      return <PendingIframe key={image || src} src={src} name={name} className={className} />;
+      return <PendingIframe key={image || src} src={playableSrc} name={name} className={className} />;
     }
     return (
       <div className={`absolute inset-0 ${className}`}>

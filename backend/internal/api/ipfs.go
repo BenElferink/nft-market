@@ -43,10 +43,18 @@ func (s *Server) admitMedia(w http.ResponseWriter, r *http.Request) bool {
 	return true
 }
 
-// Sandboxed IPFS HTML has an opaque origin. Only immutable IPFS reads may
-// receive its null Origin; credentials and all other API operations stay denied.
+// Sandboxed HTML has an opaque origin. Only immutable reads may receive its null
+// Origin: valid /ipfs/{CID} references and the /ipfs/asset/{unit}/files/{k}
+// routes (the asset image variants stay strict). Credentials and all other API
+// operations stay denied.
 func sandboxedIPFSRead(r *http.Request) bool {
-	return r.Header.Get("Origin") == "null" && (r.Method == "GET" || r.Method == "HEAD") && strings.HasPrefix(r.URL.EscapedPath(), "/ipfs/") && media.ValidIPFSReference(strings.TrimPrefix(r.URL.EscapedPath(), "/ipfs/"), r.URL.RawQuery)
+	if r.Header.Get("Origin") != "null" || (r.Method != "GET" && r.Method != "HEAD") {
+		return false
+	}
+	if isAssetFilesPath(r.URL.Path) {
+		return true
+	}
+	return strings.HasPrefix(r.URL.EscapedPath(), "/ipfs/") && media.ValidIPFSReference(strings.TrimPrefix(r.URL.EscapedPath(), "/ipfs/"), r.URL.RawQuery)
 }
 
 // hotlinkBlocked rejects browser sub-resource loads that another site initiated
@@ -54,7 +62,7 @@ func sandboxedIPFSRead(r *http.Request) bool {
 // (assetMediaOrigin or anything the CORS allowlist accepts). Requests without
 // Sec-Fetch-Site (crawlers, curl, OG fetchers) and same-origin, same-site and
 // none are allowed. Under cross-site an unparseable Referer is not allowed, and
-// a missing one is allowed only when strict is false (/ipfs). Sandboxed IPFS HTML (opaque null Origin) keeps its existing access.
+// a missing one is allowed only when strict is false (/ipfs and the asset files route). Sandboxed IPFS HTML (opaque null Origin) keeps its existing access.
 // It writes the 403 and reports true when blocked.
 func (s *Server) hotlinkBlocked(w http.ResponseWriter, r *http.Request, strict bool) bool {
 	if r.Header.Get("Sec-Fetch-Site") != "cross-site" || sandboxedIPFSRead(r) {
@@ -66,14 +74,17 @@ func (s *Server) hotlinkBlocked(w http.ResponseWriter, r *http.Request, strict b
 		return false
 	}
 	// Sandboxed IPFS HTML (opaque origin, no-referrer) loads relative assets
-	// cross-site with neither Origin nor Referer, so /ipfs tolerates an absent
-	// Referer. A present Referer must still be allowed. Asset routes are strict.
+	// cross-site with neither Origin nor Referer, so /ipfs and the asset files
+	// route tolerate an absent Referer. A present Referer must still be allowed.
+	// The asset image variants are strict.
 	if _, present := r.Header["Referer"]; !present && !strict {
 		return false
 	}
 	if u, err := url.Parse(r.Header.Get("Referer")); err == nil && u.Scheme != "" && u.Host != "" {
 		origin := u.Scheme + "://" + strings.ToLower(u.Host)
-		if origin == assetMediaOrigin || s.Config.AllowsOrigin(origin) {
+		// A document this API served (a sandboxed NFT page sending strict-origin
+		// referrers to its own relative assets) is not a third-party hotlink.
+		if origin == assetMediaOrigin || s.Config.AllowsOrigin(origin) || strings.EqualFold(u.Host, r.Host) {
 			return false
 		}
 	}

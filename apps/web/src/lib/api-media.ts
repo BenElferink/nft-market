@@ -8,6 +8,18 @@ export function apiMediaUrl(unit: string, variant: AssetMediaVariant): string {
   return `${origin}/ipfs/asset/${encodeURIComponent(unit.toLowerCase())}/${variant}`;
 }
 
+/**
+ * Absolute API URL for one of a catalogued asset's files: `files[index]` of the
+ * catalogue's files list. HTML documents use the directory form (`directory`,
+ * trailing slash) so their relative sub-resources resolve under the same route;
+ * audio and video use the bare file URL.
+ */
+export function apiFileUrl(unit: string, index: number, directory = false): string {
+  if (!Number.isInteger(index) || index < 0 || index > 255) throw new RangeError("File index out of range");
+  const origin = new URL(process.env.NEXT_PUBLIC_API_URL ?? "https://api.aggro.pro").origin;
+  return `${origin}/ipfs/asset/${encodeURIComponent(unit.toLowerCase())}/files/${index}${directory ? "/" : ""}`;
+}
+
 /** True for a hex Cardano unit the API route can serve. */
 export function isAssetUnit(unit: string | undefined): unit is string {
   return typeof unit === "string" && UNIT.test(unit.toLowerCase()) && unit.length >= 56 && unit.length <= 120;

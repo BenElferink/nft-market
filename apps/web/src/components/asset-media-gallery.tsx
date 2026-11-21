@@ -9,8 +9,12 @@ export function AssetMediaGallery({ listing }: { listing: Listing }) {
   const files = listingFiles(listing);
   const [index, setIndex] = useState(0);
   const active = files[Math.min(index, Math.max(files.length - 1, 0))];
-  // The asset route serves the catalogue image only, never alternate files.
+  // The asset image variants serve the catalogue image only, never alternate files.
   const unitFor = (src?: string) => (src === listing.image ? listing.asset.unit : undefined);
+  // HTML, audio and video load through the API files route, addressed by the
+  // file's position in the catalogue's own files list (not the display order,
+  // which prepends the image).
+  const fileIndex = active ? (listing.files ?? []).findIndex(file => file.src === active.src) : -1;
 
   return (
     <div className="min-w-0 w-full space-y-3" data-testid="asset-media-gallery">
@@ -22,6 +26,7 @@ export function AssetMediaGallery({ listing }: { listing: Listing }) {
               name={active.name ?? listing.name}
               image={active.src}
               unit={unitFor(active.src)}
+              file={fileIndex >= 0 ? { unit: listing.asset.unit, index: fileIndex } : undefined}
               sizes="(max-width: 767px) 100vw, 50vw"
               priority
               mime={active.mime}

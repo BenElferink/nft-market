@@ -51,6 +51,9 @@ type Server struct {
 	AssetMedia *media.AssetProxy
 	AssetGate  AssetGate
 	assetGate  assetGateCache
+	// AssetFilesGate maps a unit's catalogue files to nftcdn indexes; nil reads the database.
+	AssetFilesGate AssetGate
+	assetFiles     assetGateCache
 	// assetFlight coalesces cold lookups; assetSem allows one database lookup at a time.
 	assetFlight  singleflight.Group
 	assetSem     chan struct{}
@@ -81,6 +84,8 @@ func (s *Server) Handler() http.Handler {
 	}
 	mux.HandleFunc("GET /ipfs/{content...}", s.ipfsDelivery(ipfs))
 	mux.HandleFunc("GET /ipfs/asset/{unit}/{variant}", s.assetImage(assets))
+	mux.HandleFunc("GET /ipfs/asset/{unit}/files/{k}", s.assetFile(assets))
+	mux.HandleFunc("GET /ipfs/asset/{unit}/files/{k}/{path...}", s.assetFile(assets))
 	mux.HandleFunc("GET /health/live", func(w http.ResponseWriter, r *http.Request) { respond(w, 200, store.Document{"ok": true}) })
 	mux.HandleFunc("GET /health/ready", s.wrap(func(r *http.Request) (any, error) {
 		if err := s.DB.Pool.Ping(r.Context()); err != nil {
@@ -178,11 +183,18 @@ func (s *Server) middleware(next http.Handler) http.Handler {
 			// /ipfs/%61sset/... reaches the asset handler too.
 			// Edge-cacheable images carry one constant CORS identity and no
 			// Vary: Origin, so the edge keeps a single copy per URL.
-			if origin != "" && origin != assetMediaOrigin {
+			// File responses (HTML documents and their sub-resources) are read
+			// by sandboxed documents whose Origin is the literal "null": they carry
+			// one constant ACAO null, still without Vary: Origin.
+			allowOrigin := assetMediaOrigin
+			if isAssetFilesPath(r.URL.Path) {
+				allowOrigin = "null"
+			}
+			if origin != "" && origin != assetMediaOrigin && origin != allowOrigin {
 				respond(w, 403, store.Document{"error": "Origin is not allowed."})
 				return
 			}
-			w.Header().Set("Access-Control-Allow-Origin", assetMediaOrigin)
+			w.Header().Set("Access-Control-Allow-Origin", allowOrigin)
 			if r.Method == "OPTIONS" {
 				w.Header().Set("Access-Control-Allow-Methods", "GET, HEAD, OPTIONS")
 				w.Header().Set("Access-Control-Allow-Headers", "Range, If-None-Match")

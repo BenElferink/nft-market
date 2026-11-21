@@ -279,4 +279,56 @@ describe("NftMedia asset route", () => {
     fireEvent.error(getByRole("img", { name: "Hero" }));
     expect(getByRole("status", { name: "Hero unavailable" }).querySelector("img")).toHaveAttribute("src", "/art/token.svg");
   });
+
+  describe("API files route", () => {
+    const unit = `${"a".repeat(56)}01`;
+    const file = { unit, index: 3 };
+    const base = `https://api.aggro.pro/ipfs/asset/${unit}/files/3`;
+
+    it("serves HTML through the directory URL, still sandboxed without referrer", () => {
+      const { container } = render(<NftMedia seed="u" name="Page" image="https://gateway.pinata.cloud/ipfs/Qm/index.html" mime="text/html" file={file} controls />);
+      const frame = container.querySelector("iframe");
+      expect(frame).toHaveAttribute("src", `${base}/`);
+      expect(frame).toHaveAttribute("sandbox", "allow-scripts");
+      expect(frame).toHaveAttribute("referrerPolicy", "no-referrer");
+    });
+
+    it("serves audio and video through the bare file URL", () => {
+      const { container, rerender } = render(<NftMedia seed="u" name="Clip" image="https://gateway.pinata.cloud/ipfs/Qm/a.mp4" mime="video/mp4" file={file} controls />);
+      expect(container.querySelector("video")).toHaveAttribute("src", base);
+      rerender(<NftMedia seed="u" name="Tone" image="https://gateway.pinata.cloud/ipfs/Qm/a.mp3" mime="audio/mpeg" file={file} controls />);
+      expect(container.querySelector("audio")).toHaveAttribute("src", base);
+    });
+
+    it.each([
+      ["no file reference", undefined],
+      ["an invalid unit", { unit: "not-a-unit", index: 0 }],
+      ["a negative index", { unit, index: -1 }],
+      ["an index beyond the route", { unit, index: 256 }],
+    ])("keeps the legacy path with %s", (_name, ref) => {
+      const image = "https://gateway.pinata.cloud/ipfs/Qm/index.html";
+      const { container, rerender } = render(<NftMedia seed="u" name="Page" image={image} mime="text/html" file={ref} controls />);
+      expect(container.querySelector("iframe")).toHaveAttribute("src", image);
+      rerender(<NftMedia seed="u" name="Clip" image="/clip.webm" mime="video/webm" file={ref} controls />);
+      expect(container.querySelector("video")).toHaveAttribute("src", "/clip.webm");
+    });
+
+    it("leaves image media on the image variants and never on the files route", () => {
+      const { container } = render(<NftMedia seed="u" name="Art" image="https://gateway.pinata.cloud/ipfs/Qm/a.png" unit={unit} file={file} controls />);
+      expect(container.querySelector("img")).toHaveAttribute("src", `https://api.aggro.pro/ipfs/asset/${unit}/large`);
+    });
+
+    it("shows only a badge for HTML and video thumbnails", () => {
+      const { container } = render(<NftMedia seed="u" name="Page" image="/p.html" mime="text/html" file={file} variant="thumb" />);
+      expect(container.querySelector("iframe")).toBeNull();
+      expect(container.textContent).toMatch(/html/i);
+    });
+
+    it("keeps the poster fallback after a playback error", () => {
+      const { container, getByRole } = render(<NftMedia seed="u" name="Clip" image="https://gateway.pinata.cloud/ipfs/Qm/a.mp4" mime="video/mp4" file={file} controls />);
+      fireEvent.error(container.querySelector("video")!);
+      expect(getByRole("status", { name: "Clip unavailable" })).toBeInTheDocument();
+      expect(getByRole("button", { name: "Retry media" })).toBeInTheDocument();
+    });
+  });
 });

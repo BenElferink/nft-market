@@ -11,7 +11,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"net/url"
+	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/btcsuite/btcd/btcutil/bech32"
 	"golang.org/x/crypto/blake2b"
@@ -130,6 +133,97 @@ func (s *Signer) AssetURL(unit, variant string, gif bool) (string, bool) {
 		query = "size=" + size + "&"
 	}
 	return s.sign(fp, path, query), true
+}
+
+// MaxFileIndex bounds the metadata files index a request may name.
+const MaxFileIndex = 255
+
+// ParseFileIndex strictly parses the {k} segment: decimal digits, no sign, no
+// leading zeros, at most MaxFileIndex.
+func ParseFileIndex(raw string) (int, bool) {
+	if raw == "" || len(raw) > 3 || (len(raw) > 1 && raw[0] == '0') {
+		return 0, false
+	}
+	n := 0
+	for _, c := range raw {
+		if c < '0' || c > '9' {
+			return 0, false
+		}
+		n = n*10 + int(c-'0')
+	}
+	return n, n <= MaxFileIndex
+}
+
+const maxFilePath = 1024
+
+// ValidFilePath validates the escaped remainder after /files/{k}: empty, "/", or
+// "/seg/seg[/]". Segments are non-empty, use only URL-safe characters (so the
+// signed string is exactly what nftcdn receives), never decode to "." or "..",
+// and never carry an encoded separator or control character at any decoding depth.
+func ValidFilePath(path string) bool {
+	if path == "" {
+		return true
+	}
+	if len(path) > maxFilePath || path[0] != '/' {
+		return false
+	}
+	segments := strings.Split(path[1:], "/")
+	for i, segment := range segments {
+		if segment == "" {
+			if i == len(segments)-1 { // trailing slash
+				continue
+			}
+			return false
+		}
+		for j := 0; j < len(segment); j++ {
+			c := segment[j]
+			if c == '%' {
+				if j+2 >= len(segment) || !isHex(segment[j+1]) || !isHex(segment[j+2]) {
+					return false
+				}
+				j += 2
+				continue
+			}
+			if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || strings.IndexByte("-._~!$&'()*+,;=:@", c) >= 0) {
+				return false
+			}
+		}
+		decoded := segment
+		for depth := 0; depth < 4; depth++ {
+			if decoded == "." || decoded == ".." || !utf8.ValidString(decoded) {
+				return false
+			}
+			for _, c := range decoded {
+				if c < 32 || c == 127 || c == '/' || c == '\\' {
+					return false
+				}
+			}
+			if !strings.Contains(decoded, "%") {
+				break
+			}
+			next, err := url.PathUnescape(decoded)
+			if err != nil {
+				return false
+			}
+			decoded = next
+			if depth == 3 && strings.Contains(decoded, "%") {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func isHex(c byte) bool { return c >= '0' && c <= '9' || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F' }
+
+// FileURL returns the signed upstream URL for /files/{index}{path}. path must
+// satisfy ValidFilePath; the whole sub-path is part of the signed string.
+func (s *Signer) FileURL(unit string, index int, path string) (string, bool) {
+	fp, ok := Fingerprint(unit)
+	if !ok || index < 0 || index > MaxFileIndex || !ValidFilePath(path) {
+		return "", false
+	}
+	return s.sign(fp, "/files/"+strconv.Itoa(index)+path, ""), true
 }
 
 // sign mirrors nftcdn's reference signer: the MAC covers the full URL with an
