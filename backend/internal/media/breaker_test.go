@@ -76,7 +76,7 @@ func assetGet(a *AssetProxy, ctx context.Context) *httptest.ResponseRecorder {
 }
 
 func TestBreakerOpensAtTwentiethCountedFailure(t *testing.T) {
-	for name, status := range map[string]int32{"429": 429, "403": 403, "500": 500, "503": 503, "network": -1} {
+	for name, status := range map[string]int32{"429": 429, "502": 502, "503": 503, "network": -1} {
 		t.Run(name, func(t *testing.T) {
 			clock := &fakeClock{t: time.Unix(1000, 0)}
 			var st, calls atomic.Int32
@@ -107,7 +107,7 @@ func TestBreakerIgnoresNotFoundOtherStatusesAndSlowFailures(t *testing.T) {
 	clock := &fakeClock{t: time.Unix(1000, 0)}
 	var st, calls atomic.Int32
 	p := newTestProxy(clock, &st, &calls)
-	for _, status := range []int32{404, 400, 416} {
+	for _, status := range []int32{404, 400, 416, 403, 500, 504} {
 		st.Store(status)
 		for i := 0; i < 40; i++ {
 			serve(p, nil)
@@ -117,7 +117,7 @@ func TestBreakerIgnoresNotFoundOtherStatusesAndSlowFailures(t *testing.T) {
 		t.Fatal("uncounted statuses opened the breaker")
 	}
 	// Failures spread wider than the rolling window never accumulate to 20.
-	st.Store(500)
+	st.Store(503)
 	for i := 0; i < 60; i++ {
 		serve(p, nil)
 		clock.advance(2 * time.Second) // at most 15 inside any 30s window
@@ -127,7 +127,7 @@ func TestBreakerIgnoresNotFoundOtherStatusesAndSlowFailures(t *testing.T) {
 	}
 }
 
-func TestBreakerNFTCDNNotFoundAndCancellationDoNotCount(t *testing.T) {
+func TestBreakerNFTCDNNotFoundDoesNotCount(t *testing.T) {
 	clock := &fakeClock{t: time.Unix(1000, 0)}
 	var notFound atomic.Bool
 	notFound.Store(true)
@@ -144,21 +144,15 @@ func TestBreakerNFTCDNNotFoundAndCancellationDoNotCount(t *testing.T) {
 			t.Fatalf("404 expected, got %d", w.Code)
 		}
 	}
-	notFound.Store(false)
-	cancelled, cancel := context.WithCancel(context.Background())
-	cancel()
-	for i := 0; i < 50; i++ {
-		assetGet(asset, cancelled)
-	}
 	if asset.breaker.state() != "closed" {
-		t.Fatal("404s or client cancellations opened the nftcdn breaker")
+		t.Fatal("404s opened the nftcdn breaker")
 	}
 }
 
 func TestBreakerRecoversAfterThirtySeconds(t *testing.T) {
 	clock := &fakeClock{t: time.Unix(1000, 0)}
 	var st, calls atomic.Int32
-	st.Store(500)
+	st.Store(503)
 	p := newTestProxy(clock, &st, &calls)
 	for i := 0; i < 20; i++ {
 		serve(p, nil)
@@ -177,7 +171,7 @@ func TestBreakerRecoversAfterThirtySeconds(t *testing.T) {
 		t.Fatalf("not recovered: %d", w.Code)
 	}
 	// After re-closing the count starts fresh: 19 failures do not reopen it.
-	st.Store(500)
+	st.Store(503)
 	for i := 0; i < 19; i++ {
 		serve(p, nil)
 	}
@@ -189,7 +183,7 @@ func TestBreakerRecoversAfterThirtySeconds(t *testing.T) {
 func TestBreakersAreIndependentPerUpstream(t *testing.T) {
 	clock := &fakeClock{t: time.Unix(1000, 0)}
 	var st, calls atomic.Int32
-	st.Store(500)
+	st.Store(503)
 	p := newTestProxy(clock, &st, &calls)
 	asset := &AssetProxy{Transport: ipfsTransport(func(*http.Request) (*http.Response, error) {
 		return ipfsResponse(200, "image/png", "pixels"), nil
@@ -223,7 +217,7 @@ func TestAssetBreakerReturns503NoStore(t *testing.T) {
 func TestBreakerConcurrentAccessIsSafe(t *testing.T) {
 	clock := &fakeClock{t: time.Unix(1000, 0)}
 	var st, calls atomic.Int32
-	st.Store(500)
+	st.Store(503)
 	p := newTestProxy(clock, &st, &calls)
 	var wg sync.WaitGroup
 	for g := 0; g < 16; g++ {
@@ -275,7 +269,7 @@ func TestFailureLogIsSanitized(t *testing.T) {
 		p.ServeHTTP(httptest.NewRecorder(), req)
 	}
 	out := logs.String()
-	for _, want := range []string{`msg="media upstream failure"`, "upstream=ipfs", "class=network", "state=closed", `msg="media upstream breaker opened"`, "state=open"} {
+	for _, want := range []string{`msg="media upstream failure"`, "upstream=ipfs", "class=network", "kind=network", "status=0", "state=closed", `msg="media upstream breaker opened"`, "state=open"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("log missing %q:\n%s", want, out)
 		}
@@ -295,17 +289,146 @@ func TestFailureLogIsSanitized(t *testing.T) {
 
 func TestFailureClassTable(t *testing.T) {
 	for _, tc := range []struct {
-		kind    string
-		status  int
-		class   string
-		counted bool
+		name, kind string
+		status     int
+		class      string
+		counted    bool
 	}{
-		{"status", 429, "429", true}, {"status", 403, "403", true}, {"status", 500, "5xx", true}, {"status", 599, "5xx", true},
-		{"status", 404, "other", false}, {"status", 400, "other", false}, {"timeout", 0, "timeout", true},
-		{"network", 0, "network", true}, {"body", 200, "body", true}, {"content", 200, "other", false}, {"range", 206, "other", false},
+		{"ipfs", "status", 429, "429", true}, {"ipfs", "status", 502, "5xx", true}, {"ipfs", "status", 503, "5xx", true},
+		{"ipfs", "status", 403, "403", false}, {"ipfs", "status", 500, "5xx", false}, {"ipfs", "status", 504, "5xx", false},
+		{"ipfs", "status", 404, "other", false}, {"ipfs", "status", 400, "other", false},
+		{"ipfs", "timeout", 0, "timeout", false}, {"ipfs", "body", 200, "body", false}, {"ipfs", "network", 0, "network", true},
+		{"ipfs", "content", 200, "other", false}, {"ipfs", "range", 206, "other", false},
+		{"asset", "status", 403, "403", true}, {"asset", "status", 429, "429", true}, {"asset", "status", 503, "5xx", true},
+		{"asset", "status", 504, "5xx", false}, {"asset", "timeout", 0, "timeout", false}, {"asset", "network", 0, "network", true},
 	} {
-		if c, n := failureClass(tc.kind, tc.status); c != tc.class || n != tc.counted {
-			t.Errorf("%s/%d: %s %v", tc.kind, tc.status, c, n)
+		if c, n := failureClass(tc.name, tc.kind, tc.status); c != tc.class || n != tc.counted {
+			t.Errorf("%s %s/%d: %s %v", tc.name, tc.kind, tc.status, c, n)
 		}
+	}
+}
+
+// Review repro: one dead CID must not black out the whole route.
+func TestBreakerOneDeadCIDTimeoutsDoNotOpen(t *testing.T) {
+	const healthy = "QmYwAPJzv5CZsnA625s3Xf2nemtYgPpHdWEz79ojWnPbdG"
+	p := &IPFSProxy{timeout: 30 * time.Millisecond, Transport: ipfsTransport(func(r *http.Request) (*http.Response, error) {
+		if strings.Contains(r.URL.Path, healthy) {
+			return ipfsResponse(200, "image/png", "pixels"), nil
+		}
+		<-r.Context().Done()
+		return nil, r.Context().Err()
+	})}
+	var wg sync.WaitGroup
+	for i := 0; i < 25; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if w := serve(p, nil); w.Code != 502 {
+				t.Errorf("dead CID: %d", w.Code)
+			}
+		}()
+	}
+	wg.Wait()
+	if p.breaker.state() != "closed" {
+		t.Fatal("timeouts on one CID opened the breaker")
+	}
+	req := httptest.NewRequest("GET", "https://api.aggro.pro/ipfs/"+healthy, nil)
+	w := httptest.NewRecorder()
+	p.ServeHTTP(w, req)
+	if w.Code != 200 || w.Body.String() != "pixels" {
+		t.Fatalf("healthy CID blacked out: %d", w.Code)
+	}
+}
+
+func TestBreakerRatioGate(t *testing.T) {
+	run := func(pattern func(i int) bool, failures int) string {
+		clock := &fakeClock{t: time.Unix(1000, 0)}
+		var st, calls atomic.Int32
+		p := newTestProxy(clock, &st, &calls)
+		seen := 0
+		for seen < failures {
+			if pattern(seen) {
+				st.Store(200)
+				serve(p, nil)
+				continue
+			}
+			st.Store(503)
+			serve(p, nil)
+			seen++
+		}
+		return p.breaker.state()
+	}
+	// 20 x 503 and no success opens it.
+	if got := run(func(int) bool { return false }, 20); got != "open" {
+		t.Errorf("20x503 with no successes: %s", got)
+	}
+	// 20 x 503 interleaved with 30 successes (two successes per failure
+	// until 30 are spent) stays under 50%: 20 of 50 attempts.
+	succ := 0
+	pattern := func(failureIndex int) bool {
+		if succ < 30 && succ < 2*(failureIndex+1) {
+			succ++
+			return true
+		}
+		return false
+	}
+	if got := run(pattern, 20); got != "closed" {
+		t.Errorf("20x503 with 30 successes: %s", got)
+	}
+}
+
+func TestBreakerCancellationMidFlightNeverCounts(t *testing.T) {
+	logs := captureLogs(t)
+	entered := make(chan struct{}, 1)
+	asset := &AssetProxy{Transport: ipfsTransport(func(r *http.Request) (*http.Response, error) {
+		entered <- struct{}{}
+		<-r.Context().Done()
+		return nil, r.Context().Err()
+	})}
+	for i := 0; i < 30; i++ {
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan struct{})
+		go func() { assetGet(asset, ctx); close(done) }()
+		select {
+		case <-entered:
+		case <-time.After(2 * time.Second):
+			t.Fatalf("request %d never reached the upstream: the breaker counted earlier cancellations", i)
+		}
+		cancel()
+		<-done
+	}
+	if asset.breaker.state() != "closed" {
+		t.Fatal("mid-flight cancellations opened the breaker")
+	}
+	for _, c := range asset.breaker.buckets {
+		if c.attempts != 0 || c.failures != 0 {
+			t.Fatalf("cancellation was recorded: %+v", c)
+		}
+	}
+	if !strings.Contains(logs.String(), "class=cancel") {
+		t.Errorf("cancel not logged:\n%s", logs)
+	}
+}
+
+func TestAssetBreakerCounts403ButIPFSDoesNot(t *testing.T) {
+	clock := &fakeClock{t: time.Unix(1000, 0)}
+	asset := &AssetProxy{Transport: ipfsTransport(func(*http.Request) (*http.Response, error) {
+		return ipfsResponse(403, "text/plain", "bad signature"), nil
+	})}
+	asset.breaker.now = clock.now
+	for i := 0; i < 20; i++ {
+		assetGet(asset, context.Background())
+	}
+	if asset.breaker.state() != "open" {
+		t.Error("nftcdn 403s did not open the breaker")
+	}
+	var st, calls atomic.Int32
+	st.Store(403)
+	p := newTestProxy(clock, &st, &calls)
+	for i := 0; i < 40; i++ {
+		serve(p, nil)
+	}
+	if p.breaker.state() != "closed" {
+		t.Error("pinata 403s opened the breaker")
 	}
 }

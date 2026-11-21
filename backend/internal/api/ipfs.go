@@ -60,6 +60,11 @@ func (s *Server) hotlinkBlocked(w http.ResponseWriter, r *http.Request, strict b
 	if r.Header.Get("Sec-Fetch-Site") != "cross-site" || sandboxedIPFSRead(r) {
 		return false
 	}
+	// Top-level navigations (a shared link opened in a tab) are not hotlinks.
+	// Iframe embeds carry Sec-Fetch-Dest: iframe and stay guarded.
+	if r.Header.Get("Sec-Fetch-Mode") == "navigate" && r.Header.Get("Sec-Fetch-Dest") == "document" {
+		return false
+	}
 	// Sandboxed IPFS HTML (opaque origin, no-referrer) loads relative assets
 	// cross-site with neither Origin nor Referer, so /ipfs tolerates an absent
 	// Referer. A present Referer must still be allowed. Asset routes are strict.

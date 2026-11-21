@@ -8,9 +8,11 @@ import (
 )
 
 const (
-	assetCacheControl      = "public, max-age=86400"
-	assetHeaderTimeout     = 8 * time.Second
-	assetRequestDeadline   = 25 * time.Second
+	assetCacheControl  = "public, max-age=86400"
+	assetHeaderTimeout = 8 * time.Second
+	// Below the 25 s middleware deadline so a slow upstream body is classified
+	// as an upstream timeout rather than a client cancellation.
+	assetRequestDeadline   = 20 * time.Second
 	assetUpstreamUserAgent = "aggro-api"
 )
 
@@ -79,7 +81,7 @@ func (p *AssetProxy) Serve(w http.ResponseWriter, r *http.Request, upstreamURL s
 		userAgent:           assetUpstreamUserAgent,
 		ifNoneMatch:         revalidate,
 		distinguishNotFound: true,
-		name:                "nftcdn",
+		name:                "asset",
 		breaker:             &p.breaker,
 	})
 	if err != nil {

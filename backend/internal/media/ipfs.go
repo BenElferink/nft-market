@@ -35,6 +35,7 @@ type IPFSProxy struct {
 	Transport http.RoundTripper
 	admission
 	breaker breaker
+	timeout time.Duration // whole-fetch budget; zero means 15 seconds
 }
 
 // admission bounds concurrent upstream streams: 80 admitted, 16 fetching.
@@ -228,6 +229,12 @@ func ipfsError(w http.ResponseWriter, r *http.Request, status int) {
 		_, _ = io.WriteString(w, http.StatusText(status)+"\n")
 	}
 }
+func (p *IPFSProxy) fetchTimeout() time.Duration {
+	if p.timeout > 0 {
+		return p.timeout
+	}
+	return 15 * time.Second
+}
 func (p *IPFSProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Security-Policy", ipfsSandbox)
 	w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -255,7 +262,7 @@ func (p *IPFSProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if values := r.Header.Values("If-None-Match"); len(values) == 1 && validIPFSETag(values[0]) {
 		revalidate = values[0]
 	}
-	res, err := fetchUpstream(r, requested, upstreamSpec{url: publicIPFSUpstream + content, name: "ipfs", transport: p.Transport, timeout: 15 * time.Second, allowMIME: allowedIPFSMIME, ifNoneMatch: revalidate, breaker: &p.breaker})
+	res, err := fetchUpstream(r, requested, upstreamSpec{url: publicIPFSUpstream + content, name: "ipfs", transport: p.Transport, timeout: p.fetchTimeout(), allowMIME: allowedIPFSMIME, ifNoneMatch: revalidate, breaker: &p.breaker})
 	if err != nil {
 		if err == errUpstreamBreakerOpen {
 			ipfsError(w, r, 503)
@@ -337,7 +344,7 @@ type upstreamSpec struct {
 	ifNoneMatch   string // a validated ETag; enables passing a 304 through
 
 	distinguishNotFound bool
-	name                string   // "ipfs" or "nftcdn"; labels breaker log lines only
+	name                string   // "ipfs" or "asset"; labels breaker log lines only
 	breaker             *breaker // nil disables circuit breaking
 }
 
@@ -366,9 +373,8 @@ func fetchUpstream(r *http.Request, requested ipfsRange, spec upstreamSpec) (res
 	ctx, stopRequest := context.WithCancel(whole)
 	res.cancel = func() { stopRequest(); stopWhole() }
 	defer func() {
-		// Client cancellations and not-found answers are not upstream faults.
-		if err != nil && err != errUpstreamNotFound && spec.breaker != nil && r.Context().Err() == nil {
-			spec.breaker.recordFailure(spec.name, res.upstreamFailureKind, res.upstreamStatus)
+		if spec.breaker != nil && !(err == errUpstreamBreakerOpen) {
+			spec.breaker.observe(spec.name, res, err, r.Context().Err() != nil)
 		}
 		if err != nil {
 			if res.response != nil && res.response.Body != nil {
