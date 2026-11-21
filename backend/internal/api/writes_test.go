@@ -617,6 +617,25 @@ func TestApprovedMediaAcceptsUnchangedValueInEitherStoredForm(t *testing.T) {
 	}
 }
 
+func TestSettingsStoresExistingBytesForEchoedSameMedia(t *testing.T) {
+	const cid = "QmSRFNTxHizrcoXuNb2oKbkSgKpt6npXw8PN7WEh6hLSbQ"
+	ref := "ipfs://" + cid + "/a (1).png"
+	upload := "https://api.aggro.pro/media/" + strings.Repeat("a", 32)
+	for _, test := range []struct{ raw, existing, want string }{
+		{"https://gateway.pinata.cloud/ipfs/" + cid + "/a (1).png", ref, ref},
+		{"ipfs://" + cid + "/a%20(1).png", ref, ref},
+		{"https://ipfs.io/ipfs/" + cid + "/a%20(1).png", ref, ref},
+		{ref, ref, ref},
+		{"", ref, ""},
+		{upload, ref, upload},
+		{"ipfs://" + cid + "/other.png", ref, "ipfs://" + cid + "/other.png"},
+	} {
+		if got := storedMedia(test.raw, test.existing); got != test.want {
+			t.Errorf("storedMedia(%q, %q) = %q, want %q", test.raw, test.existing, got, test.want)
+		}
+	}
+}
+
 func (f *ownershipFixture) resyncRequest() *http.Request {
 	stamp := time.Now().UnixMilli()
 	stake, address, key := f.ownerDetails()

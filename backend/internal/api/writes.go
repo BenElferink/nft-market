@@ -165,6 +165,16 @@ func (s *Server) approvedMedia(ctx context.Context, p, raw, existing string) boo
 	err := s.DB.Pool.QueryRow(ctx, `SELECT EXISTS(SELECT FROM media WHERE id=$1 AND object_key LIKE $2 AND object_version_id<>'' AND object_version_id<>'null')`, id, "cardano/"+p+"/%").Scan(&approved)
 	return err == nil && approved
 }
+
+// storedMedia keeps the stored bytes when the echoed value is the same media in
+// another form (an old gateway URL, a re-escaped path, another known gateway),
+// so a save never writes a legacy form back over the canonical one.
+func storedMedia(raw, existing string) string {
+	if raw != "" && raw != existing && indexer.SameMedia(raw, existing) {
+		return existing
+	}
+	return raw
+}
 func (s *Server) settings(r *http.Request) (any, error) {
 	p, err := policy(r)
 	if err != nil {
@@ -191,9 +201,11 @@ func (s *Server) settings(r *http.Request) (any, error) {
 	if existing == nil {
 		return nil, publicError{404, "Collection unavailable."}
 	}
-	if !s.approvedMedia(r.Context(), p, b.Logo, store.String(existing, "logo")) || !s.approvedMedia(r.Context(), p, b.Banner, store.String(existing, "banner")) {
+	existingLogo, existingBanner := store.String(existing, "logo"), store.String(existing, "banner")
+	if !s.approvedMedia(r.Context(), p, b.Logo, existingLogo) || !s.approvedMedia(r.Context(), p, b.Banner, existingBanner) {
 		return nil, invalid("Use approved media uploaded for this collection.")
 	}
+	b.Logo, b.Banner = storedMedia(b.Logo, existingLogo), storedMedia(b.Banner, existingBanner)
 	socials := store.Document{"twitter": b.Twitter}
 	if b.Discord != "" {
 		socials["discord"] = b.Discord
