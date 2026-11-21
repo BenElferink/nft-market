@@ -9,6 +9,7 @@ import { HolderBenefits } from "./holder-benefits";
 import { aggroServiceFee } from "@aggro/tx";
 import { BENEFITS_CHANGED, ensureFreshHolderDiscovery, refreshWalletBenefits, skipHolderBenefits } from "@/lib/holder-benefits";
 import { connectedNetworkError } from "@/lib/listing-access";
+import { guestFeeTiers } from "@/lib/guest-fee-tiers";
 
 type Summary = Awaited<ReturnType<typeof publicAPI.loyaltySummary>>;
 export function LoyaltyFees() {
@@ -187,4 +188,41 @@ function TierPrice({ original, final, discounted }: { original: bigint; final: b
     <span aria-hidden="true" className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5 text-[11px] font-normal leading-tight"><s className="text-muted">{ada(original)} ADA</s><span className="whitespace-nowrap font-medium text-emerald-700 dark:text-emerald-400">−{ada(deduction)} ADA</span></span>
     <span aria-hidden="true" className="whitespace-nowrap font-semibold text-foreground">{ada(final)} <span className="text-xs font-normal">ADA</span></span>
   </span>;
+}
+
+/** Base fee schedule for visitors without a wallet: tier 0, no discount applied. */
+export function GuestFeeTiers() {
+  const session = useWalletSession();
+  const tiers = guestFeeTiers();
+  return (
+    <section id="aggro-fees" aria-labelledby="aggro-fees-title" className="glass overflow-hidden" data-testid="guest-fee-tiers">
+      <div className="space-y-4 p-3 sm:p-4">
+        <div>
+          <h2 id="aggro-fees-title" className="text-lg font-semibold">Aggro fees</h2>
+          <p className="mt-1 max-w-lg text-sm text-muted">Every 100 qualifying transactions unlocks lower fees. These are the base rates; no discount is applied until you connect.</p>
+        </div>
+        <Button variant="primary" type="button" className="max-w-full whitespace-normal px-4 py-2 text-sm" onClick={() => session.openConnect({ chain: "cardano" })}>Connect to see your fees</Button>
+      </div>
+      <table className="w-full table-fixed text-left text-sm">
+        <caption className="sr-only">Aggro service fee tiers</caption>
+        <thead className="border-y border-border bg-background/25 text-xs text-muted">
+          <tr>
+            <th scope="col" className="w-[44%] px-3 py-3 font-medium sm:px-4">Confirmed TXs</th>
+            <th scope="col" className="px-2 py-3 font-medium">1 asset</th>
+            <th scope="col" className="px-2 py-3 pr-3 font-medium sm:pr-4">2–10 assets</th>
+          </tr>
+        </thead>
+        <tbody className="divide-y divide-border">
+          {tiers.map((row, index) => (
+            <tr key={row.tier}>
+              <th scope="row" className="px-3 py-3 font-medium sm:px-4">{index === tiers.length - 1 ? `${row.minimumConfirmedCount}+` : `${row.minimumConfirmedCount}–${tiers[index + 1]!.minimumConfirmedCount - 1}`}</th>
+              <td className="px-2 py-3 tabular-nums text-muted"><TierPrice original={row.singleLovelace} final={row.singleLovelace} discounted={false} /></td>
+              <td className="px-2 py-3 pr-3 tabular-nums text-muted sm:pr-4"><TierPrice original={row.batchLovelace} final={row.batchLovelace} discounted={false} /></td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <p className="border-t border-border p-3 text-xs leading-relaxed text-muted sm:p-4">Each batch counts once. Pending transactions count after stable confirmation. Discounts apply to future transactions.</p>
+    </section>
+  );
 }

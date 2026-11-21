@@ -182,8 +182,10 @@ neither deployment state nor mainnet readiness.
 
 ## Connected-wallet experience
 
-`/discounts` is connected-wallet-only, linked beside Favorites and from transaction
-review. It takes no wallet-address parameter and is excluded from indexing.
+`/discounts` is linked beside Favorites and from transaction review. Without a
+wallet it shows the base fee schedule (tier 0, no discount applied) derived from
+`aggroServiceFee`, with a connect prompt; personalized history needs a connected
+wallet. It takes no wallet-address parameter and is excluded from indexing.
 The compact four-tier table shows original loyalty prices, green applied holder
 deductions and final personalized fees, with an applied-benefit label, rounded
 progress and separate confirmed/pending counts. Prices are not duplicated in cards. At the final transaction tier the page shows the lowest unlocked tier.
