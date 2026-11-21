@@ -27,7 +27,8 @@ func (tx *historyCollectionCountingTx) Exec(ctx context.Context, sql string, arg
 		tx.aggregations++
 		tx.policies = append(tx.policies, args[0].(string))
 	}
-	if strings.Contains(sql, "assets_complete=false") {
+	// The artwork statement clears assets_complete only when asked to (last argument).
+	if strings.Contains(sql, "assets_complete=false") || strings.Contains(sql, "assets_complete=CASE WHEN $2") && len(args) == 2 && args[1] == true {
 		tx.invalidations++
 	}
 	return tx.Tx.Exec(ctx, sql, args...)
@@ -67,6 +68,7 @@ func TestHistoryCollectionPullMatchesPerBlock(t *testing.T) {
 	for _, mode := range []string{"automatic", "owner", "uploaded"} {
 		t.Run(mode, func(t *testing.T) {
 			e := integrationEngine(t)
+			e.syncCollectionRefresh = true // these tests compare inline aggregation; deferral is covered in collection_refresh_test.go
 			ctx := context.Background()
 			p, q := strings.Repeat("a", 56), strings.Repeat("c", 56)
 			for _, policy := range []string{p, q} {
@@ -164,6 +166,7 @@ func TestHistoryCollectionPullMatchesPerBlock(t *testing.T) {
 
 func TestHistoryCollectionDeferredAtomicFailureAndCancellation(t *testing.T) {
 	e := integrationEngine(t)
+	e.syncCollectionRefresh = true // these tests compare inline aggregation; deferral is covered in collection_refresh_test.go
 	ctx := context.Background()
 	p := strings.Repeat("a", 56)
 	blocks := []Block{{Slot: 100, Transactions: []store.Document{metadataTx(p, "01", "1", store.Document{"image": "https://example.com/a"})}}}
@@ -373,6 +376,7 @@ func TestHistoryCollectionDeferredConcurrentOwnerAndMarket(t *testing.T) {
 
 func TestHistoryCollectionDeferredCIP68SpendsAndBurn(t *testing.T) {
 	e := integrationEngine(t)
+	e.syncCollectionRefresh = true // these tests compare inline aggregation; deferral is covered in collection_refresh_test.go
 	ctx := context.Background()
 	p := strings.Repeat("a", 56)
 	ref, user := p+"000643b001", p+"000de14001"
@@ -488,6 +492,7 @@ func BenchmarkHistoryCollectionDistinctPolicies(b *testing.B) {
 
 func TestHistoryCollectionDeferredReferenceWithoutCollection(t *testing.T) {
 	e := integrationEngine(t)
+	e.syncCollectionRefresh = true // these tests compare inline aggregation; deferral is covered in collection_refresh_test.go
 	ctx := context.Background()
 	p := strings.Repeat("a", 56)
 	ref := p + "000643b001"
@@ -515,6 +520,7 @@ func TestHistoryCollectionDeferredReferenceWithoutCollection(t *testing.T) {
 
 func TestHistoryCollectionDeferredBurnThenPartialRemint(t *testing.T) {
 	e := integrationEngine(t)
+	e.syncCollectionRefresh = true // these tests compare inline aggregation; deferral is covered in collection_refresh_test.go
 	ctx := context.Background()
 	p := strings.Repeat("a", 56)
 	unit := p + "01"
@@ -565,11 +571,9 @@ func TestHistoryCollectionDeferredBurnThenPartialRemint(t *testing.T) {
 			}
 		}
 		// The burn block evaluates the media statement; the final remint only
-		// inserts a row (its image is preserved), so its evaluation is skipped.
+		// inserts a row (its image is preserved), so its evaluation is skipped
+		// until the end-of-pull catch-up, which keeps artwork exact at commit.
 		wantInvalidations := 3
-		if deferred {
-			wantInvalidations = 2
-		}
 		if counted.invalidations != wantInvalidations {
 			tx.Rollback(ctx)
 			t.Fatal(counted.invalidations)

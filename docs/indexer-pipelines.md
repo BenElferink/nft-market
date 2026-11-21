@@ -18,6 +18,8 @@ Each engine kicks its pipeline on startup. Durable `chain-start` and `market-sta
 | `market-indexer` | 1 | 2 | 180 seconds |
 | `market-indexer-item` | 1 | 4 | 90 seconds |
 
+`chain-indexer-policy` also carries the debounced `collection-refresh` job, which recomputes one policy's whole-collection aggregates without the global history lock (see `ogmios-history.md`).
+
 Only the source lease holder claims `chain-indexer-discover`, including metadata
 repair/root jobs. Other queues can progress on both processes using independent
 job fences. Idle polling backs off to two seconds and resets after fresh work;

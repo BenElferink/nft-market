@@ -254,6 +254,8 @@ func TestHistoryPullProductionWindowCommitsExactlyAndFencesFailures(t *testing.T
 	for _, failure := range []string{"none", "cursor", "claim", "aggregate"} {
 		t.Run(failure, func(t *testing.T) {
 			e := integrationEngine(t)
+			// The injected failure is an inline aggregation; every other case drains the deferred job.
+			e.syncCollectionRefresh = failure == "aggregate"
 			ctx := context.Background()
 			e.Provider.Config.HistorySource = "ogmios"
 			seedHistoryCursor(t, e, 2)
@@ -344,6 +346,7 @@ func TestHistoryPullProductionWindowCommitsExactlyAndFencesFailures(t *testing.T
 			}
 			assertCollection := func(want int) {
 				t.Helper()
+				drainCollectionRefresh(t, e)
 				first := time.Unix(1506203091+3*20, 0).UTC().Format("2006-01-02T15:04:05.000Z")
 				last := time.Unix(1506203091+int64(want+2)*20, 0).UTC().Format("2006-01-02T15:04:05.000Z")
 				expected := store.Document{"assetCount": want, "nftCount": want, "onChainAssetCount": want, "assetsComplete": false, "metadataStandard": "cip-25", "firstMintAt": first, "lastMintAt": last, "latestMintImage": "", "volumeLovelace": "0"}

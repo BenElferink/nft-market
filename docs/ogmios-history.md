@@ -127,20 +127,42 @@ cache; transaction outputs, witness datums and canonical redeemer indices keep
 their existing evidence rules. This reduces database round-trips without changing
 the pull bounds, provider concurrency, queue leases or atomic cursor fences.
 
-Multi-block discovery commits collect changed policies and recompute collection
-totals once per policy after the final block, inside the same fenced transaction.
-Ledger persistence and asset projection still follow every block in order.
-Collection row locks and the latest-mint artwork statement (which also sets
-`assets_complete=false`) run on the first touch of a policy in each pull. A later
-block is additive for a policy when every changed unit is a newly inserted,
-non-reference (`000643b0`), non-`/media/` asset row; additive blocks skip the
-statement because the candidate set only grows. A policy with skipped blocks is
-pending and is evaluated before any non-additive block (update, burn, reference
-change or `/media/` image) mutates assets, so artwork is retained even if its
-asset burns later in that commit. The final `RefreshLockedCollection` recomputes
-the same media expression, so the end state equals per-block commits and
-owner-selected or uploaded media is never replaced. Single-block pulls retain
-the original SQL path.
+Discovery commits collect changed policies and finish each once per pull,
+inside the same fenced transaction, after the final block. Ledger persistence
+and asset projection still follow every block in order. Collection row locks and
+the latest-mint artwork statement (which also sets `assets_complete=false`) run
+on the first touch of a policy in each pull. A later block is additive for a
+policy when every changed unit is a newly inserted, non-reference (`000643b0`),
+non-`/media/` asset row; additive blocks skip the statement because the
+candidate set only grows. A policy with skipped blocks is pending and is
+evaluated before any non-additive block (update, burn, reference change or
+`/media/` image) mutates assets, so artwork is retained even if its asset burns
+later in that commit, and once more at the end of the pull.
+
+The artwork statement sets logo, banner, `latestMintImage` and `latestMintUnit`
+together from the same latest-mint row, so those fields are exact when the
+commit lands. Whole-collection aggregation (`asset_count`, `nft_count`,
+`on_chain_asset_count`, title, `metadata_standard` and mint dates) is not part of
+the discovery commit: it takes seconds for a large policy and would extend the
+global history lock. The commit instead enqueues a `collection-refresh` job on
+`chain-indexer-policy` (idempotency key `collection-refresh:<policy>`, 15 second
+delay). Those fields therefore lag the commit by the 15 second debounce plus the
+`chain-indexer-policy` backlog, which one worker drains first in, first out by
+`run_at` (about 25 minutes at the backlog observed when this landed). The lag
+also applies to a new collection's visibility in browse, search and the sitemap,
+which filter on `nft_count>0`. Floor, best bid and volume do not lag: market
+writes keep them current through `RefreshMarketCollection`. Artwork is
+synchronous on all four paths that used to aggregate: discovery (multi- and
+single-block pulls), datum-metadata repair and retained per-asset catalog
+receipts. The last two refresh artwork in their own commit without changing
+`assets_complete`, which they never touched. Pulls inside the delay share one
+pending job, and a pull after it finished queues another. The job locks only its
+collection row (no advisory lock), so it serializes with discovery per policy
+and cannot deadlock with it, and it logs `collection refresh` with `policy`,
+`delay_ms` and `aggregate_ms`. It recomputes the same media expression, so the
+end state equals per-block commits and owner-selected or uploaded media is never
+replaced. The catalog window completion and metadata-repair page still
+aggregate inline.
 
 The market indexer keeps its existing concurrency, leases, bounded created/spent
 windows, durable child completion, venue decoders, settlement checks and atomic
