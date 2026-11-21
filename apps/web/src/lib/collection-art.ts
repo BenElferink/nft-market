@@ -1,20 +1,26 @@
 import { collectionMediaLocked, collectionMediaRef, resolveCollectionMedia, type CollectionRecord } from "@aggro/types";
 import { apiMediaUrl, isAssetUnit } from "@/lib/api-media";
+import { classifyMedia } from "@/lib/media-kind";
 
 /**
  * Latest-mint unit that collection art derived from the latest mint may load
- * through the API asset route. Undefined for owner-locked art, a missing unit
- * or an invalid one, which keep the stored or latest-mint image URL.
+ * through the API asset route. Undefined for owner-locked art, a missing or
+ * invalid unit, a unit outside the collection's policy, and a latest mint whose
+ * image the token rules keep off the route (`data:` or relative URLs, non-image
+ * media). Those keep their stored or inline image.
  */
-export function collectionMintUnit(collection: CollectionRecord): string | undefined {
+export function collectionMintUnit(collection: CollectionRecord, latestMintImage?: string): string | undefined {
   if (collectionMediaLocked(collection)) return undefined;
   const unit = collection.latestMintUnit?.trim();
-  return isAssetUnit(unit) ? unit : undefined;
+  if (!isAssetUnit(unit) || !unit.toLowerCase().startsWith(collection.policyId.toLowerCase())) return undefined;
+  const image = latestMintImage?.trim() || collection.latestMintImage?.trim() || "";
+  if (!image || classifyMedia(image) !== "image" || /^data:/i.test(image) || image.startsWith("/")) return undefined;
+  return unit;
 }
 
 /** Resolve owner artwork or the latest known mint image consistently across collection views. */
 export function collectionArt(collection: CollectionRecord, latestMintImage?: string) {
-  const unit = collectionMintUnit(collection);
+  const unit = collectionMintUnit(collection, latestMintImage);
   // Derived art is served as nftcdn thumbnails; the stored image URL is a slow gateway fallback.
   if (unit) return { banner: apiMediaUrl(unit, "large"), logo: apiMediaUrl(unit, "thumb512") };
   const mint = latestMintImage?.trim() || collection.latestMintImage?.trim() || "";
@@ -27,7 +33,7 @@ export function collectionArt(collection: CollectionRecord, latestMintImage?: st
 
 /** Crawler image for a collection page: the absolute API thumbnail when derived from the latest mint. */
 export function collectionOgImage(collection: CollectionRecord, latestMintImage?: string): string {
-  const unit = collectionMintUnit(collection);
+  const unit = collectionMintUnit(collection, latestMintImage);
   if (unit) return apiMediaUrl(unit, "thumb512");
   const media = resolveCollectionMedia(collection, latestMintImage);
   return media.banner || media.logo;

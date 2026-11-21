@@ -206,7 +206,17 @@ owner-locked, the storefront loads the logo from `thumb512` and the banner from
 and collection OG/Twitter metadata uses the absolute `thumb512` URL. Owner uploads
 (`/media/{id}`, or `mediaOwnerSet`) never use the route. Without a unit, or with an
 invalid one, the stored image URL path is unchanged. A failed image shows the stock
-`/art/logo.svg` or `/art/banner.svg`.
+`/art/logo.svg` or `/art/banner.svg`, with no Pinata fallback; if the unit's asset was
+burned, a copy of the collection body that lags (home rollups, caches) can show stock
+art until it refreshes.
+
+The unit comes from the same row as the stored logo and banner (newest imaged asset,
+`created_at_slot`, then `fetched_at`, then `asset_name`, all descending, never a
+`000643b0` token), and is emitted only when that row is an ordinary NFT. A fungible
+(333), RFT (444) or quantity above 1 newest row omits it, so those units never reach
+nftcdn and the collection keeps its stored image URL. The storefront also ignores a
+unit that is outside the collection's policy, or whose latest-mint image is `data:`,
+relative or not an image, so on-chain SVG collections keep their inline art.
 
 The field is written into the stored collection body by `RefreshLockedCollection`
 together with `latestMintImage`, and the desk endpoints also set it from a live lookup,

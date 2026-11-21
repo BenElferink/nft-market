@@ -130,20 +130,36 @@ func (db *DB) AssetPage(ctx context.Context, unit string) (Document, error) {
 	return Document{"catalog": Document{"listings": listings, "offers": offers, "sales": sales, "collections": collections}, "resolved": resolved}, nil
 }
 func (db *DB) LatestMint(ctx context.Context, policy string) (string, error) {
-	image, _, err := db.LatestMintAsset(ctx, policy)
-	return image, err
+	var image string
+	e := db.Pool.QueryRow(ctx, `SELECT body->>'image' FROM assets WHERE chain='cardano' AND policy_id=$1 AND `+nftSQL+` AND COALESCE(body->>'image','')<>'' ORDER BY created_at_slot DESC NULLS LAST,fetched_at DESC,unit LIMIT 1`, policy).Scan(&image)
+	if errors.Is(e, pgx.ErrNoRows) {
+		return "", nil
+	}
+	return image, e
 }
 
-// LatestMintAsset returns the image and unit of the newest minted NFT with an
-// image, so callers can serve it through the /ipfs/asset route.
-func (db *DB) LatestMintAsset(ctx context.Context, policy string) (string, string, error) {
-	var image, unit string
-	e := db.Pool.QueryRow(ctx, `SELECT body->>'image',unit FROM assets WHERE chain='cardano' AND policy_id=$1 AND `+nftSQL+` AND COALESCE(body->>'image','')<>'' ORDER BY created_at_slot DESC NULLS LAST,fetched_at DESC,unit LIMIT 1`, policy).Scan(&image, &unit)
+// latestMintRowSQL and latestMintOrderSQL pick the row that supplies a
+// collection's derived logo, banner and latestMintUnit. The stored refresh and
+// the desk lookup share them so both always name the same asset.
+const latestMintRowSQL = `chain='cardano' AND policy_id=$1 AND left(lower(asset_name),8)<>'000643b0' AND image<>''`
+const latestMintOrderSQL = `ORDER BY created_at_slot DESC NULLS LAST,fetched_at DESC,asset_name DESC`
+
+// LatestMintUnit returns the unit of the row that supplies the collection's
+// derived art, or "" when that row is not an ordinary NFT (fungible, RFT or
+// edition), so such units never reach the /ipfs/asset route.
+func (db *DB) LatestMintUnit(ctx context.Context, policy string) (string, error) {
+	var unit string
+	var nft bool
+	e := db.Pool.QueryRow(ctx, `SELECT unit,(`+nftSQL+`) FROM assets WHERE `+latestMintRowSQL+` `+latestMintOrderSQL+` LIMIT 1`, policy).Scan(&unit, &nft)
 	if errors.Is(e, pgx.ErrNoRows) {
-		return "", "", nil
+		return "", nil
 	}
-	return image, unit, e
+	if e != nil || !nft {
+		return "", e
+	}
+	return unit, nil
 }
+
 // setLatestMint records the latest mint on a collection and its desk response.
 // The unit key is omitted, never stale, when there is no mint.
 func setLatestMint(collection Document, image, unit string) {
@@ -217,7 +233,11 @@ func (db *DB) Desk(ctx context.Context, policy string, limit, offset int) (Docum
 		more = true
 		offers = offers[:limit]
 	}
-	image, unit, e := db.LatestMintAsset(ctx, policy)
+	image, e := db.LatestMint(ctx, policy)
+	if e != nil {
+		return nil, e
+	}
+	unit, e := db.LatestMintUnit(ctx, policy)
 	if e != nil {
 		return nil, e
 	}
@@ -411,7 +431,7 @@ func RefreshLockedCollection(ctx context.Context, tx pgx.Tx, policy string) erro
     ),book AS(SELECT min(price_num)::text AS floor FROM listings WHERE chain='cardano' AND collection_policy_id=$1 AND price_num>0 AND NOT (body ? 'nativePrice') AND NOT (body ? 'priceAssets') AND ((NOT(body ? 'marketOrder') AND COALESCE(body->>'priceScope','')<>'order') OR market_order_scalar_nft_price(body)) AND COALESCE(body->>'recoveryOnly','false')<>'true'),
     bids AS(SELECT max(amount_lovelace::numeric)::text AS best FROM offers WHERE chain='cardano' AND policy_id=$1 AND NOT (body ? 'amountAssets') AND ((NOT(body ? 'marketOrder') AND COALESCE(body->>'priceScope','')<>'order') OR market_order_scalar_nft_price(body)) AND COALESCE(body->>'recoveryOnly','false')<>'true'),
     volume AS(SELECT COALESCE((SELECT volume_lovelace::text FROM market_volume_totals WHERE chain='cardano' AND policy_id=$1),'0') AS total),
-    mint AS(SELECT image,unit FROM assets WHERE chain='cardano' AND policy_id=$1 AND left(lower(asset_name),8)<>'000643b0' AND image<>'' ORDER BY created_at_slot DESC NULLS LAST,fetched_at DESC,asset_name DESC LIMIT 1),
+    mint AS(SELECT image,unit,(`+nftSQL+`) AS is_nft FROM assets WHERE `+latestMintRowSQL+` `+latestMintOrderSQL+` LIMIT 1),
     derived AS(SELECT
       CASE WHEN stats.first_slot IS NULL THEN NULL ELSE to_char(to_timestamp(CASE WHEN stats.first_slot<4492800 THEN 1506203091+stats.first_slot*20 ELSE 1596059091+stats.first_slot-4492800 END) AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') END AS first_mint_at,
       CASE WHEN stats.last_slot IS NULL THEN NULL ELSE to_char(to_timestamp(CASE WHEN stats.last_slot<4492800 THEN 1506203091+stats.last_slot*20 ELSE 1596059091+stats.last_slot-4492800 END) AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') END AS last_mint_at,
@@ -425,7 +445,7 @@ func RefreshLockedCollection(ctx context.Context, tx pgx.Tx, policy string) erro
       body=(collections.body-'latestMintUnit')||jsonb_build_object('title',derived.title,'logo',derived.logo,'banner',derived.banner,'assetCount',stats.identities,'nftCount',stats.nfts,'onChainAssetCount',stats.total,
       'metadataStandard',stats.standard,'firstMintAt',derived.first_mint_at,'lastMintAt',derived.last_mint_at,'latestMintImage',COALESCE((SELECT image FROM mint),''),
       'floorLovelace',book.floor,'bestBidLovelace',bids.best,'volumeLovelace',volume.total)
-      ||CASE WHEN EXISTS(SELECT 1 FROM mint) THEN jsonb_build_object('latestMintUnit',(SELECT unit FROM mint)) ELSE '{}'::jsonb END
+      ||CASE WHEN COALESCE((SELECT is_nft FROM mint),false) THEN jsonb_build_object('latestMintUnit',(SELECT unit FROM mint)) ELSE '{}'::jsonb END
     FROM stats,book,bids,volume,derived WHERE chain='cardano' AND policy_id=$1`, policy, commonCollectionStem(first, last))
 	return e
 }

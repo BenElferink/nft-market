@@ -41,6 +41,25 @@ describe("collection artwork", () => {
       expect(collectionArt(owner)).toEqual({ logo: owner.logo, banner: "" });
       expect(collectionArt({ ...withUnit, mediaOwnerSet: true, logo: "", banner: "" } as CollectionRecord)).toEqual({ logo: "", banner: "" });
     });
+    it("keeps on-chain, relative and non-image latest mints off the asset route", () => {
+      for (const image of ["data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=", "/art/token.svg", "https://cdn.example/clip.mp4", "https://cdn.example/model.glb"]) {
+        const record = { ...withUnit, latestMintImage: image } as CollectionRecord;
+        expect(collectionMintUnit(record)).toBeUndefined();
+        expect(collectionArt(record).logo).not.toContain("/ipfs/asset/");
+        expect(collectionOgImage(record, image)).not.toContain("/ipfs/asset/");
+      }
+      // The explicit latest-mint argument decides when the record has none.
+      expect(collectionMintUnit({ ...withUnit, latestMintImage: "" } as CollectionRecord, "data:image/svg+xml;base64,AA==")).toBeUndefined();
+      expect(collectionMintUnit({ ...withUnit, latestMintImage: "" } as CollectionRecord)).toBeUndefined();
+      expect(collectionMintUnit({ ...withUnit, latestMintImage: "" } as CollectionRecord, "ipfs://QmOther")).toBe(unit);
+    });
+    it("requires the unit to belong to the collection policy, case-insensitively", () => {
+      const other = `${"b".repeat(56)}000de14001`;
+      expect(collectionMintUnit({ ...base, latestMintUnit: other } as CollectionRecord)).toBeUndefined();
+      expect(collectionArt({ ...base, latestMintUnit: other } as CollectionRecord).logo).toBe("https://gateway.pinata.cloud/ipfs/QmHash");
+      expect(collectionMintUnit({ ...base, policyId: "A".repeat(56), latestMintUnit: unit } as CollectionRecord)).toBe(unit);
+      expect(collectionMintUnit({ ...base, latestMintUnit: unit.toUpperCase() } as CollectionRecord)).toBe(unit.toUpperCase());
+    });
     it("passes the API url through the media source resolver unchanged", () => {
       expect(mediaSrc(api("thumb512"), "seed", "logo")).toBe(api("thumb512"));
     });
