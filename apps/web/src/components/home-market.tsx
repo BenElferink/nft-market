@@ -2,7 +2,7 @@
 
 import type { Sale } from "@aggro/types";
 import { compactNumber, formatAda } from "@aggro/tx";
-import type { RankedCollection } from "@/lib/catalog-types";
+import type { LatestMint, RankedCollection } from "@/lib/catalog-types";
 import { HomeMarketIntro } from "@/components/home-market-intro";
 import { TopSoldDesk } from "@/components/top-sold-desk";
 import { TopCollectionsDesk } from "@/components/top-collections-desk";
@@ -13,7 +13,7 @@ import styles from "./home-market.module.css";
 export function HomeMarket({ windows, salesWindows, mintImages, stats }: {
   windows: Record<FeedRange, RankedCollection[]>;
   salesWindows: Record<FeedRange, Sale[]>;
-  mintImages: Record<string, string>;
+  mintImages: Record<string, LatestMint>;
   stats: { volume24hLovelace: string | null; offerTvlLovelace: string | null; listingCount: number | null; collectionCount: number | null };
 }) {
   return (

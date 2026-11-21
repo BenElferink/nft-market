@@ -47,7 +47,7 @@ function ipfsContentPath(raw: string): string | null {
  * content (ipfs:// values, bare CIDs and known gateway URLs, including rows
  * stored before content references) becomes an `ipfs://` reference and is never
  * turned into a gateway URL. The result is a content reference, not a
- * browser-fetchable URL: render IPFS through the API (`browserGatewayUrl`).
+ * browser-fetchable URL: render IPFS only by catalogue unit (`apiMediaUrl` / `apiFileUrl` in the storefront).
  * Arweave maps to its https URL; other http(s), relative and data values pass through.
  */
 export function rewriteMediaUrl(src: string): string {

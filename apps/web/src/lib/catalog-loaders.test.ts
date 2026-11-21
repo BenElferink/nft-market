@@ -116,7 +116,7 @@ describe("request-time storefront catalog reads", () => {
       await new Promise<void>(resolve => { releases.push(resolve); });
       active--;
       const policy = new URL(String(raw)).pathname.split("/")[3];
-      return json({ image: `https://images.example/${policy}.png` });
+      return json({ image: `https://images.example/${policy}.png`, unit: `${policy}00` });
     });
     const policies = Array.from({ length: 12 }, (_, i) => i.toString(16).padStart(56, "0"));
     const rows = policies.map(policy => collection(policy));
@@ -128,7 +128,7 @@ describe("request-time storefront catalog reads", () => {
     releases.splice(0).forEach(resolve => resolve());
     const images = await result;
     expect(Object.keys(images)).toHaveLength(12);
-    expect(images[policies[0]]).toBe(`https://images.example/${policies[0]}.png`);
+    expect(images[policies[0]]).toEqual({ image: `https://images.example/${policies[0]}.png`, unit: `${policies[0]}00` });
     expect(images).not.toHaveProperty("owner-art");
     expect(io.fetcher.mock.calls.every(([, request]) => request?.cache === "default" && request.credentials === "omit" && !("next" in request))).toBe(true);
   });

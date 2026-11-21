@@ -4,6 +4,7 @@ import { CollectionCard } from "./collection-card";
 import type { CollectionRecord } from "@aggro/types";
 
 const cid = "QmSRFNTxHizrcoXuNb2oKbkSgKpt6npXw8PN7WEh6hLSbQ";
+const unit = `${"a".repeat(56)}000de14001`;
 
 afterEach(() => {
   cleanup();
@@ -68,16 +69,16 @@ describe("CollectionCard", () => {
     expect(srcs).not.toContain("/art/banner.svg");
   });
 
-  it("renders a known latest mint directly without fetching or waiting for intersection", () => {
+  it("renders a known latest mint by unit without fetching or waiting for intersection", () => {
     const fetcher = vi.fn();
     const observer = vi.fn();
     vi.stubGlobal("fetch", fetcher);
     vi.stubGlobal("IntersectionObserver", observer);
-    render(<CollectionCard collection={collection({ latestMintImage: `ipfs://${cid}/known.png` })} />);
+    render(<CollectionCard collection={collection({ latestMintImage: `ipfs://${cid}/known.png` })} latestMintUnit={unit} />);
     const images = [...document.querySelectorAll("img")];
     expect(images).toHaveLength(2);
     for (const image of images) {
-      expect(image).toHaveAttribute("src", `https://api.aggro.pro/ipfs/${cid}/known.png`);
+      expect(image.getAttribute("src")).toMatch(new RegExp(`/ipfs/asset/${unit}/(thumb512|large)$`));
       expect(image).toHaveAttribute("loading", "lazy");
     }
     expect(fetcher).not.toHaveBeenCalled();
@@ -99,7 +100,7 @@ describe("CollectionCard", () => {
     );
     vi.stubGlobal(
       "fetch",
-      vi.fn().mockImplementation(async () => new Response(`{"image":"ipfs://${cid}/mint.png"}`, { headers: { "content-type": "application/json" } })),
+      vi.fn().mockImplementation(async () => new Response(`{"image":"ipfs://${cid}/mint.png","unit":"${unit}"}`, { headers: { "content-type": "application/json" } })),
     );
     render(<CollectionCard collection={collection()} />);
     expect(vi.mocked(fetch)).not.toHaveBeenCalled();
@@ -109,7 +110,8 @@ describe("CollectionCard", () => {
     );
     await waitFor(() => {
       const srcs = [...document.querySelectorAll("img")].map((img) => img.getAttribute("src"));
-      expect(srcs).toContain(`https://api.aggro.pro/ipfs/${cid}/mint.png`);
+      expect(srcs).toContain(`https://api.aggro.pro/ipfs/asset/${unit}/thumb512`);
+      expect(srcs.some(src => src?.includes(`/ipfs/${cid}`))).toBe(false);
     });
   });
 

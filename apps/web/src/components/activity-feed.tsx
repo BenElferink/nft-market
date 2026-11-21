@@ -14,6 +14,7 @@ import type { Venue } from "@aggro/types";
 import { matchesChain, matchesVenue } from "@aggro/types";
 import { MediaImage } from "@/components/media-image";
 import { apiMediaUrl, isAssetUnit } from "@/lib/api-media";
+import { artPath } from "@/lib/art";
 import { classifyMedia } from "@/lib/media-kind";
 import { ChainFilter, ChainFilterScope } from "@/components/chain-filter";
 import { useFeedChainFilter } from "@/components/home-feed-filters";
@@ -28,16 +29,19 @@ const PAGE = 36;
 const ROW = 76;
 const MIN_HEIGHT = 240;
 
-function ActivityThumb({ image, unit }: { image?: string; unit?: string }) {
-  const asset = image && isAssetUnit(unit) && classifyMedia(image) === "image" && !/^data:/i.test(image) && !image.startsWith("/") ? apiMediaUrl(unit, "thumb256") : undefined;
-  const thumbSrc = asset ?? image ?? "";
+function ActivityThumb({ image, unit, logoUnit }: { image?: string; unit?: string; logoUnit?: string }) {
+  // A collection offer loads its logo by unit. Otherwise an image kind loads by
+  // asset unit, and a non-image kind without one shows stock art.
+  const asset = logoUnit && isAssetUnit(logoUnit) ? apiMediaUrl(logoUnit, "thumb256")
+    : image && isAssetUnit(unit) && classifyMedia(image) === "image" && !/^data:/i.test(image) && !image.startsWith("/") ? apiMediaUrl(unit, "thumb256") : undefined;
+  const thumbSrc = asset ?? (image && classifyMedia(image) === "image" ? image : artPath("", "token"));
   return (
     <div
       data-testid="activity-thumb"
       aria-hidden="true"
       className="relative h-10 w-10 shrink-0 overflow-hidden rounded-xl bg-[color-mix(in_srgb,var(--foreground)_7%,var(--card))] ring-1 ring-inset ring-border"
     >
-      {image ? (
+      {image || asset ? (
         <MediaImage
           src={thumbSrc}
           sizes="40px"
@@ -59,7 +63,7 @@ export function ActivityRow({
 }) {
   const body = (
     <>
-      {showMedia ? <ActivityThumb image={event.image} unit={event.offerKind === "collection" ? undefined : event.unit} /> : null}
+      {showMedia ? <ActivityThumb image={event.image} unit={event.offerKind === "collection" ? undefined : event.unit} logoUnit={event.offerKind === "collection" ? event.collectionLogoUnit : undefined} /> : null}
       <div className="min-w-0 flex-1">
         <p className="truncate text-sm">
           <span className={`kind-dot kind-${event.kind}`} />

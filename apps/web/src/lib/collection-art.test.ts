@@ -8,10 +8,12 @@ const P = "https://gateway.pinata.cloud/ipfs/";
 const base = { policyId: "a".repeat(56), title: "Art", logo: "", banner: "", latestMintImage: "ipfs://QmHash" } as CollectionRecord;
 describe("collection artwork", () => {
   it("uses the initial known mint image without a lookup", () => {
-    expect(collectionArt(base)).toEqual({ logo: "ipfs://QmHash", banner: "ipfs://QmHash" });
+    // IPFS media has no unit-less source: stock art, never an /ipfs/{cid} URL.
+    expect(collectionArt(base)).toEqual({ logo: "/art/logo.svg", banner: "/art/banner.svg" });
   });
-  it("preserves owner artwork and uses an explicit mint preview for missing fields", () => {
-    expect(collectionArt({ ...base, logo: "https://cdn.example/logo.png" }, "ipfs://Different")).toEqual({ logo: "https://cdn.example/logo.png", banner: "ipfs://Different" });
+  it("preserves owner artwork and shows stock art for an IPFS mint preview without a unit", () => {
+    expect(collectionArt({ ...base, logo: "https://cdn.example/logo.png" }, "ipfs://Different")).toEqual({ logo: "https://cdn.example/logo.png", banner: "/art/banner.svg" });
+    expect(collectionArt({ ...base, logo: "https://cdn.example/logo.png" }, "https://cdn.example/m.png")).toEqual({ logo: "https://cdn.example/logo.png", banner: "https://cdn.example/m.png" });
   });
   it("does not replace owner-locked empty fields with mint artwork", () => {
     expect(collectionArt({ ...base, mediaOwnerSet: true })).toEqual({ logo: "", banner: "" });
@@ -29,13 +31,13 @@ describe("collection artwork", () => {
       expect(collectionMintUnit(withUnit)).toBe(unit);
     });
     it("keeps the unchanged path without a unit", () => {
-      expect(collectionArt(base)).toEqual({ logo: "ipfs://QmHash", banner: "ipfs://QmHash" });
+      expect(collectionArt(base)).toEqual({ logo: "/art/logo.svg", banner: "/art/banner.svg" });
       expect(collectionMintUnit(base)).toBeUndefined();
     });
     it.each(["", "  ", "not-hex!", "abc123", "A".repeat(200)])("ignores the invalid unit %j", (bad) => {
       const record = { ...base, latestMintUnit: bad } as CollectionRecord;
       expect(collectionMintUnit(record)).toBeUndefined();
-      expect(collectionArt(record)).toEqual({ logo: "ipfs://QmHash", banner: "ipfs://QmHash" });
+      expect(collectionArt(record)).toEqual({ logo: "/art/logo.svg", banner: "/art/banner.svg" });
     });
     it("never routes owner uploads through the asset route", () => {
       const owner = { ...withUnit, logo: "https://api.aggro.pro/media/" + "a".repeat(32), banner: "" } as CollectionRecord;
@@ -58,18 +60,31 @@ describe("collection artwork", () => {
     it("requires the unit to belong to the collection policy, case-insensitively", () => {
       const other = `${"b".repeat(56)}000de14001`;
       expect(collectionMintUnit({ ...base, latestMintUnit: other } as CollectionRecord)).toBeUndefined();
-      expect(collectionArt({ ...base, latestMintUnit: other } as CollectionRecord).logo).toBe("ipfs://QmHash");
+      expect(collectionArt({ ...base, latestMintUnit: other } as CollectionRecord).logo).toBe("/art/logo.svg");
       expect(collectionMintUnit({ ...base, policyId: "A".repeat(56), latestMintUnit: unit } as CollectionRecord)).toBe(unit);
       expect(collectionMintUnit({ ...base, latestMintUnit: unit.toUpperCase() } as CollectionRecord)).toBe(unit.toUpperCase());
+    });
+    it("an explicit mint unit takes precedence and serves derived art", () => {
+      expect(collectionArt(base, "ipfs://QmHash", unit)).toEqual({ logo: api("thumb512"), banner: api("large") });
+      expect(collectionOgImage(base, "ipfs://QmHash", unit)).toBe(api("thumb512"));
+    });
+    it("loads a stored IPFS logo or banner by its own in-policy unit, else stock art", () => {
+      const stored = { ...base, mediaOwnerSet: true, logo: `ipfs://${cid}/l.png`, banner: `ipfs://${cid}/b.png`, logoUnit: unit, bannerUnit: unit } as CollectionRecord;
+      expect(collectionArt(stored)).toEqual({ logo: api("thumb512"), banner: api("large") });
+      expect(collectionOgImage(stored)).toBe(api("thumb512"));
+      const foreign = { ...stored, logoUnit: `${"b".repeat(56)}00`, bannerUnit: "" } as CollectionRecord;
+      expect(collectionArt(foreign)).toEqual({ logo: "/art/logo.svg", banner: "/art/banner.svg" });
+      expect(collectionOgImage(foreign)).toBe("/art/banner.svg");
     });
     it("passes the API url through the media source resolver unchanged", () => {
       expect(mediaSrc(api("thumb512"), "seed", "logo")).toBe(api("thumb512"));
     });
     it("uses the absolute thumb512 URL for OG images only when derived", () => {
       expect(collectionOgImage(withUnit)).toBe(api("thumb512"));
-      // A crawler gets the API URL, never an ipfs:// reference or a gateway URL.
-      expect(collectionOgImage(base, `ipfs://${cid}/a.png`)).toBe(`https://api.aggro.pro/ipfs/${cid}/a.png`);
-      expect(collectionOgImage(base, `${P}${cid}`)).toBe(`https://api.aggro.pro/ipfs/${cid}`);
+      // A crawler never gets an ipfs:// reference, a gateway URL or an /ipfs/{cid} URL.
+      expect(collectionOgImage(base, `ipfs://${cid}/a.png`)).toBe("/art/banner.svg");
+      expect(collectionOgImage(base, `${P}${cid}`)).toBe("/art/banner.svg");
+      expect(collectionOgImage(base, "https://cdn.example/m.png")).toBe("https://cdn.example/m.png");
       expect(collectionOgImage(base, "ipfs://QmHash")).toBe("/art/banner.svg");
       expect(collectionOgImage(base)).toBe("/art/banner.svg");
       const owner = { ...withUnit, mediaOwnerSet: true, banner: "https://api.aggro.pro/media/" + "b".repeat(32) } as CollectionRecord;

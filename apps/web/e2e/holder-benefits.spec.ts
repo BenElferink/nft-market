@@ -10,7 +10,9 @@ test.describe("connected holder benefits (local actual-app fixture)", () => {
     test(`${width}px ${theme}: compact fees, fallback art and full purchase review`, async ({ page, request }) => {
       await request.get(`${fixtureURL}/__holder-qa?state=unverified`);
       const errors: string[] = [];
+      const cidRequests: string[] = [];
       page.on("pageerror", error => errors.push(error.message));
+      page.on("request", item => { if (/\/ipfs\/(?!asset\/)/.test(new URL(item.url()).pathname)) cidRequests.push(item.url()); });
       await page.setViewportSize({ width, height: 900 });
       await page.emulateMedia({ colorScheme: theme, reducedMotion: "reduce" });
       await page.goto(`${qaURL}/discounts`);
@@ -35,6 +37,7 @@ test.describe("connected holder benefits (local actual-app fixture)", () => {
       await expect(drawer).not.toBeVisible();
       await expect(benefit.getByRole("button", { name: "Buy lowest on Aggro" })).toBeFocused();
       expect(errors).toEqual([]);
+      expect(cidRequests).toEqual([]);
     });
   }
   test("explicit proof refresh applies server-personalized fees", async ({ page, request }) => {

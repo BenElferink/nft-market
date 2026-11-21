@@ -39,8 +39,14 @@ describe("stock art", () => {
     expect(mediaSrc("ipfs://QmHash", "abc")).toBe("/art/token.svg");
     const cid = "QmSRFNTxHizrcoXuNb2oKbkSgKpt6npXw8PN7WEh6hLSbQ";
     for (const stored of [`ipfs://${cid}/a.png?filename=a.png`, `https://gateway.pinata.cloud/ipfs/${cid}/a.png?filename=a.png`]) {
-      expect(mediaSrc(stored, "abc")).toBe(`https://api.aggro.pro/ipfs/${cid}/a.png?filename=a.png`);
+      expect(mediaSrc(stored, "abc")).toBe("/art/token.svg");
     }
+    // NFT-408 leftovers: an unparseable gateway URL and a spaced filename are stock art too.
+    for (const stored of ["https://gateway.pinata.cloud/ipfs/invalid", `https://gateway.pinata.cloud/ipfs/${cid}/../a.png`, `ipfs://${cid}/a.png?filename=a b`, "ipfs://QmHash"]) {
+      expect(mediaSrc(stored, "abc"), stored).toBe("/art/token.svg");
+    }
+    expect(mediaSrc("ar://abc", "abc")).toMatch(/^https:\/\/.*abc/);
+    expect(mediaSrc("https://cdn.example/a.png", "abc")).toBe("https://cdn.example/a.png");
     expect(mediaSrc(undefined, "seed")).toBe("/art/token.svg");
     expect(mediaSrc(undefined, "seed", "banner")).toBe("/art/banner.svg");
     expect(mediaSrc(undefined, "seed", "logo")).toBe("/art/logo.svg");

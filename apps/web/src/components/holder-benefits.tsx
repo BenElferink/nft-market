@@ -13,6 +13,7 @@ import { listingAccess } from "@/lib/listing-access";
 import { useWalletSession } from "./wallet-session";
 import { TxConfirmDrawer } from "./tx-confirm-drawer";
 import { MediaImage } from "./media-image";
+import { collectionArt } from "@/lib/collection-art";
 
 type Summary = Awaited<ReturnType<typeof publicAPI.loyaltySummary>>;
 type Props = { summary: Summary; refreshing?: boolean; onRefresh: () => void; isCurrent: () => boolean };
@@ -75,10 +76,11 @@ function WalletHolderBenefits({ summary, refreshing = false, onRefresh, isCurren
     } catch (cause) { if (current()) setError(cause instanceof Error ? cause.message : "Couldn't verify holdings. Retry or continue without the holder benefit."); }
     finally { attempt.current = false; if (current()) setBusy(false); }
   }
+  const logo = category.collection ? collectionArt(category.collection).logo : "";
   return <div ref={section} tabIndex={-1} className="space-y-3 border-t border-border bg-background/15 p-3 sm:p-4" data-testid="holder-benefits">
     <div className="flex items-start gap-3">
       <div className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-border bg-background text-xs text-muted" role="img" aria-label="Bad Fox 3D collection">
-        {category.collection?.logo && category.collection.logo !== failedLogo ? <MediaImage src={category.collection.logo} alt="Bad Fox 3D" onError={() => setFailedLogo(category.collection?.logo)} className="h-full w-full object-cover" /> : <span aria-hidden="true">BF3D</span>}
+        {logo && logo !== failedLogo ? <MediaImage src={logo} alt="Bad Fox 3D" onError={() => setFailedLogo(logo)} className="h-full w-full object-cover" /> : <span aria-hidden="true">BF3D</span>}
       </div>
       <div className="min-w-0 flex-1"><div className="flex flex-wrap items-center gap-2"><h3 className="font-medium">Bad Fox 3D holder benefit</h3><Badge size="s" variant={error ? "down" : applied ? "up" : "accent"} icon={applied && !error ? <Check className="size-3.5" /> : undefined}>{error ? "Verification failed" : busy ? "Verifying…" : waitingForAcquisition && !applied ? "Pending first acquisition" : applied ? "Applied" : unavailable ? "Unavailable" : !hasStakeAddress ? "Stake identity required" : category.eligibility === "not-held" ? "Not held" : category.eligibility === "opted-out" ? "Not applied" : "Verify holdings"}</Badge></div>
         <p className="mt-1 text-sm text-muted">Save 1 ADA per single or 5 ADA per batch.</p>

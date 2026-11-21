@@ -7,11 +7,14 @@ import { Badge, badgeIconClass } from "@/components/badge";
 import { AssetCard, AssetCardPrice } from "@/components/asset-card";
 import { EventAgo } from "@/components/time-ago";
 import { VenueBadge } from "@/components/venue-badge";
+import { apiMediaUrl, isAssetUnit } from "@/lib/api-media";
 import { NativeAssets, NativeListingPrice } from "@/components/native-assets";
 
 export function ActivityCard({ event }: { event: ActivityEvent }) {
   const collectionOffer = event.offerKind === "collection";
   const title = (collectionOffer ? event.collectionTitle : event.title) || (collectionOffer ? "Collection offer" : "Unnamed asset");
+  // A collection offer shows the collection logo through its catalogue unit.
+  const logoUnit = collectionOffer && isAssetUnit(event.collectionLogoUnit) ? event.collectionLogoUnit : undefined;
   const href = collectionOffer
     ? event.policyId ? collectionPath(event.policyId, event.chain) : undefined
     : event.unit ? assetPath(event.unit, event.chain) : undefined;
@@ -25,7 +28,7 @@ export function ActivityCard({ event }: { event: ActivityEvent }) {
     linkWholeCard
     title={title}
     mediaSeed={event.unit || event.policyId || event.id}
-    image={event.image}
+    image={logoUnit ? apiMediaUrl(logoUnit, "thumb256") : event.image}
     unit={collectionOffer ? undefined : event.unit}
     mediaKind={collectionOffer ? "logo" : "token"}
     data-testid="activity-card"

@@ -58,7 +58,12 @@ describe("AssetMediaGallery asset route", () => {
     const hero = () => container.querySelector('[data-testid="asset-media"] img')!;
     expect(hero().getAttribute("src")).toMatch(new RegExp(`/ipfs/asset/${listing.asset.unit}/large$`));
     fireEvent.click(screen.getAllByTestId("asset-media-thumb")[1]!);
-    expect(hero().getAttribute("src")).toMatch(new RegExp(`/ipfs/${cid}/two.png$`));
+    // An extra image file loads through the files route, by its catalogue index.
+    expect(hero().getAttribute("src")).toBe(`https://api.aggro.pro/ipfs/asset/${listing.asset.unit}/files/0`);
+    const thumbs = container.querySelectorAll('[data-testid="asset-media-thumbs"] img');
+    expect(thumbs[0]?.getAttribute("src")).toBe(`https://api.aggro.pro/ipfs/asset/${listing.asset.unit}/thumb256`);
+    expect(thumbs[1]?.getAttribute("src")).toBe(`https://api.aggro.pro/ipfs/asset/${listing.asset.unit}/files/0`);
+    expect(container.innerHTML).not.toMatch(/\/ipfs\/(?!asset\/)/);
   });
 });
 
@@ -96,11 +101,12 @@ describe("AssetMediaGallery files route", () => {
     expect(frame).toHaveAttribute("sandbox", "allow-scripts");
   });
 
-  it("skips the files route when the media is the synthesized image field", () => {
+  it("shows the poster and Media unavailable when the media is the synthesized image field", () => {
     const video = `${gateway}/v.mp4`;
     const { container } = render(<AssetMediaGallery listing={{ ...listing, image: video, files: [{ src: video, mime: "video/mp4" }] }} />);
-    expect(container.querySelector('[data-testid="asset-media"] video')?.getAttribute("src")).toContain(`/ipfs/${cid}/v.mp4`);
-    expect(container.querySelector('[data-testid="asset-media"] video')?.getAttribute("src")).not.toContain("/files/");
+    expect(container.querySelector('[data-testid="asset-media"] video')).toBeNull();
+    expect(screen.getByRole("status", { name: "Alpha unavailable" })).toHaveTextContent("Media unavailable");
+    expect(container.innerHTML).not.toMatch(/\/ipfs\/(?!asset\/)/);
   });
 
   it("serves audio and video by the bare file URL", () => {
@@ -111,9 +117,10 @@ describe("AssetMediaGallery files route", () => {
     expect(container.querySelector('[data-testid="asset-media"] video')).toHaveAttribute("src", `https://api.aggro.pro/ipfs/asset/${listing.asset.unit}/files/2`);
   });
 
-  it("keeps the legacy path when the file is not in the catalogue files list", () => {
+  it("shows the poster and a badge, with no frame, when the file is not in the catalogue files list", () => {
     const { container } = render(<AssetMediaGallery listing={{ ...listing, image: `${gateway}/index.html`, files: undefined }} />);
-    expect(container.querySelector("iframe")).toHaveAttribute("src", expect.stringContaining(`/ipfs/${cid}/index.html`));
-    expect(container.querySelector("iframe")?.getAttribute("src")).not.toContain("/files/");
+    expect(container.querySelector("iframe")).toBeNull();
+    expect(container.querySelector('[data-testid="asset-media"] img')).toHaveAttribute("src", "/art/token.svg");
+    expect(container.innerHTML).not.toMatch(/\/ipfs\//);
   });
 });
