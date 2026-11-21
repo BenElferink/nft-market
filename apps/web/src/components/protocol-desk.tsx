@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { ExternalLink } from "lucide-react";
+import { Check, ExternalLink, X } from "lucide-react";
 import type { ContractRelease } from "@aggro/api";
 import {
   BULK_TX_ASSET_CAP,
@@ -16,6 +16,7 @@ import { CopyButton } from "@/components/copy-button";
 import { PageIntro } from "@/components/page-intro";
 import { PERSONAL_NAV } from "@/lib/nav";
 import {
+  ALL_ACTIONS,
   TIP_STATUS_LABEL,
   VENUE_STATUS_LABEL,
   actionLabel,
@@ -25,6 +26,8 @@ import {
   formatShare,
   formatSlot,
   formatSlotDistance,
+  tipSeries,
+  type TipPoint,
   type ProtocolChain,
   type ProtocolOverview,
   type ProtocolTip,
@@ -35,6 +38,7 @@ import {
 
 const TIP_VARIANT: Record<TipStatus, BadgeVariant> = { ok: "up", stale: "accent", unavailable: "default" };
 const VENUE_VARIANT: Record<VenueStatus, BadgeVariant> = { active: "up", pending: "accent", disabled: "default" };
+const TIP_DOT: Record<TipStatus, string> = { ok: "bg-up", stale: "bg-warning", unavailable: "bg-muted" };
 const FEE_BENEFITS = PERSONAL_NAV.find(item => item.href === "/discounts")!;
 
 function chainName(chain: string): string {
@@ -66,12 +70,43 @@ function ExplorerLink({ hash, label, network }: { hash: string; label: string; n
   );
 }
 
-function Stat({ label, value, testId }: { label: string; value: string; testId: string }) {
+function Stat({ label, value, testId, valueClass, children }: { label: string; value: string; testId: string; valueClass?: string; children?: React.ReactNode }) {
   return (
     <div className="min-w-0" data-testid={testId}>
       <dt className="text-xs text-muted">{label}</dt>
-      <dd className="mt-1 break-words text-base font-semibold tabular sm:text-lg">{value}</dd>
+      <dd className={`mt-1 break-words text-base font-semibold tabular sm:text-lg ${valueClass ?? ""}`}>{value}</dd>
+      {children}
     </div>
+  );
+}
+
+const SPARK_W = 120;
+const SPARK_H = 32;
+
+/** A tiny trend line. Null samples break the line so gaps stay visible; fewer than two real samples show no trend. */
+function Sparkline({ points, name, unit, colorClass }: { points: TipPoint[]; name: string; unit: string; colorClass: string }) {
+  const known = points.filter(point => point.value != null);
+  if (known.length < 2) return <p className="mt-2 text-xs text-muted" data-testid="spark-empty">No trend yet</p>;
+  const values = known.map(point => point.value as number);
+  const min = Math.min(...values);
+  const max = Math.max(...values);
+  const first = points[0].at;
+  const span = Math.max(1, points[points.length - 1].at - first);
+  const coords = points.map(point => ({
+    x: 2 + ((point.at - first) / span) * (SPARK_W - 4),
+    y: point.value == null ? null : SPARK_H - 4 - ((point.value - min) / Math.max(1, max - min)) * (SPARK_H - 8),
+  }));
+  const path = coords
+    .map((c, i) => (c.y == null ? "" : `${i > 0 && coords[i - 1].y != null ? "L" : "M"}${c.x.toFixed(1)},${c.y.toFixed(1)}`))
+    .filter(Boolean)
+    .join(" ");
+  const gaps = points.length - known.length;
+  const label = `${name}: ${known.length} samples over the last 24 hours, latest ${formatSlot(String(values[values.length - 1]))} ${unit}${gaps ? `, ${gaps} missing` : ""}`;
+  return (
+    <svg viewBox={`0 0 ${SPARK_W} ${SPARK_H}`} role="img" aria-label={label} className={`mt-2 h-8 w-full max-w-40 ${colorClass}`} preserveAspectRatio="none" data-testid="spark">
+      <path d={path} fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
+      {coords.map((c, i) => (c.y == null ? null : <circle key={i} cx={c.x} cy={c.y} r="1.4" fill="currentColor" />))}
+    </svg>
   );
 }
 
@@ -82,24 +117,22 @@ function ChainTip({ tip, now, chain }: { tip: ProtocolTip; now: number; chain: s
     <section aria-labelledby={headingId} className="surface-panel space-y-3 p-3 sm:p-4" data-testid="chain-tip" data-status={tip.status}>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
         <h3 id={headingId} className="text-base font-semibold tracking-tight">Chain tip</h3>
-        <Badge variant={TIP_VARIANT[tip.status]} data-testid="tip-status">{TIP_STATUS_LABEL[tip.status]}</Badge>
+        <Badge variant={TIP_VARIANT[tip.status]} data-testid="tip-status">
+          <span aria-hidden="true" className={`mr-1.5 inline-block size-2 rounded-full ${TIP_DOT[tip.status]}`} data-testid="tip-dot" />
+          {TIP_STATUS_LABEL[tip.status]}
+        </Badge>
         {age ? <span className="text-xs text-muted" data-testid="tip-age">{age}</span> : null}
       </div>
       <dl className="grid grid-cols-2 gap-x-3 gap-y-4 lg:grid-cols-4">
-        <Stat testId="tip-covered" label="Covered through" value={formatSlot(tip.coveredSlot)} />
+        <Stat testId="tip-covered" label="Covered through" value={formatSlot(tip.coveredSlot)}>
+          <Sparkline points={tipSeries(tip.history, "coveredSlot")} name="Covered slot" unit="slot" colorClass="text-up" />
+        </Stat>
         <Stat testId="tip-target" label="Stable target" value={formatSlot(tip.stableTargetSlot)} />
         <Stat testId="tip-observed" label={tip.status === "ok" ? "Observed live slot" : "Last observed slot"} value={formatSlot(tip.observedSlot)} />
-        <Stat testId="tip-distance" label="Distance to target" value={formatSlotDistance(tip.distanceSlots)} />
+        <Stat testId="tip-distance" label="Distance to target" value={formatSlotDistance(tip.distanceSlots)} valueClass="text-accent">
+          <Sparkline points={tipSeries(tip.history, "distanceSlots")} name="Distance to target" unit="slots" colorClass="text-accent" />
+        </Stat>
       </dl>
-      <details className="text-sm text-muted">
-        <summary className="inline-flex min-h-11 cursor-pointer items-center rounded-[var(--radius-control)] font-medium text-foreground">
-          How to read this
-        </summary>
-        <p className="mt-1 max-w-2xl leading-relaxed">
-          The stable target is the node head minus {tip.stabilitySlots.toLocaleString("en-US")} slots. Distance is the target minus the
-          covered slot, floored at zero. These are slot distances, not a completion percentage. An unknown value is shown as “—”.
-        </p>
-      </details>
     </section>
   );
 }
@@ -130,45 +163,91 @@ function VenueStats({ row }: { row: VenueRow }) {
   );
 }
 
+function VenueLogoTile({ row }: { row: VenueRow }) {
+  const light = row.logo?.tile === "light";
+  return (
+    <span
+      aria-hidden="true"
+      className={`flex size-10 shrink-0 items-center justify-center overflow-hidden rounded-[var(--radius-control)] border border-border text-sm font-semibold ${light ? "bg-white" : "bg-[var(--surface-inset)]"}`}
+      data-testid="venue-logo"
+      data-tile={light ? "light" : "default"}
+    >
+      {row.logo ? (
+        // eslint-disable-next-line @next/next/no-img-element -- small static brand marks; decorative, the name sits beside them
+        <img src={row.logo.src} alt="" className="size-full object-contain p-1" />
+      ) : (
+        row.label.slice(0, 2)
+      )}
+    </span>
+  );
+}
+
+function ActionMatrix({ actions }: { actions: string[] }) {
+  const supported = new Set(actions);
+  return (
+    <div>
+      <p className="text-xs text-muted">Supported actions</p>
+      <ul className="mt-1 grid grid-cols-2 gap-x-3 gap-y-1 text-sm" data-testid="venue-actions">
+        {ALL_ACTIONS.map(action => {
+          const yes = supported.has(action);
+          const Icon = yes ? Check : X;
+          return (
+            <li key={action} className={`flex min-w-0 items-center gap-1.5 ${yes ? "" : "text-muted"}`} data-action={action} data-supported={yes}>
+              <Icon className={`size-4 shrink-0 ${yes ? "text-up" : "text-muted"}`} aria-hidden="true" />
+              <span className="min-w-0 break-words">{actionLabel(action)}</span>
+              <span className="sr-only">{yes ? "Supported" : "Not supported"}</span>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}
+
+function RegistryProfiles({ row, network }: { row: VenueRow; network: string }) {
+  if (!row.profiles.length) return null;
+  return (
+    <details className="text-sm">
+      <summary className="inline-flex min-h-11 cursor-pointer items-center rounded-[var(--radius-control)] font-medium">
+        Registry profiles ({row.profiles.length})
+      </summary>
+      <ul className="mt-1 space-y-3">
+        {row.profiles.map(profile => (
+          <li key={`${profile.venue}:${profile.id}`} className="min-w-0 space-y-1 border-t border-border pt-2" data-testid="venue-profile">
+            <p className="break-words text-xs text-muted">
+              <span className="font-mono">{profile.id}</span> · {profile.role}
+              {profile.actions.length ? ` · ${profile.actions.map(actionLabel).join(", ")}` : ""}
+            </p>
+            <div className="flex min-w-0 items-center gap-2">
+              <code className="min-w-0 flex-1 break-all font-mono text-xs">{profile.paymentHash}</code>
+              <CopyButton value={profile.paymentHash} ariaLabel={`Copy payment hash of ${profile.id}`} />
+              <ExplorerLink hash={profile.paymentHash} label={`script ${profile.id}`} network={network} />
+            </div>
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+}
+
 function VenueCard({ row, network }: { row: VenueRow; network: string }) {
+  const disabled = row.status === "disabled";
   return (
     <li className="surface-panel flex min-w-0 flex-col gap-3 p-3 sm:p-4" data-testid="venue-card" data-venue={row.key} data-status={row.status}>
       <div className="flex min-w-0 items-center gap-3">
-        <span aria-hidden="true" className="flex size-10 shrink-0 items-center justify-center rounded-[var(--radius-control)] border border-border bg-[var(--surface-inset)] text-sm font-semibold">
-          {row.label.slice(0, 2)}
-        </span>
+        <VenueLogoTile row={row} />
         <h4 className="min-w-0 flex-1 break-words text-base font-semibold tracking-tight">{row.label}</h4>
         <Badge variant={VENUE_VARIANT[row.status]} data-testid="venue-status">{VENUE_STATUS_LABEL[row.status]}</Badge>
       </div>
-      <div>
-        <p className="text-xs text-muted">Supported actions</p>
-        <p className="text-sm" data-testid="venue-actions">
-          {row.actions.length ? row.actions.map(actionLabel).join(" · ") : "None"}
-        </p>
-      </div>
-      <VenueStats row={row} />
-      {row.profiles.length ? (
-        <details className="text-sm">
-          <summary className="inline-flex min-h-11 cursor-pointer items-center rounded-[var(--radius-control)] font-medium">
-            Registry profiles ({row.profiles.length})
-          </summary>
-          <ul className="mt-1 space-y-3">
-            {row.profiles.map(profile => (
-              <li key={`${profile.venue}:${profile.id}`} className="min-w-0 space-y-1 border-t border-border pt-2" data-testid="venue-profile">
-                <p className="break-words text-xs text-muted">
-                  <span className="font-mono">{profile.id}</span> · {profile.role}
-                  {profile.actions.length ? ` · ${profile.actions.map(actionLabel).join(", ")}` : ""}
-                </p>
-                <div className="flex min-w-0 items-center gap-2">
-                  <code className="min-w-0 flex-1 break-all font-mono text-xs">{profile.paymentHash}</code>
-                  <CopyButton value={profile.paymentHash} ariaLabel={`Copy payment hash of ${profile.id}`} />
-                  <ExplorerLink hash={profile.paymentHash} label={`script ${profile.id}`} network={network} />
-                </div>
-              </li>
-            ))}
-          </ul>
-        </details>
-      ) : null}
+      {disabled ? (
+        <p className="text-sm leading-relaxed text-muted" data-testid="venue-disabled-reason">{row.disabledReason}</p>
+      ) : (
+        <>
+          <ActionMatrix actions={row.actions} />
+          <VenueStats row={row} />
+        </>
+      )}
+      <RegistryProfiles row={row} network={network} />
     </li>
   );
 }

@@ -40,6 +40,7 @@ describe("SiteHeader", () => {
     expect(screen.getByTestId("pro-tag")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Market" })).toHaveAttribute("href", "/");
     expect(screen.getByRole("link", { name: "Collections" })).toHaveAttribute("href", "/collections");
+    expect(within(screen.getByRole("navigation", { name: "Main navigation" })).queryByRole("link", { name: "Protocol" })).not.toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "Redemptions" })).not.toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "Lend" })).not.toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "Inventory" })).not.toBeInTheDocument();
@@ -54,6 +55,14 @@ describe("SiteHeader", () => {
     expect(screen.getByTestId("site-menu")).toBeInTheDocument();
     const drawer = within(screen.getByTestId("site-menu"));
     expect(drawer.getByRole("link", { name: "Market" })).toBeInTheDocument();
+    expect(drawer.getByRole("link", { name: "Protocol" })).toHaveAttribute("href", "/protocol");
+    const menuItems = within(drawer.getByRole("navigation", { name: "Menu navigation" })).getAllByRole("link").map(el => el.textContent?.trim());
+    expect(menuItems).toEqual(["Market", "Collections", "Favorites", "Protocol", "Fee benefits"]);
+    const nav = drawer.getByRole("navigation", { name: "Menu navigation" });
+    const order = [...nav.children].map(el => el.textContent?.trim());
+    expect(order.slice(0, 2)).toEqual(["Market", "Collections"]);
+    expect(order[2]).toMatch(/Activity/);
+    expect(order.slice(3)).toEqual(["Favorites", "Protocol", "Fee benefits"]);
     expect(drawer.queryByRole("link", { name: "Redemptions" })).not.toBeInTheDocument();
     expect(drawer.getByRole("link", { name: "Market" })).toHaveClass("nav-tab");
     const appearance = drawer.getByRole("region", { name: "Appearance" });

@@ -14,7 +14,7 @@ import { Wordmark } from "@/components/wordmark";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { WalletButton } from "@/components/wallet-button";
 import { CartLink } from "@/lib/cart";
-import { NAV, PERSONAL_NAV } from "@/lib/nav";
+import { HEADER_NAV, MENU_NAV_AFTER_ACTIVITY, MENU_NAV_BEFORE_ACTIVITY } from "@/lib/nav";
 import { GlobalSearch } from "@/components/global-search";
 import { ActivityToggle } from "@/components/activity-drawer";
 import { useClientReady } from "@/lib/use-client-ready";
@@ -55,7 +55,7 @@ export function SiteHeader() {
           aria-label="Main navigation"
           className="hidden items-center gap-0.5 text-sm lg:flex"
         >
-          {NAV.map((item) => (
+          {HEADER_NAV.map((item) => (
             <NavLink
               key={item.href}
               href={item.href}
@@ -119,7 +119,7 @@ export function SiteHeader() {
             </div>
           </section>
           <nav aria-label="Menu navigation" className="flex flex-col gap-1">
-            {NAV.map((item) => (
+            {MENU_NAV_BEFORE_ACTIVITY.map((item) => (
               <NavDrawerLink
                 key={item.href}
                 href={item.href}
@@ -135,7 +135,7 @@ export function SiteHeader() {
               className="inline-flex min-h-11 items-center gap-2 rounded-[var(--radius-control)] px-3 py-2 text-left text-sm hover:bg-card"
               onClick={() => setOpen(false)}
             />
-            {PERSONAL_NAV.map(item => <NavDrawerLink key={item.href}
+            {MENU_NAV_AFTER_ACTIVITY.map(item => <NavDrawerLink key={item.href}
               href={item.href}
               active={navActive(pathname, item.href)}
               onClick={() => setOpen(false)}

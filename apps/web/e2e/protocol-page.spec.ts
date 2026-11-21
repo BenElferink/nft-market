@@ -28,7 +28,15 @@ for (const theme of ["light", "dark"] as const) {
     await expect(disabled.getByTestId("venue-status")).toHaveText("Disabled");
     await expect(page.getByTestId("release-missing")).toBeVisible();
     await expect(page.getByTestId("midnight-soon")).toContainText("Coming soon");
-    await expect(page.locator("header").getByRole("link", { name: "Protocol" })).toHaveAttribute("href", "/protocol");
+    await expect(tip.getByTestId("spark")).toHaveCount(2);
+    await expect(tip.getByRole("img", { name: /^Distance to target: \d+ samples/ })).toBeVisible();
+    await expect(disabled.getByTestId("venue-disabled-reason")).toContainText("Disabled for safety");
+    await expect(disabled.getByTestId("venue-actions")).toHaveCount(0);
+    const aggro = page.locator('[data-venue="aggro"]');
+    await expect(aggro.locator('[data-action]')).toHaveCount(9);
+    await expect(aggro.locator('[data-action="buy"]')).toContainText("Supported");
+    await expect(aggro.locator('[data-action="migrate"]')).toContainText("Not supported");
+    await expect(page.locator("header").getByRole("navigation", { name: "Main navigation" }).getByRole("link", { name: "Protocol" })).toHaveCount(0);
     expect(errors).toEqual([]);
   });
 }
