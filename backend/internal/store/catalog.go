@@ -131,7 +131,7 @@ func (db *DB) AssetPage(ctx context.Context, unit string) (Document, error) {
 }
 func (db *DB) LatestMint(ctx context.Context, policy string) (string, error) {
 	var image string
-	e := db.Pool.QueryRow(ctx, `SELECT body->>'image' FROM assets WHERE chain='cardano' AND policy_id=$1 AND `+nftSQL+` AND COALESCE(body->>'image','')<>'' ORDER BY created_at_slot DESC NULLS LAST,fetched_at DESC,unit LIMIT 1`, policy).Scan(&image)
+	e := db.Pool.QueryRow(ctx, `SELECT body->>'image' FROM assets WHERE chain='cardano' AND policy_id=$1 AND `+nftSQL+` AND COALESCE(body->>'image','')<>'' ORDER BY created_at_slot DESC NULLS LAST,fetched_at DESC,unit DESC LIMIT 1`, policy).Scan(&image)
 	if errors.Is(e, pgx.ErrNoRows) {
 		return "", nil
 	}

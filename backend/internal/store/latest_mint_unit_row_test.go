@@ -38,6 +38,11 @@ func TestLatestMintUnitSameRowForDeskAndStoredBodyOnTies(t *testing.T) {
 	if err = db.Pool.QueryRow(ctx, `SELECT image FROM assets WHERE unit=$1`, unit).Scan(&image); err != nil || unit == "" || image != String(stored, "logo") {
 		t.Fatalf("stored unit %q and logo come from different rows: %v image=%q %v", unit, stored, image, err)
 	}
+	// The desk's latestMintImage (LatestMint) must name the same row on ties,
+	// so the storefront classifies the unit's own image.
+	if latest, err := db.LatestMint(ctx, p); err != nil || latest != String(stored, "latestMintImage") {
+		t.Fatalf("LatestMint %q differs from stored latestMintImage %q: %v", latest, String(stored, "latestMintImage"), err)
+	}
 	for _, browse := range []bool{false, true} {
 		doc := deskFor(t, db, p, browse)
 		if doc["latestMintUnit"] != unit || doc["collection"].(Document)["latestMintUnit"] != unit {
@@ -63,7 +68,7 @@ func TestLatestMintUnitOmittedWhenNewestRowIsNotAnOrdinaryNFT(t *testing.T) {
 			catalogAsset(t, db, p, r.name, r.qty, "Name", r.image, r.slot)
 		}
 		refresh(t, db, p)
-		stored, err := db.Collection(ctx(), p)
+		stored, err := db.Collection(context.Background(), p)
 		if _, has := stored["latestMintUnit"]; err != nil || has {
 			t.Fatalf("%s stored: %v %v", ch, stored, err)
 		}
@@ -81,5 +86,3 @@ func TestLatestMintUnitOmittedWhenNewestRowIsNotAnOrdinaryNFT(t *testing.T) {
 		}
 	}
 }
-
-func ctx() context.Context { return context.Background() }
