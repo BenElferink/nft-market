@@ -95,6 +95,32 @@ caches do not store as a complete response.
 Public gateway availability remains best effort. Streaming also consumes the
 API service's bandwidth and resources.
 
+## Upstream breaker, hotlink guard and failure logs
+
+Each upstream (Pinata for `/ipfs/{content}`, nftcdn for `/ipfs/asset`) has its
+own in-process circuit breaker. 20 counted upstream failures inside a rolling
+30 seconds open it for 30 seconds; while open, requests get `503` with
+`Cache-Control: no-store` without contacting the upstream. Counted failures are
+upstream 429, 403 and 5xx, timeouts, network errors and early body failures.
+Upstream 404s (including nftcdn's), other statuses and client cancellations do
+not count. When the 30 seconds pass the breaker re-closes with a clean count (no
+half-open probe); a still-failing upstream re-trips it after 20 more failures.
+`/ipfs` also passes a valid `If-None-Match` upstream and answers an upstream 304
+with `304`, the validator and the immutable `Cache-Control`, no body.
+
+Both media routes reject `Sec-Fetch-Site: cross-site` requests whose Referer
+origin is not `https://aggro.pro` or accepted by the API's CORS origin allowlist
+(local and Vercel preview origins) with `403 no-store`; a missing or unparseable
+Referer counts as not allowed. Requests without `Sec-Fetch-Site` (crawlers, curl,
+OG fetchers) and `same-origin`, `same-site` and `none` are unaffected, as is the
+sandboxed-HTML `Origin: null` read of `/ipfs`.
+
+Each upstream failure logs one line, `media upstream failure`, with
+`upstream=ipfs|nftcdn`, `class=429|403|5xx|timeout|network|body|other` and the
+breaker `state=closed|open`; breaker transitions log `media upstream breaker
+opened` and `media upstream breaker closed`. Logs never contain URLs, CIDs,
+units, queries, `tk`, headers or keys.
+
 ## NFT images through nftcdn: `/ipfs/asset`
 
 `GET|HEAD /ipfs/asset/{unit}/{variant}` serves a catalogued NFT's image from

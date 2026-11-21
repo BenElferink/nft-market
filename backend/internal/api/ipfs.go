@@ -3,6 +3,7 @@ package api
 import (
 	"github.com/benelferink/nft-market/backend/internal/media"
 	"net/http"
+	"net/url"
 	"strings"
 )
 
@@ -10,7 +11,7 @@ import (
 func (s *Server) ipfsDelivery(proxy *media.IPFSProxy) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Security-Policy", "sandbox; default-src 'none'")
-		if !s.admitMedia(w, r) {
+		if s.hotlinkBlocked(w, r) || !s.admitMedia(w, r) {
 			return
 		}
 		proxy.ServeHTTP(w, r)
@@ -46,4 +47,25 @@ func (s *Server) admitMedia(w http.ResponseWriter, r *http.Request) bool {
 // receive its null Origin; credentials and all other API operations stay denied.
 func sandboxedIPFSRead(r *http.Request) bool {
 	return r.Header.Get("Origin") == "null" && (r.Method == "GET" || r.Method == "HEAD") && strings.HasPrefix(r.URL.EscapedPath(), "/ipfs/") && media.ValidIPFSReference(strings.TrimPrefix(r.URL.EscapedPath(), "/ipfs/"), r.URL.RawQuery)
+}
+
+// hotlinkBlocked rejects browser sub-resource loads that another site initiated
+// (Sec-Fetch-Site: cross-site) unless the Referer origin is a storefront origin
+// (assetMediaOrigin or anything the CORS allowlist accepts). Requests without
+// Sec-Fetch-Site (crawlers, curl, OG fetchers) and same-origin, same-site and
+// none are allowed. Under cross-site a missing or unparseable Referer is not
+// allowed. Sandboxed IPFS HTML (opaque null Origin) keeps its existing access.
+// It writes the 403 and reports true when blocked.
+func (s *Server) hotlinkBlocked(w http.ResponseWriter, r *http.Request) bool {
+	if r.Header.Get("Sec-Fetch-Site") != "cross-site" || sandboxedIPFSRead(r) {
+		return false
+	}
+	if u, err := url.Parse(r.Header.Get("Referer")); err == nil && u.Scheme != "" && u.Host != "" {
+		origin := u.Scheme + "://" + strings.ToLower(u.Host)
+		if origin == assetMediaOrigin || s.Config.AllowsOrigin(origin) {
+			return false
+		}
+	}
+	mediaStatus(w, r, 403)
+	return true
 }

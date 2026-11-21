@@ -422,7 +422,7 @@ func TestIPFSPublicRequestTimeout(t *testing.T) {
 	// request uses fifteen seconds, asserted by the request tests above.
 	p := IPFSProxy{Transport: ipfsTransport(func(r *http.Request) (*http.Response, error) { <-r.Context().Done(); return nil, r.Context().Err() })}
 	req := ipfsRequest("GET", "")
-	_, _, _, _, _, err := p.prepare(req, ipfsRange{}, testIPFSCID, time.Millisecond)
+	_, err := fetchUpstream(req, ipfsRange{}, upstreamSpec{url: publicIPFSUpstream + testIPFSCID, transport: p.Transport, timeout: time.Millisecond, allowMIME: allowedIPFSMIME})
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("timeout not enforced: %v", err)
 	}

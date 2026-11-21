@@ -32,7 +32,7 @@ type AssetGate func(ctx context.Context, unit string) (store.AssetImage, error)
 func (s *Server) assetImage(proxy *media.AssetProxy) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Security-Policy", "sandbox; default-src 'none'")
-		if !s.admitMedia(w, r) {
+		if s.hotlinkBlocked(w, r) || !s.admitMedia(w, r) {
 			return
 		}
 		unit := strings.ToLower(r.PathValue("unit"))

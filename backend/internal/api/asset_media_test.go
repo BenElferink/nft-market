@@ -366,7 +366,8 @@ func TestAssetNoLeakAcrossOutcomes(t *testing.T) {
 			mu.Lock()
 			captured := logs.String()
 			mu.Unlock()
-			assertNoLeak(t, "log", captured)
+			// The fixed upstream=nftcdn label is the one allowed mention.
+			assertNoLeak(t, "log", strings.ReplaceAll(captured, "upstream=nftcdn", ""))
 		})
 	}
 }

@@ -2,7 +2,6 @@ package media
 
 import (
 	"io"
-	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -41,6 +40,7 @@ type AssetProxy struct {
 	// HeaderTimeout bounds the wait for upstream response headers; zero means 8 seconds.
 	HeaderTimeout time.Duration
 	admission
+	breaker breaker
 }
 
 // Serve answers one GET or HEAD request from upstreamURL.
@@ -79,13 +79,18 @@ func (p *AssetProxy) Serve(w http.ResponseWriter, r *http.Request, upstreamURL s
 		userAgent:           assetUpstreamUserAgent,
 		ifNoneMatch:         revalidate,
 		distinguishNotFound: true,
+		name:                "nftcdn",
+		breaker:             &p.breaker,
 	})
 	if err != nil {
 		if err == errUpstreamNotFound {
 			assetError(w, r, 404)
 			return
 		}
-		slog.Warn("asset media upstream failed", "kind", res.upstreamFailureKind, "status", res.upstreamStatus)
+		if err == errUpstreamBreakerOpen {
+			assetError(w, r, 503)
+			return
+		}
 		assetError(w, r, 502)
 		return
 	}
