@@ -16,6 +16,7 @@ operation.
 | `replay-check SLOT` | Exact chain/venue/catalogue coverage, queue and economic checks; caller must stop writers |
 | `loyalty-activate` or `loyalty-rewind` | Existing validated arguments, authenticated history proof and fenced repair |
 | `datum-accept-unavailable MANIFEST.json [--apply]` | Exact bounded manifest validation; dry-run by default, fenced mutation only with `--apply` |
+| `media-ref-backfill [--dry-run|--apply] [--inverse] [--batch-size N] [--sleep D]` | Fenced `repair` rewrite of Pinata gateway media URLs to `ipfs://` references (and back); dry-run by default. See [operator maintenance](operator-maintenance.md#media-reference-backfill-nft-409) |
 
 Provider operations use the private broker with the API TLS identity and named
 read operations. The operator does not gain provider credentials or arbitrary
