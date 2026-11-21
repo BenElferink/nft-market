@@ -47,7 +47,10 @@ type AssetProxy struct {
 	// filesBreaker guards ServeFile apart from the image breaker: file
 	// sub-paths are client-chosen, so their failures must never black out images.
 	filesBreaker breaker
-	filesOnce    sync.Once
+	// filesAdmission is a separate pool: a video or audio stream holds its slot
+	// for the whole transfer and must never starve image requests.
+	filesAdmission admission
+	filesOnce      sync.Once
 }
 
 // Serve answers one GET or HEAD image request from upstreamURL.
@@ -67,9 +70,9 @@ func (p *AssetProxy) ServeFile(w http.ResponseWriter, r *http.Request, upstreamU
 }
 
 func (p *AssetProxy) serve(w http.ResponseWriter, r *http.Request, upstreamURL string, file bool) {
-	csp, allow, brk := assetCSP, allowedAssetMIME, &p.breaker
+	csp, allow, brk, pool := assetCSP, allowedAssetMIME, &p.breaker, &p.admission
 	if file {
-		csp, allow, brk = ipfsSandbox, allowedIPFSMIME, &p.filesBreaker
+		csp, allow, brk, pool = ipfsSandbox, allowedIPFSMIME, &p.filesBreaker, &p.filesAdmission
 		p.filesOnce.Do(func() { p.filesBreaker.route = "files" })
 	}
 	w.Header().Set("Content-Security-Policy", csp)
@@ -84,7 +87,7 @@ func (p *AssetProxy) serve(w http.ResponseWriter, r *http.Request, upstreamURL s
 		assetError(w, r, 416)
 		return
 	}
-	release, admitted := p.enter(w, r)
+	release, admitted := pool.enter(w, r)
 	if !admitted {
 		return
 	}

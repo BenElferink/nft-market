@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/benelferink/nft-market/backend/internal/indexer"
 	"github.com/benelferink/nft-market/backend/internal/store"
@@ -419,6 +420,43 @@ func TestAssetFilesVerdictFromIndexerOutput(t *testing.T) {
 
 // File sub-paths are client-chosen: 403s there never count, and neither files
 // 403s nor 503s can open the image breaker.
+// Sixteen file transfers holding their upstream slots must not starve images.
+func TestAssetFileStreamsDoNotStarveImages(t *testing.T) {
+	release := make(chan struct{})
+	started := make(chan struct{}, 16)
+	h := filesHarness([]int16{0}, func(r *http.Request) (*http.Response, error) {
+		if !strings.Contains(r.URL.Path, "/files/") {
+			return assetPNG(200, "pixels"), nil
+		}
+		started <- struct{}{}
+		select {
+		case <-release:
+		case <-r.Context().Done():
+		}
+		return nil, r.Context().Err()
+	})
+	h.server.AssetGate = func(context.Context, string) (store.AssetImage, error) { return store.AssetImage{Listed: true}, nil }
+	h.server.AssetMedia.HeaderTimeout = time.Minute // the harness default would free the slots after 50 ms
+	var wg sync.WaitGroup
+	for i := 0; i < 16; i++ {
+		wg.Add(1)
+		go func() { defer wg.Done(); h.get(filesBase+"0", nil) }()
+	}
+	for i := 0; i < 16; i++ {
+		<-started
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	req := httptest.NewRequest("GET", "https://api.aggro.pro/ipfs/asset/"+assetTestUnit+"/thumb256", nil).WithContext(ctx)
+	w := httptest.NewRecorder()
+	h.server.Handler().ServeHTTP(w, req)
+	close(release)
+	wg.Wait()
+	if w.Code != 200 {
+		t.Fatalf("image starved by 16 in-flight file transfers: %d", w.Code)
+	}
+}
+
 func TestAssetFileFailuresNeverOpenTheImageBreaker(t *testing.T) {
 	for _, status := range []int{403, 503} {
 		h := filesHarness([]int16{0}, func(r *http.Request) (*http.Response, error) {

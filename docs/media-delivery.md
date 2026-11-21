@@ -277,10 +277,12 @@ is refused, so no second decoder can see a different path. Anything else is a 40
 string is ignored and never forwarded; the whole sub-path is part of the signed
 string.
 
-**Headers.** The proxy rules, admission pools and circuit breaker are the image
-route's (files traffic has its own breaker, separate from the image breaker, because
-sub-paths are client-chosen: failures log `upstream=asset route=files`, a 403 is
-not counted there, and file failures can never stop image delivery). MIME types follow `/ipfs` (images, audio, video, models, fonts,
+**Headers.** The proxy rules (single ranges, 64 MiB cap, streaming) are the image
+route's, but images and files have separate admission pools (each 80 admitted, 16
+concurrent upstream transfers) and separate circuit breakers. A video or audio
+stream holds its slot for the whole transfer, and sub-paths are client-chosen, so
+file load and failures can never starve or stop image delivery. Files failures log
+`upstream=asset route=files`, and a 403 is not counted there. MIME types follow `/ipfs` (images, audio, video, models, fonts,
 `text/html`, `text/plain`, CSS, JavaScript, JSON, wasm, PDF, octet-stream);
 others are a 502. nftcdn's own CSP, CORS, cache and cookie headers are never
 forwarded. Every response carries the `/ipfs` sandbox CSP (`sandbox allow-scripts;
