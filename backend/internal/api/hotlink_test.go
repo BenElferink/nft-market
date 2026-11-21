@@ -38,29 +38,34 @@ func TestHotlinkGuardMatrix(t *testing.T) {
 		name    string
 		headers map[string]string
 		blocked bool
+		// ipfsAllowed overrides blocked for /ipfs: sandboxed HTML sub-resources
+		// are cross-site with no Referer at all.
+		ipfsAllowed bool
 	}{
-		{"no fetch metadata (curl, crawler)", nil, false},
-		{"no fetch metadata with foreign referer", map[string]string{"Referer": "https://evil.example/page"}, false},
-		{"same-origin", map[string]string{"Sec-Fetch-Site": "same-origin"}, false},
-		{"same-site", map[string]string{"Sec-Fetch-Site": "same-site", "Referer": "https://evil.example/"}, false},
-		{"none (address bar)", map[string]string{"Sec-Fetch-Site": "none"}, false},
-		{"cross-site from storefront", map[string]string{"Sec-Fetch-Site": "cross-site", "Referer": "https://aggro.pro/"}, false},
-		{"cross-site from storefront with path", map[string]string{"Sec-Fetch-Site": "cross-site", "Referer": "https://aggro.pro/asset/x?y=1"}, false},
-		{"cross-site from CORS allowlist", map[string]string{"Sec-Fetch-Site": "cross-site", "Referer": "http://localhost:3000/"}, false},
-		{"cross-site from Vercel preview", map[string]string{"Sec-Fetch-Site": "cross-site", "Referer": "https://nft-market-abc123-yulegent.vercel.app/"}, false},
-		{"cross-site foreign referer", map[string]string{"Sec-Fetch-Site": "cross-site", "Referer": "https://evil.example/"}, true},
-		{"cross-site lookalike host", map[string]string{"Sec-Fetch-Site": "cross-site", "Referer": "https://aggro.pro.evil.example/"}, true},
-		{"cross-site userinfo trick", map[string]string{"Sec-Fetch-Site": "cross-site", "Referer": "https://aggro.pro@evil.example/"}, true},
-		{"cross-site http downgrade of storefront", map[string]string{"Sec-Fetch-Site": "cross-site", "Referer": "http://aggro.pro/"}, true},
-		{"cross-site missing referer", map[string]string{"Sec-Fetch-Site": "cross-site"}, true},
-		{"cross-site unparseable referer", map[string]string{"Sec-Fetch-Site": "cross-site", "Referer": "://%zz"}, true},
-		{"cross-site relative referer", map[string]string{"Sec-Fetch-Site": "cross-site", "Referer": "/page"}, true},
+		{"no fetch metadata (curl, crawler)", nil, false, false},
+		{"no fetch metadata with foreign referer", map[string]string{"Referer": "https://evil.example/page"}, false, false},
+		{"same-origin", map[string]string{"Sec-Fetch-Site": "same-origin"}, false, false},
+		{"same-site", map[string]string{"Sec-Fetch-Site": "same-site", "Referer": "https://evil.example/"}, false, false},
+		{"none (address bar)", map[string]string{"Sec-Fetch-Site": "none"}, false, false},
+		{"cross-site from storefront", map[string]string{"Sec-Fetch-Site": "cross-site", "Referer": "https://aggro.pro/"}, false, false},
+		{"cross-site from storefront with path", map[string]string{"Sec-Fetch-Site": "cross-site", "Referer": "https://aggro.pro/asset/x?y=1"}, false, false},
+		{"cross-site from CORS allowlist", map[string]string{"Sec-Fetch-Site": "cross-site", "Referer": "http://localhost:3000/"}, false, false},
+		{"cross-site from Vercel preview", map[string]string{"Sec-Fetch-Site": "cross-site", "Referer": "https://nft-market-abc123-yulegent.vercel.app/"}, false, false},
+		{"cross-site foreign referer", map[string]string{"Sec-Fetch-Site": "cross-site", "Referer": "https://evil.example/"}, true, false},
+		{"cross-site lookalike host", map[string]string{"Sec-Fetch-Site": "cross-site", "Referer": "https://aggro.pro.evil.example/"}, true, false},
+		{"cross-site userinfo trick", map[string]string{"Sec-Fetch-Site": "cross-site", "Referer": "https://aggro.pro@evil.example/"}, true, false},
+		{"cross-site http downgrade of storefront", map[string]string{"Sec-Fetch-Site": "cross-site", "Referer": "http://aggro.pro/"}, true, false},
+		{"cross-site missing referer (strict on asset, allowed on ipfs)", map[string]string{"Sec-Fetch-Site": "cross-site"}, true, true},
+		{"cross-site empty referer header", map[string]string{"Sec-Fetch-Site": "cross-site", "Referer": ""}, true, false},
+		{"cross-site unparseable referer", map[string]string{"Sec-Fetch-Site": "cross-site", "Referer": "://%zz"}, true, false},
+		{"cross-site relative referer", map[string]string{"Sec-Fetch-Site": "cross-site", "Referer": "/page"}, true, false},
 	}
 	for route, serve := range routes {
 		for _, tc := range cases {
 			t.Run(route+"/"+tc.name, func(t *testing.T) {
 				w := serve(tc.headers)
-				if tc.blocked {
+				blocked := tc.blocked && !(route == "ipfs" && tc.ipfsAllowed)
+				if blocked {
 					if w.Code != 403 || w.Header().Get("Cache-Control") != "no-store" {
 						t.Fatalf("want 403 no-store, got %d %v", w.Code, w.Header())
 					}

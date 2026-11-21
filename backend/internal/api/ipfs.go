@@ -11,7 +11,7 @@ import (
 func (s *Server) ipfsDelivery(proxy *media.IPFSProxy) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Security-Policy", "sandbox; default-src 'none'")
-		if s.hotlinkBlocked(w, r) || !s.admitMedia(w, r) {
+		if s.hotlinkBlocked(w, r, false) || !s.admitMedia(w, r) {
 			return
 		}
 		proxy.ServeHTTP(w, r)
@@ -53,11 +53,17 @@ func sandboxedIPFSRead(r *http.Request) bool {
 // (Sec-Fetch-Site: cross-site) unless the Referer origin is a storefront origin
 // (assetMediaOrigin or anything the CORS allowlist accepts). Requests without
 // Sec-Fetch-Site (crawlers, curl, OG fetchers) and same-origin, same-site and
-// none are allowed. Under cross-site a missing or unparseable Referer is not
-// allowed. Sandboxed IPFS HTML (opaque null Origin) keeps its existing access.
+// none are allowed. Under cross-site an unparseable Referer is not allowed, and
+// a missing one is allowed only when strict is false (/ipfs). Sandboxed IPFS HTML (opaque null Origin) keeps its existing access.
 // It writes the 403 and reports true when blocked.
-func (s *Server) hotlinkBlocked(w http.ResponseWriter, r *http.Request) bool {
+func (s *Server) hotlinkBlocked(w http.ResponseWriter, r *http.Request, strict bool) bool {
 	if r.Header.Get("Sec-Fetch-Site") != "cross-site" || sandboxedIPFSRead(r) {
+		return false
+	}
+	// Sandboxed IPFS HTML (opaque origin, no-referrer) loads relative assets
+	// cross-site with neither Origin nor Referer, so /ipfs tolerates an absent
+	// Referer. A present Referer must still be allowed. Asset routes are strict.
+	if _, present := r.Header["Referer"]; !present && !strict {
 		return false
 	}
 	if u, err := url.Parse(r.Header.Get("Referer")); err == nil && u.Scheme != "" && u.Host != "" {

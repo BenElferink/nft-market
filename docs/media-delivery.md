@@ -111,7 +111,9 @@ with `304`, the validator and the immutable `Cache-Control`, no body.
 Both media routes reject `Sec-Fetch-Site: cross-site` requests whose Referer
 origin is not `https://aggro.pro` or accepted by the API's CORS origin allowlist
 (local and Vercel preview origins) with `403 no-store`; a missing or unparseable
-Referer counts as not allowed. Requests without `Sec-Fetch-Site` (crawlers, curl,
+Referer counts as not allowed, except that `/ipfs/{content}` allows a request with
+no Referer header at all: sandboxed IPFS HTML (opaque origin, `no-referrer`) loads
+its relative assets that way. `/ipfs/asset` stays strict. Requests without `Sec-Fetch-Site` (crawlers, curl,
 OG fetchers) and `same-origin`, `same-site` and `none` are unaffected, as is the
 sandboxed-HTML `Origin: null` read of `/ipfs`.
 
