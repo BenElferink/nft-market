@@ -84,9 +84,11 @@ work.
 
 Every protected queue commit checks the source lease without locking before
 writing, then locks and rechecks owner, fence and deadline (database wall clock)
-as the final statement before commit. Renewal and takeover never wait on the
-commit body. The lock order is job row, then lease row, including source-claim
-recovery, which also bounds its waits with a 20 s lock timeout and fails closed.
+as the final statement before commit. The job row is likewise locked only by
+the final completion update (an earlier read is lock-free), so claim renewal
+and takeover never wait on the commit body. The lock order is job row, then
+lease row, including source-claim recovery, which also bounds its waits with a
+20 s lock timeout and fails closed.
 Per-job claim tokens and deadlines remain mandatory
 for every queue. The lease row survives release so old fences cannot be reused.
 Taking over the source also advances tokens on interrupted discovery claims;
