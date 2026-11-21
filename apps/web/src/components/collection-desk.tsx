@@ -69,6 +69,24 @@ function confirmLabel(pending: Pending): string {
 }
 
 type Tab = "assets" | "offers";
+/** A slow or failed read keeps the page up: the panel shows this instead of its data. */
+export type PanelState = { status: "loading" | "error"; retry: () => void };
+
+function PanelStatus({ state, what }: { state: PanelState; what: string }) {
+  if (state.status === "error") {
+    return (
+      <div role="alert" data-testid={`${what}-error`} className="surface-panel flex flex-wrap items-center gap-3 p-4 text-sm">
+        <span className="text-danger">We couldn’t load {what} right now.</span>
+        <button type="button" className="btn-ghost px-3 py-2" onClick={state.retry}>Retry</button>
+      </div>
+    );
+  }
+  return (
+    <div role="status" aria-busy="true" aria-label={`Loading ${what}`} data-testid={`${what}-loading`} className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
+      {Array.from({ length: 8 }, (_, index) => <div key={index} className="media-skeleton aspect-square rounded-[20px]" />)}
+    </div>
+  );
+}
 
 export function CollectionDesk({
   collection,
@@ -78,6 +96,8 @@ export function CollectionDesk({
   latestMintImage,
   infinite,
   discovery,
+  deskState,
+  activityState,
 }: {
   collection: CollectionRecord;
   listings: Listing[];
@@ -86,6 +106,10 @@ export function CollectionDesk({
   latestMintImage?: string;
   infinite?: { hasMoreAssets: boolean; hasMoreOffers: boolean; facets: { trait: string; values: string[] }[] };
   discovery?: CollectionDiscovery;
+  /** Set while the asset/offer desk is loading or has failed. */
+  deskState?: PanelState;
+  /** Set while activity is loading or has failed. */
+  activityState?: PanelState;
 }) {
   const session = useWalletSession();
   const identity = sessionIdentity(session);
@@ -294,7 +318,7 @@ export function CollectionDesk({
       )}
 
       <TabPanel id="collection-market" value="assets" selectedValue={tab}>
-      {tab === "assets" ? (
+      {tab === "assets" && deskState ? <PanelStatus state={deskState} what="assets" /> : tab === "assets" ? (
         <AssetExplorer
           discovery={discovery}
           collectionTitle={collection.title}
@@ -313,7 +337,7 @@ export function CollectionDesk({
       </TabPanel>
 
       <TabPanel id="collection-market" value="offers" selectedValue={tab}>
-      {tab === "offers" ? (
+      {tab === "offers" && deskState ? <PanelStatus state={deskState} what="offers" /> : tab === "offers" ? (
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 lg:items-stretch">
           <div className="space-y-4">
             <CnftEscrowBatchActions offers={collectionOffers}/>
@@ -420,7 +444,7 @@ export function CollectionDesk({
         wide
         fill
       >
-        <ActivityFeed events={events} fillParent showChain={false} />
+        {activityState ? <PanelStatus state={activityState} what="activity" /> : <ActivityFeed events={events} fillParent showChain={false} />}
       </Drawer>
     </div>
   );
