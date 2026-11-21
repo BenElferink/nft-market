@@ -24,8 +24,9 @@ func (c *Client) nativeProofTimeout() (time.Duration, error) {
 
 // VerifyNativeStartup proves only the configured Ogmios network for a qualified
 // local Adder pipeline. It does not verify Kupo, construct a native source, or
-// populate Verify's generic identity cache. Every native open and durable pull
-// still requires its independent checkpoint, original-byte and stability proofs.
+// populate Verify's generic identity cache. Every durable pull still requires
+// its independent original-byte and stability proofs, and every native open its
+// checkpoint proof except the immutable discovery reuse in docs/adder-source.md.
 func (c *Client) VerifyNativeStartup(ctx context.Context) error {
 	if c.Remote != nil || c.Config.HistorySource != "adder" {
 		return errors.New("native startup requires a local Adder provider")

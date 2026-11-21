@@ -54,7 +54,21 @@ UTxO RPC must provide `ReadGenesis` with the configured network magic and a
 post-action `Tip` on each FollowTip action. That point can be the historical
 action cursor; it is preserved verbatim and is not a confirmation head. The
 independent Ogmios source must also prove the configured network and exact saved
-slot/hash on each open.
+slot/hash before a native open. A discovery open may instead reuse this
+process's own proof from its immediately preceding native discovery pull only
+when all of these hold: the same source-lease owner and fence; the same network,
+watch hash, height, slot and hash as the freshly read durable cursor; that pull
+committed and acknowledged exactly that point without an in-pull rollback; its
+final independent proof authenticated the point or a descendant; the point lay
+at least 129,600 slots (3k/f for k = 2160, f = 0.05) behind that proof's
+independent head, so it is immutable; and at most 60 seconds have passed. The
+next pull consumes that record whatever its outcome. Restart, lease change, any
+failed or completed pull, fallback and metadata repair always re-prove, as does
+every point within 129,600 slots of the head, which includes all tip-following
+pulls. Network identity is still proven twice per pull, by UTxO RPC
+`ReadGenesis` and by the final Ogmios proof. Nothing commits without that final
+proof, which authenticates the new candidate's hash-linked ancestry back to the
+saved point.
 
 ## Commit, rollback and recovery
 
@@ -109,7 +123,8 @@ checkpoint invalid. Failed final proofs publish nothing and cannot trigger the
 native-unavailable ingestion fallback.
 
 This adds one sequential Ogmios proof session per candidate batch, normally
-genesis plus intersection calls. Shared admission/recovery can add its existing
+genesis plus intersection calls, and, for an immutable checkpoint reused under
+the rule above, no opening proof session. Shared admission/recovery can add its existing
 bounded handshake/recovery work. Earlier native sample call counts do not
 qualify this new flow; physical-session and metering qualification remain open.
 

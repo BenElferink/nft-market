@@ -29,6 +29,70 @@ type historyProof struct {
 	session    *provider.Session
 	idle       *time.Timer
 	generation uint64
+	// nativeCheckpoint is the single in-memory proof reusable by the next native
+	// discovery pull. Guarded by the gate; see nativeCheckpointProof.
+	nativeCheckpoint *nativeCheckpointProof
+}
+
+// nativeCheckpointReuseTTL bounds how long a retained proof may be reused.
+const nativeCheckpointReuseTTL = 60 * time.Second
+
+// nativeCheckpointProof records that one native discovery pull proved and
+// committed exactly this point under this source lease, and that the point lay
+// at least provider.ImmutableSlots behind ProvenTip, the independent head of
+// that pull's final stability proof. It lives per Engine in memory only, is
+// consumed and cleared by the next pull whatever its outcome, and is cleared by
+// Close. It never survives a restart.
+type nativeCheckpointProof struct {
+	LeaseName  string
+	LeaseOwner string
+	LeaseToken int64
+	Network    string
+	WatchHash  string
+	Height     int64
+	Point      provider.Point
+	ProvenTip  provider.Point
+	ProvenAt   time.Time
+}
+
+func (e *Engine) checkpointNow() time.Time {
+	if e.checkpointClock != nil {
+		return e.checkpointClock()
+	}
+	return time.Now()
+}
+
+// takeNativeCheckpoint consumes the retained proof. The caller holds the gate.
+func (e *Engine) takeNativeCheckpoint() *nativeCheckpointProof {
+	p := e.historyProof.nativeCheckpoint
+	e.historyProof.nativeCheckpoint = nil
+	return p
+}
+
+// reusable reports whether this proof matches the freshly read checkpoint and
+// the current source lease exactly, and is still fresh.
+func (p *nativeCheckpointProof) reusable(cp provider.Checkpoint, lease *store.WorkerLease, now time.Time) (provider.CheckpointProof, bool) {
+	if p == nil || lease == nil || cp.Point == nil {
+		return provider.CheckpointProof{}, false
+	}
+	age := now.Sub(p.ProvenAt)
+	if p.LeaseName != lease.Name || p.LeaseOwner != lease.Owner || p.LeaseToken != lease.Token ||
+		p.Network != cp.Network || p.WatchHash != cp.WatchHash || p.Height != cp.Height || p.Point != *cp.Point ||
+		age < 0 || age > nativeCheckpointReuseTTL {
+		return provider.CheckpointProof{}, false
+	}
+	return provider.CheckpointProof{Point: p.Point, Height: p.Height, Tip: p.ProvenTip}, true
+}
+
+// retainNativeCheckpoint stores the proof for the next discovery pull. It
+// never blocks a finished pull: a canceled context simply retains nothing.
+func (e *Engine) retainNativeCheckpoint(ctx context.Context, p *nativeCheckpointProof) {
+	unlock, err := e.lockHistoryProof(ctx)
+	if err != nil {
+		return
+	}
+	defer unlock()
+	e.historyProof.nativeCheckpoint = p
 }
 
 func (e *Engine) lockHistoryProof(ctx context.Context) (func(), error) {
@@ -47,6 +111,7 @@ func (e *Engine) Close() {
 	unlock, _ := e.lockHistoryProof(context.Background())
 	defer unlock()
 	e.historyProof.generation++
+	e.historyProof.nativeCheckpoint = nil
 	e.discardHistoryProof()
 }
 func (e *Engine) discardHistoryProof() {

@@ -22,6 +22,8 @@ type historyPullTrace struct {
 	ack       time.Duration // cursor re-read plus native acknowledgement
 
 	mediaQueries int // latest-mint media statements run by the commit
+	// checkpointProof is "proved" or "reused" for a native pull; empty otherwise.
+	checkpointProof string
 }
 
 func newHistoryPullTrace(source string) *historyPullTrace {
@@ -102,6 +104,9 @@ func (e *Engine) recordHistoryPull(tr *historyPullTrace, fromHeight, fromSlot in
 	attrs := []any{"source", tr.source, "stop_reason", reason, "blocks", len(pull.blocks), "bytes", pull.bytes, "minted_units", countMintedUnits(pull.blocks),
 		"from_height", fromHeight, "from_slot", fromSlot, "to_height", toHeight, "to_slot", toSlot,
 		"open_ms", ms(tr.open), "stream_ms", ms(tr.stream), "stability_ms", ms(tr.stability), "decode_ms", ms(tr.decode), "commit_ms", ms(tr.commit), "ack_ms", ms(tr.ack), "total_ms", ms(total), "media_queries", tr.mediaQueries}
+	if tr.checkpointProof != "" && tr.source == "native" {
+		attrs = append(attrs, "checkpoint_proof", tr.checkpointProof)
+	}
 	if class := historyErrorClass(err); class != "" {
 		attrs = append(attrs, "error_class", class)
 	}

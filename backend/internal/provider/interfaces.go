@@ -102,6 +102,27 @@ type ChainSource interface {
 	Open(context.Context, Checkpoint) (ChainStream, error)
 }
 
+// ImmutableSlots is 3k/f for k=2160 and f=0.05: a point this far behind an
+// independently proved head can no longer be rolled back. It is unrelated to
+// the indexer's 2160-slot confirmation depth.
+const ImmutableSlots int64 = 129600
+
+// CheckpointProof records that this process proved a checkpoint and, with the
+// independent head of that proof, that the point is immutable.
+type CheckpointProof struct {
+	Point  Point
+	Height int64
+	Tip    Point
+}
+
+// ProvenChainSource is an optional ChainSource capability. OpenProven behaves
+// as Open, but may skip the opening Ogmios checkpoint proof when the caller's
+// proof matches the checkpoint exactly and is at least ImmutableSlots deep.
+// Otherwise it performs the full proof; a proof never causes an error.
+type ProvenChainSource interface {
+	OpenProven(ctx context.Context, cp Checkpoint, proof CheckpointProof) (ChainStream, error)
+}
+
 // Next is lossless, bounded by event count AND bytes, and cancellation-aware.
 // Acknowledge happens only AFTER one fenced SQL transaction commits all effects,
 // durable queued work and checkpoint. A failed commit is never acknowledged;

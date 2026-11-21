@@ -33,10 +33,13 @@ func (e *Engine) pullChainSource(ctx context.Context, cp provider.Checkpoint, bl
 // Metadata replay uses its own durable checkpoint and frozen endpoint. Ordinary
 // discovery retains the same limits and behavior through the wrapper above.
 func (e *Engine) pullChainSourceBounded(ctx context.Context, cp provider.Checkpoint, blocks []Block, unitLimit int, target *Block) (historyPull, provider.ChainStream, error) {
-	return e.pullChainSourceTraced(ctx, cp, blocks, unitLimit, target, newHistoryPullTrace("native"))
+	return e.pullChainSourceTraced(ctx, cp, blocks, unitLimit, target, newHistoryPullTrace("native"), false)
 }
 
-func (e *Engine) pullChainSourceTraced(ctx context.Context, cp provider.Checkpoint, blocks []Block, unitLimit int, target *Block, tr *historyPullTrace) (historyPull, provider.ChainStream, error) {
+// reuseProof is true only for ordinary discovery. Whatever the caller passes,
+// the retained checkpoint proof is consumed and cleared here, so no later pull
+// can reuse it after an intervening pull, error, fallback or metadata repair.
+func (e *Engine) pullChainSourceTraced(ctx context.Context, cp provider.Checkpoint, blocks []Block, unitLimit int, target *Block, tr *historyPullTrace, reuseProof bool) (historyPull, provider.ChainStream, error) {
 	unlock, err := e.lockHistoryProof(ctx)
 	if err != nil {
 		return historyPull{}, nil, err
@@ -44,7 +47,19 @@ func (e *Engine) pullChainSourceTraced(ctx context.Context, cp provider.Checkpoi
 	defer unlock()
 	e.historyProof.generation++
 	e.discardHistoryProof()
-	s, err := e.ChainSource.Open(ctx, cp)
+	retained := e.takeNativeCheckpoint()
+	tr.checkpointProof = "proved"
+	var s provider.ChainStream
+	if proof, ok := retained.reusable(cp, store.WorkerLeaseFromContext(ctx), e.checkpointNow()); ok && reuseProof {
+		if proven, can := e.ChainSource.(provider.ProvenChainSource); can {
+			tr.checkpointProof = "reused"
+			s, err = proven.OpenProven(ctx, cp, proof)
+		} else {
+			s, err = e.ChainSource.Open(ctx, cp)
+		}
+	} else {
+		s, err = e.ChainSource.Open(ctx, cp)
+	}
 	tr.open = time.Since(tr.started)
 	if err != nil {
 		return historyPull{}, nil, err
@@ -72,8 +87,33 @@ func (e *Engine) pullChainSourceTraced(ctx context.Context, cp provider.Checkpoi
 	if err != nil {
 		return historyPull{}, nil, err
 	}
+	pull.proofTip = tip
 	e.WorkerStatus.observeChainTip(tip)
 	return pull, s, nil
+}
+
+// retainImmutableCheckpoint records, after a committed and acknowledged native
+// discovery pull, that this exact point was proved and is immutable, so the next
+// discovery pull under the same source lease may skip its opening proof. It
+// retains nothing unless every condition holds; a skipped record only costs the
+// next pull one full proof.
+func (e *Engine) retainImmutableCheckpoint(ctx context.Context, saved provider.Checkpoint, committed []Block, pull historyPull) {
+	lease := store.WorkerLeaseFromContext(ctx)
+	if lease == nil || saved.Point == nil || len(committed) == 0 || pull.rolledBack || pull.proofTip.Hash == "" {
+		return
+	}
+	last := committed[len(committed)-1]
+	if saved.Height != last.Height || saved.Point.Slot != last.Slot || saved.Point.Hash != last.Hash {
+		return
+	}
+	if saved.Point.Slot > pull.proofTip.Slot-provider.ImmutableSlots {
+		return
+	}
+	e.retainNativeCheckpoint(ctx, &nativeCheckpointProof{
+		LeaseName: lease.Name, LeaseOwner: lease.Owner, LeaseToken: lease.Token,
+		Network: saved.Network, WatchHash: saved.WatchHash, Height: saved.Height, Point: *saved.Point,
+		ProvenTip: pull.proofTip, ProvenAt: e.checkpointNow(),
+	})
 }
 
 // The endpoint of this contiguous batch has been authenticated against the
@@ -129,6 +169,13 @@ func pullNativeHistoryBounded(ctx context.Context, s provider.ChainStream, cp pr
 			}
 			retained := event.RollbackTo
 			if retained == nil && cp.Height < 0 || retained != nil && cp.Point != nil && *retained == *cp.Point {
+				// The normal stream start is a Reset to the intersection point with
+				// nothing buffered. A Reset after anything is buffered (including a
+				// bootstrap block) or after advancing is treated as an in-pull
+				// rollback, so its point is not reused.
+				if len(pull.blocks) > 0 || progress != initial {
+					pull.rolledBack = true
+				}
 				pull.blocks = nil
 				progress = initial
 				units = map[string]bool{}
@@ -147,6 +194,7 @@ func pullNativeHistoryBounded(ctx context.Context, s provider.ChainStream, cp pr
 			if found < 0 {
 				return historyPull{}, errHistoryRollback
 			}
+			pull.rolledBack = true
 			pull.blocks = pull.blocks[:found+1]
 			last := pull.blocks[found]
 			progress = chainProgress{Height: last.Height, Slot: last.Slot, Hash: last.Hash}

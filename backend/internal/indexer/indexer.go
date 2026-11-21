@@ -45,10 +45,10 @@ type Engine struct {
 	WorkerStatus       *WorkerStatus
 	ArchiveMaintenance func(context.Context) error
 	continuousWorker   bool
-
 	// Test hooks; zero values use production behavior.
 	processOverride            func(context.Context, *queue.Job) error
 	dispositionTimeoutOverride time.Duration
+	checkpointClock            func() time.Time // nil means time.Now
 }
 type Work struct {
 	Kind      string          `json:"kind"`
@@ -605,6 +605,11 @@ type historyPull struct {
 	stableThrough int64
 	stop          string
 	bytes         int
+	// proofTip is the independent head returned by this pull's final stability
+	// proof. rolledBack reports any in-pull backward event other than the
+	// initial Reset to the start point with nothing buffered.
+	proofTip   provider.Point
+	rolledBack bool
 }
 
 // pullHistoryBlocks buffers a validated whole-block prefix. Callers close the
@@ -771,7 +776,7 @@ func (e *Engine) discover(ctx context.Context, j *queue.Job) (resultErr error) {
 		if err != nil {
 			return err
 		}
-		pull, sourceStream, err = e.pullChainSourceTraced(ctx, sourceCheckpoint, blocks, nativeDiscoveryUnits, nil, tr)
+		pull, sourceStream, err = e.pullChainSourceTraced(ctx, sourceCheckpoint, blocks, nativeDiscoveryUnits, nil, tr, true)
 		if errors.Is(err, provider.ErrChainSourceUnavailable) {
 			// A failed native pull has no acknowledged progress. Prove Ogmios
 			// afresh and resume the same durable point; retain original full-block
@@ -925,7 +930,11 @@ func (e *Engine) discover(ctx context.Context, j *queue.Job) (resultErr error) {
 		if readErr != nil {
 			return readErr
 		}
-		return sourceStream.Acknowledge(ctx, saved)
+		if err := sourceStream.Acknowledge(ctx, saved); err != nil {
+			return err
+		}
+		e.retainImmutableCheckpoint(ctx, saved, blocks, pull)
+		return nil
 	}
 	return nil
 }
