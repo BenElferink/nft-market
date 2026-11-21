@@ -45,3 +45,227 @@ Do not clear fence tables manually or give continuous runtime roles recovery
 access. A read-only replay check does not itself protect an external restore or
 stop writers. [Backup recovery](render-backups.md) and
 [Render operations](render-runtime.md) retain separate named-target acceptance.
+
+## Media reference backfill (NFT-409)
+
+`backend operator media-ref-backfill [--dry-run|--apply] [--inverse]
+[--batch-size N] [--sleep DURATION]` converts stored Pinata gateway media URLs to
+the `ipfs://` content reference the indexer writes since NFT-408 (see
+[media delivery](media-delivery.md#stored-form)). It is a repair, not a forward
+upgrade: `--apply` claims a `repair` owner like the loyalty commands, and
+`baseline/forward.go` is untouched. The default is a dry run, which only reads and
+claims no fence.
+
+**What converts.** A literal prefix swap, not `indexer.CanonicalMediaRef`, which
+re-escapes paths and drops fragments and so is not lossless. Forward: a value that
+starts with `https://gateway.pinata.cloud/ipfs/` becomes `ipfs://` plus the rest,
+byte for byte (spaces, non-ASCII, parentheses, `#frag`, `%zz`, `?filename=a+b` all
+survive). Inverse: a value that starts with `ipfs://` becomes the gateway prefix
+plus the rest. Every other value (other hosts, `http`, uppercase host, other
+gateways, Arweave, `/media/`, `data:`) is left unchanged in both directions. The
+tests assert that forward then inverse is byte identical.
+
+**Fields converted** (the only places our writers put a media string):
+
+| Table | Columns and JSON paths |
+| --- | --- |
+| `catalogue.assets` | `image`, `body.image`, `body.files[].src` |
+| `catalogue.listings` | `body.image`, `body.files[].src` (copied from the asset at index time) |
+| `catalogue.offers` | `body.image`, `body.files[].src` (no current writer sets them; included for legacy rows) |
+| `catalogue.sales`, `catalogue.activity` | `body.image` (copied from the listing or event) |
+| `catalogue.collections` | `logo`, `banner`, `body.logo`, `body.banner`, `body.latestMintImage` |
+
+Each is merged key by key, so `body.metadata` (the raw on-chain tree), `socials`
+and every other key keep their stored bytes. Per table the dry-run JSON gives
+`gatewayRows` and `ipfsRows` for each column and path, `eligibleRows` (rows the
+current direction would change) and `bodyGatewayOutsideMetadata` (rows whose body,
+minus `body.metadata`, still contains `gateway.pinata.cloud/ipfs/` anywhere),
+`nonObjectBodyRows` (bodies that are not JSON objects: their text columns convert,
+the body is left alone) and `gatewayBodyKeys`, the top-level body keys other than
+`metadata` that still hold a gateway URL, by name with a row count (for example
+`traits`), so residue in untargeted keys is reviewed by name. `body.metadata` is
+raw on-chain evidence and is never rewritten or listed. All counts are read in one
+read-only transaction.
+
+**Deliberately not converted.**
+
+- `operations.home_rollups` holds derived copies of collection and sale bodies and
+  is rebuilt from the converted tables on every market pass (`RefreshHome`).
+- `application.media` has no URL columns (bucket, key, version, hash, size).
+- `catalogue.chain_history_*`, `body.metadata` and datum bytes are raw on-chain
+  evidence; never rewrite them.
+- `collectionLogo` and the `/api` media fields are computed at read time from
+  `collections.logo`.
+- `catalogue.activity_members`, `sale_members`, `market_order_members` and
+  `market_volume_totals` carry no media.
+
+**Triggers and guards.** `evidence_archive_write_guard` is a statement trigger on
+`catalogue.listings` and `catalogue.offers`. It takes `evidence_archive_guard`
+row 1 `FOR SHARE`, so it never forbids the update but waits while an archive
+window holds that row exclusive. Each batch sets `lock_timeout` 5s and retries lock
+timeouts and deadlocks up to five times, then fails; a failure retains the fence
+owner as for every repair (inspect with `maintenance-status`, recover per the
+section above, rerun). The row triggers on `listings`, `offers`, `sales` and
+`activity` (`maintain_*`) delete and reinsert member rows for each updated row
+without changing them, and the sales volume trigger sees a zero delta, so the
+member and volume tables are identical afterwards (tested). Keep the default
+200 ms pause so their writes and WAL stay bounded.
+
+**Live services.** The run does not suspend any service. A live broker worker and
+the API are tolerated: each batch takes row locks only, the fence recheck serializes
+against other maintenance, and every commit by an NFT-408 indexer writes `ipfs://`,
+so its fresh writes cannot undo the conversion. Any process holding a stale copy
+read before its row was converted (for example a market event copying an asset's
+`image`) can still write the gateway form back. A CMS save keeps the stored bytes
+when the echoed value is the same media (NFT-408), so a form opened before the run
+does not. The mandatory second pass below catches the rest, and `--apply` may be
+rerun as often as needed.
+
+**Preconditions.**
+
+- NFT-408 is deployed everywhere (readers accept both forms and the indexer writes
+  `ipfs://`), and the API and storefront releases that read both forms are live.
+- Indexer queue check (read-only). The queue need not be empty on a live indexer,
+  but there should be no large backlog or stuck work before starting, and the same
+  query is the check before any rollback:
+
+  ```sql
+  SELECT queue, count(*) AS unfinished, count(*) FILTER (WHERE locked_until > now()) AS leased
+  FROM operations.indexer_jobs WHERE finished_at IS NULL AND attempts < max_attempts
+  GROUP BY queue ORDER BY queue;
+  SELECT count(*) AS unresolved_failures FROM operations.queue_failures WHERE resolved_at IS NULL;
+  ```
+
+  Also confirm `backend operator maintenance-status` shows no owner, and that no
+  evidence archive window is running.
+- Disk headroom. Every eligible row writes a new tuple, including the TOASTed
+  `body` on assets and listings, and the jsonb expression indexes on listings,
+  offers and activity prevent HOT updates, so indexes grow too. Dead tuples are
+  only reclaimed by vacuum afterwards. Record the sizes before the run:
+
+  ```sql
+  SELECT c.oid::regclass AS "table", pg_total_relation_size(c.oid) AS bytes,
+         pg_size_pretty(pg_total_relation_size(c.oid)) AS size
+  FROM pg_class c
+  WHERE c.oid IN ('catalogue.assets'::regclass, 'catalogue.listings'::regclass,
+                  'catalogue.offers'::regclass, 'catalogue.sales'::regclass,
+                  'catalogue.activity'::regclass, 'catalogue.collections'::regclass)
+  ORDER BY 2 DESC;
+  SELECT pg_size_pretty(pg_database_size(current_database())) AS database_size;
+  ```
+
+  Confirm free database disk of at least about 1.5 times the summed table sizes,
+  plus WAL and point-in-time-recovery headroom (Render's disk and backup metrics),
+  before applying. If it is short, grow the disk first or run with a smaller
+  `--batch-size` and vacuum between tables (the run is resumable).
+- Trading is disabled: the entrypoint refuses `MARKET_IS_LIVE=true`. This command
+  neither signs nor submits anything.
+- A recent database backup exists. The inverse restores the old form but is not a
+  substitute for a backup.
+
+**Running it in production.** Use a dedicated temporary operator workload inside
+the private Render network, as for the other owner commands ([Render
+operations](render-runtime.md)): a one-off job or operator shell on the exact image
+digest that contains this command, Docker command
+`/app/entrypoint operator media-ref-backfill ARGS`. Configure it like the other
+operator workloads: `RUNTIME_PLATFORM`, `DATABASE_CONNECTION_MODE` and
+`DATABASE_SSL_SERVERNAME` as on the services, `DATABASE_MAX_CONNECTIONS=1`,
+`MARKET_IS_LIVE=false`, and the temporary database-owner connection string in
+`DATABASE_URL`. `DATABASE_OWNER_URL_FILE` must be unset (it is reserved for the
+fixed upgrade commands) and no runtime service ever receives the owner URL. The
+operator supplies the secret; nobody pastes or prints it, and its removal after the
+run is part of the procedure. The run has a six-hour bound. A shell disconnect or
+timeout stops it safely: recover the retained fence (see above), then rerun to
+continue. Lock timeouts, deadlocks and fence advisory-lock contention
+("maintenance owner is unavailable") are retried up to five times per batch.
+
+**Procedure.**
+
+1. Dry run: `... operator media-ref-backfill`. Record the JSON. Review each table's
+   `eligibleRows`, `nonObjectBodyRows` and `gatewayBodyKeys`, and compare
+   `gatewayRows` per field with `eligibleRows`.
+2. Apply: `... operator media-ref-backfill --apply` (tune `--batch-size`, up to
+   5000, and `--sleep`; defaults 1000 rows and 200 ms). Each table is walked by
+   primary key, one short transaction per batch with row locks only. Each
+   transaction first rechecks the exact repair owner and token. Progress goes to
+   stderr; the final JSON has `changedRows`, `batches` and `after`. Watch disk while
+   it runs, every few minutes:
+
+   ```sql
+   SELECT pg_size_pretty(pg_database_size(current_database())) AS database_size;
+   SELECT relname, n_live_tup, n_dead_tup, last_autovacuum
+   FROM pg_stat_user_tables
+   WHERE schemaname = 'catalogue' AND relname IN ('assets','listings','offers','sales','activity','collections');
+   ```
+
+   Together with the disk metric, stop the job (it is resumable) if free space
+   falls below about 20 percent or the growth projects past the recorded headroom,
+   vacuum, add space, and continue.
+3. Second pass (mandatory): run the dry run again. Every table must show
+   `eligibleRows` 0 before the run is accepted. If a table does not (a stale
+   in-memory copy wrote the gateway form back), run `--apply` again and repeat the
+   dry run until it is 0.
+4. Acceptance check, recorded for all six tables. Each query must return 0:
+
+   ```sql
+   SELECT 'assets' AS t, count(*) FROM catalogue.assets
+     WHERE image LIKE 'https://gateway.pinata.cloud/ipfs/%'
+        OR (CASE WHEN jsonb_typeof(body)='object' THEN body-'metadata' ELSE body END)::text LIKE '%gateway.pinata.cloud/ipfs/%'
+   UNION ALL SELECT 'listings', count(*) FROM catalogue.listings
+     WHERE (CASE WHEN jsonb_typeof(body)='object' THEN body-'metadata' ELSE body END)::text LIKE '%gateway.pinata.cloud/ipfs/%'
+   UNION ALL SELECT 'offers', count(*) FROM catalogue.offers
+     WHERE (CASE WHEN jsonb_typeof(body)='object' THEN body-'metadata' ELSE body END)::text LIKE '%gateway.pinata.cloud/ipfs/%'
+   UNION ALL SELECT 'sales', count(*) FROM catalogue.sales
+     WHERE (CASE WHEN jsonb_typeof(body)='object' THEN body-'metadata' ELSE body END)::text LIKE '%gateway.pinata.cloud/ipfs/%'
+   UNION ALL SELECT 'activity', count(*) FROM catalogue.activity
+     WHERE (CASE WHEN jsonb_typeof(body)='object' THEN body-'metadata' ELSE body END)::text LIKE '%gateway.pinata.cloud/ipfs/%'
+   UNION ALL SELECT 'collections', count(*) FROM catalogue.collections
+     WHERE logo LIKE 'https://gateway.pinata.cloud/ipfs/%' OR banner LIKE 'https://gateway.pinata.cloud/ipfs/%'
+        OR (CASE WHEN jsonb_typeof(body)='object' THEN body-'metadata' ELSE body END)::text LIKE '%gateway.pinata.cloud/ipfs/%';
+   ```
+
+   `body.metadata` is raw on-chain evidence and is never rewritten, so it is
+   excluded; the check is "no gateway URL anywhere outside `metadata`". A nonzero
+   count means a value that lacks the exact prefix or sits in an untargeted key;
+   the dry-run `gatewayBodyKeys` names those keys. Review them by name (for
+   example `traits`) before accepting; do not widen the command without a ticket.
+5. Reclaim space: run `VACUUM (ANALYZE)` outside a transaction (for example from
+   psql) on each of the six tables:
+
+   ```sql
+   VACUUM (ANALYZE) catalogue.assets;
+   VACUUM (ANALYZE) catalogue.listings;
+   VACUUM (ANALYZE) catalogue.offers;
+   VACUUM (ANALYZE) catalogue.sales;
+   VACUUM (ANALYZE) catalogue.activity;
+   VACUUM (ANALYZE) catalogue.collections;
+   ```
+
+   Re-record the step 1 size query. Plain vacuum makes space reusable but does not
+   shrink files; do not run `VACUUM FULL` without a separate decision.
+6. Refresh derived copies: `backend operator queue-kick market` makes the next market
+   pass call `RefreshHome`, which rebuilds `operations.home_rollups` from the
+   converted tables. The public API read cache is in process with a 5 s or 60 s TTL
+   and needs no flush. Collection pages read `collections.body` directly. Until the
+   rebuild the home page serves the old form, which every reader accepts.
+7. Remove the temporary owner URL and operator workload, then record the dry-run,
+   apply, second-pass and acceptance output on the ticket.
+
+**Rollback.** The inverse only makes sense once NFT-408's indexer is no longer
+running: otherwise it writes `ipfs://` again. In order:
+
+1. Roll back the NFT-408 release of the Render roles (broker indexer and API) and
+   confirm the old version is serving. The storefront stays as it is: it reads both
+   forms. Never roll it back with `vercel rollback`; fix it forward if needed. Until
+   the inverse finishes, the pre-NFT-408 API matches files by exact string, so
+   converted rows briefly miss on the files route.
+2. Wait until the queue check above shows no leased work from the NFT-408 version.
+3. Dry run: `... operator media-ref-backfill --inverse`.
+4. Apply: `... operator media-ref-backfill --apply --inverse`.
+5. Second pass: the inverse dry run must show `eligibleRows` 0 for every table, then
+   `queue-kick market` and vacuum as above.
+
+The inverse converts every `ipfs://` value on the same fields, including ones the
+indexer wrote after NFT-408, so it restores the gateway form on all rows, not only
+backfilled ones. Backfill then inverse on rows that were all gateway-form is byte
+identical (tested); a backup restore is the fallback for anything else.
