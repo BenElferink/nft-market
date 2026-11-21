@@ -119,6 +119,7 @@ func (db *DB) ActivityPage(ctx context.Context, o ActivityPageOptions) (Activity
 	 'collectionLogo',COALESCE(c.logo,''),'collectionTitle',COALESCE(c.title,''),
 	 'name',COALESCE(NULLIF(asset.name,''),a.body->>'name',a.body->>'assetName',''),
 	 'image',COALESCE(NULLIF(asset.image,''),a.body->>'image',''))
+	 || jsonb_strip_nulls(jsonb_build_object('collectionLogoUnit',c.body->>'logoUnit'))
 	 FROM activity a LEFT JOIN collections c ON c.chain=a.chain AND c.policy_id=a.policy_id
 	 LEFT JOIN assets asset ON asset.chain=a.chain AND asset.unit=a.unit
 	 WHERE a.chain=$1
