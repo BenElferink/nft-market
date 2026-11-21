@@ -132,10 +132,7 @@ func (db *DB) BrowseDesk(ctx context.Context, policy string, o BrowseOptions) (D
 	}
 	image, unit := "", ""
 	if collection != nil {
-		image, err = db.LatestMint(ctx, policy)
-		if err == nil {
-			unit, err = db.LatestMintUnit(ctx, policy)
-		}
+		image, unit, err = db.collectionLatestMint(ctx, policy, collection)
 	}
 	if err != nil {
 		return nil, err
