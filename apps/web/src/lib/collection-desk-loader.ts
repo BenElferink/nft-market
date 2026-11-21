@@ -1,20 +1,30 @@
 import { cache } from "react";
-import { loadCollectionActivity, loadCollectionDesk } from "./catalog-loaders";
+import { APIError } from "@aggro/api";
+import { loadCollectionActivity, loadCollectionByPolicy, loadCollectionDesk } from "./catalog-loaders";
 import type { ChainId } from "@aggro/types";
 
 export const COLLECTION_PAGE_SIZE = 50;
 
-/** One bounded cache entry serves the route and its metadata. */
-export const loadCollectionPage = cache(async (policy: string, chain: ChainId) => {
-  const [desk, events] = await Promise.all([
-    loadCollectionDesk(policy, chain, { view: "all", sort: "price", dir: "asc", limit: COLLECTION_PAGE_SIZE }),
-    loadCollectionActivity(policy, chain),
-  ]);
-  return {
-    ...desk,
-    hasMore: desk.hasMore,
-    listings: desk.listings,
-    offers: desk.offers,
-    events,
-  };
+/** Settled result of one slow collection read, so a failure stays local to its panel. */
+export type Settled<T> = { ok: true; data: T } | { ok: false };
+
+async function settle<T>(read: () => Promise<T>): Promise<Settled<T>> {
+  try { return { ok: true, data: await read() }; } catch { return { ok: false }; }
+}
+
+/** The fast collection document. Only a genuine 404 is "not found"; other failures propagate to the route error boundary. */
+export const loadCollectionHead = cache(async (policy: string, chain: ChainId) => {
+  try { return await loadCollectionByPolicy(policy, chain); }
+  catch (error) {
+    if (error instanceof APIError && error.status === 404) return undefined;
+    throw error;
+  }
 });
+
+/** The asset/offer desk page. Never rejects: header and stats do not depend on it. */
+export const loadCollectionDeskPart = cache((policy: string, chain: ChainId) =>
+  settle(() => loadCollectionDesk(policy, chain, { view: "all", sort: "price", dir: "asc", limit: COLLECTION_PAGE_SIZE })));
+
+/** Collection activity. Never rejects. */
+export const loadCollectionActivityPart = cache((policy: string, chain: ChainId) =>
+  settle(() => loadCollectionActivity(policy, chain)));
