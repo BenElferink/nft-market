@@ -285,8 +285,8 @@ func TestHistoryCollectionMediaQueryRunsOncePerAdditivePull(t *testing.T) {
 				tx.Rollback(ctx)
 				t.Fatalf("batched differs from per-block\n%s\n%s", baseline, snapshot)
 			}
-			// One evaluation per policy for six additive blocks, and the flag is still set.
-			if states[p].mediaQueries != 1 || states[q].mediaQueries != 1 || countMediaQueries(states) != 2 || counted.invalidations != 2 || !states[p].pending {
+			// One evaluation per policy for six additive blocks, plus the end-of-pull catch-up that keeps artwork exact now that aggregation is deferred.
+			if states[p].mediaQueries != 2 || states[q].mediaQueries != 2 || countMediaQueries(states) != 4 || counted.invalidations != 4 || states[p].pending {
 				tx.Rollback(ctx)
 				t.Fatal(states[p], states[q], counted.invalidations)
 			}

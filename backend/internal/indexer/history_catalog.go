@@ -164,7 +164,8 @@ func (e *Engine) syncHistoryAsset(ctx context.Context, j *queue.Job, w Work) err
 		if epoch != w.Epoch {
 			return nil
 		}
-		if err := store.RefreshCollection(ctx, tx, w.Policy); err != nil {
+		// The collection row is locked above; defer the aggregation.
+		if err := e.scheduleCollectionRefresh(ctx, tx, w.Policy); err != nil {
 			return err
 		}
 		return e.releasePolicy(ctx, tx, w.Policy)

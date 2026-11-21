@@ -49,6 +49,9 @@ type Engine struct {
 	processOverride            func(context.Context, *queue.Job) error
 	dispositionTimeoutOverride time.Duration
 	checkpointClock            func() time.Time // nil means time.Now
+	// syncCollectionRefresh aggregates collections inline instead of queuing a
+	// collection-refresh job. Tests use it as the differential baseline.
+	syncCollectionRefresh bool
 }
 type Work struct {
 	Kind      string          `json:"kind"`
@@ -390,6 +393,8 @@ func (e *Engine) Process(ctx context.Context, j *queue.Job) error {
 		return e.policyWindow(ctx, j, w)
 	case "sync-asset":
 		return e.syncAsset(ctx, j, w)
+	case collectionRefreshKind:
+		return e.refreshCollectionJob(ctx, j, w)
 	case "market-start":
 		if w.Continue {
 			return e.marketDispatch(ctx, j)
@@ -895,8 +900,8 @@ func (e *Engine) discover(ctx context.Context, j *queue.Job) (resultErr error) {
 			}
 		}
 		// All ledger and per-block asset effects are in this same fenced commit.
-		// Multi-block pulls aggregate each policy after its final visible state;
-		// single-block pulls retain their original SQL path.
+		// Artwork is exact at commit; whole-collection aggregation is queued
+		// (collection-refresh) so it does not extend the global advisory lock.
 		if err := e.refreshHistoryCollections(ctx, tx, historyPolicies); err != nil {
 			return err
 		}
