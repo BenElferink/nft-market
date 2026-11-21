@@ -5818,6 +5818,10 @@
           "latestMintImage": {
             "type": "string"
           },
+          "latestMintUnit": {
+            "type": "string",
+            "description": "Unit of the latest minted NFT with an image, excluding CIP-68 reference tokens. Serve it through /ipfs/asset/{unit}/{variant}. Absent when the collection has no such mint."
+          },
           "policyExpiresAt": {
             "type": "string",
             "format": "date-time",
@@ -6779,6 +6783,10 @@
           },
           "latestMintImage": {
             "type": "string"
+          },
+          "latestMintUnit": {
+            "type": "string",
+            "description": "Unit of the latest minted NFT with an image, excluding CIP-68 reference tokens. Serve it through /ipfs/asset/{unit}/{variant}. Absent when the collection has no such mint."
           },
           "hasMore": {
             "type": "boolean"

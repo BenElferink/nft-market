@@ -1136,6 +1136,8 @@ export interface components {
             catalogGapParked?: boolean;
             revision?: number;
             latestMintImage?: string;
+            /** @description Unit of the latest minted NFT with an image, excluding CIP-68 reference tokens. Serve it through /ipfs/asset/{unit}/{variant}. Absent when the collection has no such mint. */
+            latestMintUnit?: string;
             /**
              * Format: date-time
              * @description UTC instant when the verified native policy becomes permanently unable to mint, if it has a finite expiry.
@@ -1366,6 +1368,8 @@ export interface components {
             offers: components["schemas"]["Offer"][];
             sales: components["schemas"]["Sale"][];
             latestMintImage: string;
+            /** @description Unit of the latest minted NFT with an image, excluding CIP-68 reference tokens. Serve it through /ipfs/asset/{unit}/{variant}. Absent when the collection has no such mint. */
+            latestMintUnit?: string;
             hasMore: boolean;
             hasMoreAssets?: boolean;
             hasMoreOffers?: boolean;

@@ -31,8 +31,9 @@ the asset gallery) load from the API asset route, never from a provider URL:
 layout's `sizes`; activity rows use `thumb256`; the asset detail view uses
 `large`, and Open original links to `original`. Animated GIF previews come from
 the API. The route is used only for image media with a unit; HTML, audio, video
-and files, collection logos and banners, owner `/media/{id}` uploads, `data:` URIs
-and anything without a unit keep their existing paths. Asset OG and Twitter
+and files, owner `/media/{id}` uploads, `data:` URIs and anything without a unit
+keep their existing paths. Collection art derived from the latest mint is the one
+exception (see below). Asset OG and Twitter
 metadata point at the absolute `thumb512` URL. Elements never set `crossorigin`
 (foreign-origin requests are rejected with 403).
 
@@ -193,6 +194,40 @@ aborted mid-transfer. That is accepted: `original` is used only for "Open origin
 `Access-Control-Allow-Origin: https://aggro.pro` and no `Vary: Origin`, so the
 edge stores one copy per URL. A request with any other `Origin` is 403. The rule
 keys on the decoded path, so `/ipfs/%61sset/...` is treated identically.
+
+## Collection art from the latest mint
+
+A collection with no owner-set art shows its latest mint. The API exposes that
+mint's unit as optional `latestMintUnit` on `CollectionRecord` and `CollectionDesk`
+(the newest NFT with an image, never a CIP-68 `000643b0` reference token; absent
+when there is none). When it is a valid asset unit and the collection is not
+owner-locked, the storefront loads the logo from `thumb512` and the banner from
+`large` through `/ipfs/asset` (`collectionArt` in `apps/web/src/lib/collection-art.ts`),
+and collection OG/Twitter metadata uses the absolute `thumb512` URL. Owner uploads
+(`/media/{id}`, or `mediaOwnerSet`) never use the route. Without a unit, or with an
+invalid one, the stored image URL path is unchanged. A failed image shows the stock
+`/art/logo.svg` or `/art/banner.svg`, with no Pinata fallback; if the unit's asset was
+burned, a copy of the collection body that lags (home rollups, caches) can show stock
+art until it refreshes.
+
+The unit comes from the same row as the stored logo and banner (newest imaged asset,
+`created_at_slot`, then `fetched_at`, then `asset_name`, all descending, never a
+`000643b0` token), and is emitted only when that row is an ordinary NFT. A fungible
+(333), RFT (444) or quantity above 1 newest row omits it, so those units never reach
+nftcdn and the collection keeps its stored image URL. The storefront also ignores a
+unit that is outside the collection's policy, or whose latest-mint image is `data:`,
+relative or not an image, so on-chain SVG collections keep their inline art.
+
+The field is written into the stored collection body by `RefreshLockedCollection`
+together with `latestMintImage`, and the desk endpoints also set it from a live lookup,
+so a desk response carries it as soon as the API is deployed. Other collection reads
+(home, top collections, lists, cards) return the stored body, so an existing collection
+gets `latestMintUnit` only when it is next recomputed, until then its art keeps using the
+legacy `/ipfs/{cid}` path. A recompute happens when its catalogue window or asset
+metadata refresh completes (`indexer/catalog.go`, `history_catalog.go`), when the
+history pipeline processes one of its mints or burns, or when a metadata repair touches
+one of its assets; an owner-signed resync forces a full catalogue pass. No migration or
+backfill job is needed, and a refresh that finds no imaged mint removes a stale unit.
 
 ## Configuration and rollout
 
