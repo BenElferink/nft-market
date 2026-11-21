@@ -203,7 +203,7 @@ func (s *finiteReplaySource) Open(ctx context.Context, cp Checkpoint) (ChainStre
 	s.guard.mu.Unlock()
 	// The full production Open remains gated. This test-only source has already
 	// validated its explicit permit, false flags, endpoints and disposable SQL.
-	stream, err := s.source.openValidated(ctx, cp)
+	stream, err := s.source.openStream(ctx, cp, true)
 	if err != nil {
 		return nil, errFiniteReplay
 	}

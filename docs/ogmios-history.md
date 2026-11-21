@@ -216,7 +216,7 @@ History-dependent workers wait for the first committed cursor before claiming
 jobs, preserving their bounded retry attempts during initial startup. Each
 indexer process reuses one serialized, dedicated intersection connection; every
 query still reads and authenticates its exact current slot, hash and watch set.
-No successful intersection is cached. A failed connection or intersection is
+No successful query intersection is cached; native discovery's single immutable-checkpoint reuse is defined in [Adder source](adder-source.md). A failed connection or intersection is
 discarded; five seconds of idle time releases the proof socket, and shutdown
 closes it. A later query opens a fresh socket and proves its exact point again.
 Discovery and metadata repair share a cancellation-aware capacity gate with

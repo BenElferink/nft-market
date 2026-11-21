@@ -86,8 +86,10 @@ func validateSourceCheckpoint(cp Checkpoint, network string) error {
 }
 
 // VerifyChainCheckpoint proves the independent Ogmios ledger's network and
-// exact durable point on every open, including fallback. A configured network
-// string or old cached provider identity never authenticates a native endpoint.
+// exact durable point. Every open and fallback calls it, except a native
+// discovery open that reuses its own immutable proof (OpenProven). A configured
+// network string or old cached provider identity never authenticates a native
+// endpoint.
 func (c *Client) VerifyChainCheckpoint(ctx context.Context, cp Checkpoint) error {
 	if err := validateSourceCheckpoint(cp, c.Config.Public.Network); err != nil {
 		return err
@@ -127,6 +129,20 @@ func (c *Client) VerifyChainCheckpoint(ctx context.Context, cp Checkpoint) error
 }
 
 func (a *AdderSource) Open(ctx context.Context, cp Checkpoint) (ChainStream, error) {
+	return a.open(ctx, cp, true)
+}
+
+// OpenProven skips only the opening Ogmios checkpoint proof, and only when the
+// supplied proof matches the checkpoint exactly and its point lay at least
+// ImmutableSlots behind the proof's independent head. Every other case runs the
+// full proof. Bridge genesis verification and all commit-time proofs still run.
+func (a *AdderSource) OpenProven(ctx context.Context, cp Checkpoint, proof CheckpointProof) (ChainStream, error) {
+	prove := !(cp.Point != nil && proof.Point == *cp.Point && proof.Height == cp.Height &&
+		proof.Tip.Slot-cp.Point.Slot >= ImmutableSlots)
+	return a.open(ctx, cp, prove)
+}
+
+func (a *AdderSource) open(ctx context.Context, cp Checkpoint, prove bool) (ChainStream, error) {
 	c := a.Client
 	if err := validateSourceCheckpoint(cp, c.Config.Public.Network); err != nil {
 		return nil, err
@@ -134,16 +150,19 @@ func (a *AdderSource) Open(ctx context.Context, cp Checkpoint) (ChainStream, err
 	if err := config.ValidateChainSource(&c.Config); err != nil {
 		return nil, err
 	}
-	return a.openValidated(ctx, cp)
+	return a.openStream(ctx, cp, prove)
 }
 
-// openValidated shares the transport implementation with the isolated test
-// binary. Production enters only through Open's full qualification checks.
-func (a *AdderSource) openValidated(ctx context.Context, cp Checkpoint) (ChainStream, error) {
+// openStream shares the transport implementation with the isolated test
+// binary. Production enters only through open's full qualification checks.
+// prove=false skips only VerifyChainCheckpoint.
+func (a *AdderSource) openStream(ctx context.Context, cp Checkpoint, prove bool) (ChainStream, error) {
 	c := a.Client
 	ctx = WithAdmissionClass(ctx, AdmissionIngestion)
-	if err := c.VerifyChainCheckpoint(ctx, cp); err != nil {
-		return nil, err
+	if prove {
+		if err := c.VerifyChainCheckpoint(ctx, cp); err != nil {
+			return nil, err
+		}
 	}
 	processCtx, cancel := context.WithTimeout(ctx, 7*time.Second)
 	cmd := exec.CommandContext(processCtx, c.Config.AdderBridgePath)
