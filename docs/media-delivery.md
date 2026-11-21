@@ -95,6 +95,47 @@ caches do not store as a complete response.
 Public gateway availability remains best effort. Streaming also consumes the
 API service's bandwidth and resources.
 
+## Upstream breaker, hotlink guard and failure logs
+
+Each upstream (Pinata for `/ipfs/{content}`, nftcdn for `/ipfs/asset`) has its
+own in-process circuit breaker over a rolling 30 seconds (30 one-second buckets,
+constant memory). It counts every call that reached the upstream and the subset
+that signals a shared outage: upstream 429, 502 and 503 and connection-level
+network errors, plus 403 for nftcdn only (there it means our key or signature is
+broken for everything). Timeouts, 504, early body failures, Pinata 403, 404 and
+client cancellations never count, so one dead CID or a burst of bogus CIDs cannot
+black out the route. The breaker opens for 30 seconds only when the window holds
+at least 20 counted failures AND they are at least 50% of all attempts; while
+open, requests get `503` with `Cache-Control: no-store` without contacting the
+upstream. Then it re-closes with a clean window (no half-open probe); a
+still-failing upstream re-trips it after 20 more failures. `/ipfs` also passes a
+valid `If-None-Match` upstream and answers an upstream 304 with `304`, the
+validator and the immutable `Cache-Control`, no body. The asset route's whole
+fetch is bounded at 20 seconds, below the 25 second request deadline, so a slow
+nftcdn body is an upstream timeout and not a client cancel.
+
+Both media routes reject `Sec-Fetch-Site: cross-site` requests whose Referer
+origin is not `https://aggro.pro` or accepted by the API's CORS origin allowlist
+(local and Vercel preview origins) with `403 no-store`; an unparseable, relative
+or empty Referer counts as not allowed. Exceptions: top-level navigations
+(`Sec-Fetch-Mode: navigate` with `Sec-Fetch-Dest: document`, e.g. a shared link)
+are allowed, while iframe embeds stay guarded; `/ipfs/{content}` allows a request
+with no Referer header at all, because sandboxed IPFS HTML (opaque origin,
+`no-referrer`) loads its relative assets that way, and also its `Origin: null`
+reads; `/ipfs/asset` stays strict. Requests without `Sec-Fetch-Site` (crawlers,
+curl, OG fetchers) and `same-origin`, `same-site` and `none` are unaffected. The
+guard stops only naive hotlinks: a third party can strip the Referer (for
+example with `Referrer-Policy: no-referrer`) and load `/ipfs` content anyway.
+It is not access control.
+
+Each upstream failure logs one line, `media upstream failure`, with
+`upstream=ipfs|asset`, `class=429|403|5xx|timeout|network|body|other|cancel`,
+the breaker `state=closed|open`, the fixed `kind` string and the integer upstream
+`status`. `class=cancel` marks a request whose client went away; it is logged
+and never counted. Breaker transitions log `media upstream breaker opened` and
+`media upstream breaker closed`. Logs never contain URLs, CIDs, units, queries,
+`tk`, headers, keys or error text.
+
 ## NFT images through nftcdn: `/ipfs/asset`
 
 `GET|HEAD /ipfs/asset/{unit}/{variant}` serves a catalogued NFT's image from
@@ -132,8 +173,8 @@ error; transport errors are replaced by a constant error before use.
 admission of 600 requests/minute, 80 admitted and 16 concurrent upstream
 transfers (a separate pool from IPFS), single byte ranges, a 64 MiB cap, bounded
 streaming with truncation abort, and a MIME allowlist (here `image/*` only).
-The upstream request has an 8 second header timeout inside the 25 second request
-deadline, forwards only a validated `Range` and `If-None-Match`, sends no client
+The upstream request has an 8 second header timeout inside a 20 second whole-fetch
+budget, forwards only a validated `Range` and `If-None-Match`, sends no client
 cookie, Referer, Origin or User-Agent, and never follows redirects. A 304 passes
 through with its ETag. Only `Content-Type`, `Content-Length`, `Content-Range`,
 `Accept-Ranges` and a valid `ETag` survive from nftcdn; the API sets its own

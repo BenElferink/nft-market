@@ -34,6 +34,8 @@ const ipfsSandbox = "sandbox allow-scripts; default-src 'none'; script-src 'unsa
 type IPFSProxy struct {
 	Transport http.RoundTripper
 	admission
+	breaker breaker
+	timeout time.Duration // whole-fetch budget; zero means 15 seconds
 }
 
 // admission bounds concurrent upstream streams: 80 admitted, 16 fetching.
@@ -227,6 +229,12 @@ func ipfsError(w http.ResponseWriter, r *http.Request, status int) {
 		_, _ = io.WriteString(w, http.StatusText(status)+"\n")
 	}
 }
+func (p *IPFSProxy) fetchTimeout() time.Duration {
+	if p.timeout > 0 {
+		return p.timeout
+	}
+	return 15 * time.Second
+}
 func (p *IPFSProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Security-Policy", ipfsSandbox)
 	w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -250,14 +258,33 @@ func (p *IPFSProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.URL.RawQuery != "" {
 		content += "?" + r.URL.RawQuery
 	}
-	response, first, mediaType, contentRange, cancel, err := p.prepare(r, requested, content, 15*time.Second)
+	revalidate := ""
+	if values := r.Header.Values("If-None-Match"); len(values) == 1 && validIPFSETag(values[0]) {
+		revalidate = values[0]
+	}
+	res, err := fetchUpstream(r, requested, upstreamSpec{url: publicIPFSUpstream + content, name: "ipfs", transport: p.Transport, timeout: p.fetchTimeout(), allowMIME: allowedIPFSMIME, ifNoneMatch: revalidate, breaker: &p.breaker})
 	if err != nil {
+		if err == errUpstreamBreakerOpen {
+			ipfsError(w, r, 503)
+			return
+		}
 		ipfsError(w, r, 502)
 		return
 	}
-	defer cancel()
-	defer response.Body.Close()
-	streamUpstream(w, r, response, first, mediaType, contentRange, func(h http.Header) { h.Set("Cache-Control", ipfsImmutableCache) })
+	defer res.cancel()
+	defer res.response.Body.Close()
+	cache := func(h http.Header) { h.Set("Cache-Control", ipfsImmutableCache) }
+	if res.notModified {
+		etag := res.response.Header.Get("ETag")
+		if !validIPFSETag(etag) {
+			etag = revalidate
+		}
+		w.Header().Set("ETag", etag)
+		cache(w.Header())
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+	streamUpstream(w, r, res.response, res.first, res.mediaType, res.contentRange, cache)
 }
 
 // streamUpstream commits the validated headers and streams the body, aborting
@@ -305,12 +332,6 @@ func streamUpstream(w http.ResponseWriter, r *http.Request, response *http.Respo
 	}
 }
 
-// prepare never commits client headers. Failures close the body and context.
-func (p *IPFSProxy) prepare(r *http.Request, requested ipfsRange, content string, timeout time.Duration) (response *http.Response, first []byte, mediaType, contentRange string, cancel context.CancelFunc, err error) {
-	got, err := fetchUpstream(r, requested, upstreamSpec{url: publicIPFSUpstream + content, transport: p.Transport, timeout: timeout, allowMIME: allowedIPFSMIME})
-	return got.response, got.first, got.mediaType, got.contentRange, got.cancel, err
-}
-
 // upstreamSpec describes one fixed upstream fetch. The URL may carry a signature
 // and therefore never appears in an error, log or response.
 type upstreamSpec struct {
@@ -323,6 +344,8 @@ type upstreamSpec struct {
 	ifNoneMatch   string // a validated ETag; enables passing a 304 through
 
 	distinguishNotFound bool
+	name                string   // "ipfs" or "asset"; labels breaker log lines only
+	breaker             *breaker // nil disables circuit breaking
 }
 
 type upstreamResult struct {
@@ -338,13 +361,21 @@ type upstreamResult struct {
 
 var errUpstreamNotFound = errors.New("upstream asset not found")
 var errUpstreamUnavailable = errors.New("upstream delivery unavailable")
+var errUpstreamBreakerOpen = errors.New("upstream breaker open")
 var errUpstreamTimeout = fmt.Errorf("upstream delivery timed out: %w", context.DeadlineExceeded)
 
 func fetchUpstream(r *http.Request, requested ipfsRange, spec upstreamSpec) (res upstreamResult, err error) {
+	if spec.breaker != nil && !spec.breaker.allow(spec.name) {
+		res.upstreamFailureKind = "breaker"
+		return res, errUpstreamBreakerOpen
+	}
 	whole, stopWhole := context.WithTimeout(r.Context(), spec.timeout)
 	ctx, stopRequest := context.WithCancel(whole)
 	res.cancel = func() { stopRequest(); stopWhole() }
 	defer func() {
+		if spec.breaker != nil && !(err == errUpstreamBreakerOpen) {
+			spec.breaker.observe(spec.name, res, err, r.Context().Err() != nil)
+		}
 		if err != nil {
 			if res.response != nil && res.response.Body != nil {
 				res.response.Body.Close()
