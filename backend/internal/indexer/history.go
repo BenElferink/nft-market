@@ -502,7 +502,7 @@ func (e *Engine) reduceHistoryBlock(ctx context.Context, tx pgx.Tx, plan decoded
 			if _, err := tx.Exec(ctx, `SELECT policy_id FROM collections WHERE chain='cardano' AND policy_id=$1 FOR UPDATE`, policy); err != nil {
 				return err
 			}
-			if err := store.RefreshLockedCollectionMedia(ctx, tx, policy); err != nil {
+			if err := store.RefreshLockedCollectionMedia(ctx, tx, policy, true); err != nil {
 				return err
 			}
 			if err := e.scheduleCollectionRefresh(ctx, tx, policy); err != nil {
@@ -562,7 +562,7 @@ func countMediaQueries(policies map[string]*policyMediaState) int {
 func refreshPolicyMedia(ctx context.Context, tx pgx.Tx, policy string, state *policyMediaState) error {
 	state.mediaQueries++
 	state.evaluated, state.pending = true, false
-	return store.RefreshLockedCollectionMedia(ctx, tx, policy)
+	return store.RefreshLockedCollectionMedia(ctx, tx, policy, true)
 }
 
 // flushPendingMedia evaluates pending policies that this block would change in
@@ -642,10 +642,12 @@ func (a assetProjection) additive(unit string) bool {
 	return a.inserted && !a.media && !referenceUnit(unit)
 }
 
-// refreshHistoryCollections finishes each policy once after its final visible
-// state. Artwork skipped for additive blocks is brought up to date here, so
-// logo, banner and latestMintUnit are exact at commit; the whole-collection
-// aggregation is deferred to a debounced collection-refresh job.
+// refreshHistoryCollections finishes each discovery policy once after its final
+// visible state. A policy with skipped additive blocks gets its artwork brought
+// up to date here (policies that evaluated on their last block are already
+// exact), so logo, banner, latestMintImage and latestMintUnit are current at
+// commit; the whole-collection aggregation is deferred to a debounced
+// collection-refresh job.
 func (e *Engine) refreshHistoryCollections(ctx context.Context, tx pgx.Tx, policies map[string]*policyMediaState) error {
 	for _, policy := range sortedPolicies(policies) {
 		if state := policies[policy]; state.pending {
@@ -658,6 +660,17 @@ func (e *Engine) refreshHistoryCollections(ctx context.Context, tx pgx.Tx, polic
 		}
 	}
 	return nil
+}
+
+// refreshLockedPolicyArtwork keeps artwork exact in the commit of a path that
+// did not evaluate it (datum-metadata repair, retained per-asset receipts) and
+// then defers the aggregation. Those paths never cleared assets_complete, so it
+// is left alone. The collection row must be locked by the caller.
+func (e *Engine) refreshLockedPolicyArtwork(ctx context.Context, tx pgx.Tx, policy string) error {
+	if err := store.RefreshLockedCollectionMedia(ctx, tx, policy, false); err != nil {
+		return err
+	}
+	return e.scheduleCollectionRefresh(ctx, tx, policy)
 }
 func referenceUnit(unit string) bool { return len(unit) >= 64 && unit[56:64] == "000643b0" }
 

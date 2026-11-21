@@ -80,8 +80,10 @@ func (e *Engine) repairDatumMetadata(ctx context.Context, j *queue.Job, w Work) 
 				}
 			}
 		}
-		if err = e.refreshHistoryCollections(ctx, tx, policies); err != nil {
-			return err
+		for _, policy := range sortedPolicies(policies) {
+			if err = e.refreshLockedPolicyArtwork(ctx, tx, policy); err != nil {
+				return err
+			}
 		}
 		start := w.Start
 		if start == 0 {

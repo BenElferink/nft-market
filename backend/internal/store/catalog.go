@@ -451,23 +451,25 @@ func RefreshLockedCollection(ctx context.Context, tx pgx.Tx, policy string) erro
 }
 
 // RefreshLockedCollectionMedia recomputes only the latest-mint artwork fields
-// (logo, banner, latestMintImage, latestMintUnit) and clears assetsComplete. It
+// (logo, banner, latestMintImage, latestMintUnit). With markIncomplete it also
+// clears assets_complete/assetsComplete, as discovery does; without it the
+// completeness flag is left exactly as it was. It
 // uses the same row, order and NFT rules as RefreshLockedCollection, so the
 // storefront never sees a fresh logo next to a stale latestMintUnit while the
 // whole-collection aggregation is deferred. The collection row must exist and
 // be locked by the caller. As in RefreshLockedCollection, the previous logo and
 // banner are retained when no imaged asset remains.
-func RefreshLockedCollectionMedia(ctx context.Context, tx pgx.Tx, policy string) error {
+func RefreshLockedCollectionMedia(ctx context.Context, tx pgx.Tx, policy string, markIncomplete bool) error {
 	_, err := tx.Exec(ctx, `WITH mint AS(SELECT image,unit,(`+nftSQL+`) AS is_nft FROM assets WHERE `+latestMintRowSQL+` `+latestMintOrderSQL+` LIMIT 1),
 media AS(
  SELECT CASE WHEN media_owner_set OR logo LIKE '%/media/%' OR banner LIKE '%/media/%' THEN logo ELSE COALESCE((SELECT image FROM mint),logo) END AS logo,
  CASE WHEN media_owner_set OR logo LIKE '%/media/%' OR banner LIKE '%/media/%' THEN banner ELSE COALESCE((SELECT image FROM mint),banner) END AS banner
  FROM collections WHERE chain='cardano' AND policy_id=$1
 )
-UPDATE collections SET assets_complete=false,logo=media.logo,banner=media.banner,
- body=(body-'latestMintUnit')||jsonb_build_object('assetsComplete',false,'logo',media.logo,'banner',media.banner,'latestMintImage',COALESCE((SELECT image FROM mint),''))
+UPDATE collections SET assets_complete=CASE WHEN $2::boolean THEN false ELSE assets_complete END,logo=media.logo,banner=media.banner,
+ body=(body-'latestMintUnit')||CASE WHEN $2::boolean THEN '{"assetsComplete":false}'::jsonb ELSE '{}'::jsonb END||jsonb_build_object('logo',media.logo,'banner',media.banner,'latestMintImage',COALESCE((SELECT image FROM mint),''))
  ||CASE WHEN COALESCE((SELECT is_nft FROM mint),false) THEN jsonb_build_object('latestMintUnit',(SELECT unit FROM mint)) ELSE '{}'::jsonb END
-FROM media WHERE chain='cardano' AND policy_id=$1`, policy)
+FROM media WHERE chain='cardano' AND policy_id=$1`, policy, markIncomplete)
 	return err
 }
 

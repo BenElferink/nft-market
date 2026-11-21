@@ -3,6 +3,7 @@ package indexer
 import (
 	"context"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/benelferink/nft-market/backend/internal/store"
@@ -37,7 +38,7 @@ func TestDatumMetadataDefersCollectionRefresh(t *testing.T) {
 		t.Fatal(pending)
 	}
 	// Sentinel: only an aggregation overwrites it.
-	if _, err = e.DB.Pool.Exec(ctx, `UPDATE collections SET on_chain_asset_count=999 WHERE policy_id=$1`, p); err != nil {
+	if _, err = e.DB.Pool.Exec(ctx, `UPDATE collections SET on_chain_asset_count=999,assets_complete=true,body=body||'{"assetsComplete":true}'::jsonb WHERE policy_id=$1`, p); err != nil {
 		t.Fatal(err)
 	}
 	if pages := drainMetadataDatumFixtures(t, e); pages == 0 {
@@ -49,6 +50,16 @@ func TestDatumMetadataDefersCollectionRefresh(t *testing.T) {
 	}
 	if pending := pendingCollectionRefreshes(t, e); pending[p] != 1 {
 		t.Fatal("metadata repair did not queue a collection refresh", pending)
+	}
+	// Artwork is exact in the same commit as the page, and completeness is untouched.
+	var logo, banner, latest string
+	var complete bool
+	var bodyComplete string
+	if err = e.DB.Pool.QueryRow(ctx, `SELECT logo,banner,COALESCE(body->>'latestMintImage',''),assets_complete,body->>'assetsComplete' FROM collections WHERE policy_id=$1`, p).Scan(&logo, &banner, &latest, &complete, &bodyComplete); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasSuffix(logo, "/ipfs/recovered") || banner != logo || latest != logo || !complete || bodyComplete != "true" {
+		t.Fatal("artwork not exact in the metadata commit", logo, banner, latest, complete, bodyComplete)
 	}
 	var stale int64
 	if err = e.DB.Pool.QueryRow(ctx, `SELECT on_chain_asset_count FROM collections WHERE policy_id=$1`, p).Scan(&stale); err != nil || stale != 999 {

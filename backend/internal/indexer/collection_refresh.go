@@ -3,8 +3,11 @@ package indexer
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"sort"
+	"time"
 
+	"github.com/benelferink/nft-market/backend/internal/cardano"
 	"github.com/benelferink/nft-market/backend/internal/queue"
 	"github.com/benelferink/nft-market/backend/internal/store"
 	"github.com/jackc/pgx/v5"
@@ -24,7 +27,8 @@ var errInvalidCollectionRefresh = errors.New("invalid collection refresh work")
 // changed the policy's assets. The caller holds the collection row lock, and the
 // enqueue shares its transaction, so the request is durable exactly when the
 // asset changes are. Logo, banner and latestMintUnit are kept current
-// synchronously by store.RefreshLockedCollectionMedia, never by this job alone.
+// synchronously by store.RefreshLockedCollectionMedia on every path that calls this,
+// never by the job alone.
 //
 // Setting syncCollectionRefresh (tests only) aggregates inline instead.
 func (e *Engine) scheduleCollectionRefresh(ctx context.Context, tx pgx.Tx, policy string) error {
@@ -47,18 +51,29 @@ func (e *Engine) scheduleCollectionRefresh(ctx context.Context, tx pgx.Tx, polic
 // row and one collection row, and discover takes collection rows in sorted order
 // after the advisory lock, so no lock cycle can form.
 func (e *Engine) refreshCollectionJob(ctx context.Context, j *queue.Job, w Work) error {
-	if len(w.Policy) != 56 {
+	if !cardano.Policy.MatchString(w.Policy) {
 		return errInvalidCollectionRefresh
 	}
-	return e.Queue.Commit(ctx, j, func(tx pgx.Tx) error {
+	var delayMS, aggregateMS int64
+	err := e.Queue.Commit(ctx, j, func(tx pgx.Tx) error {
+		if err := tx.QueryRow(ctx, `SELECT (EXTRACT(EPOCH FROM clock_timestamp()-created_at)*1000)::bigint FROM indexer_jobs WHERE id=$1::uuid`, j.ID).Scan(&delayMS); err != nil {
+			return err
+		}
 		if err := store.EnsureCollection(ctx, tx, w.Policy); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, `SELECT policy_id FROM collections WHERE chain='cardano' AND policy_id=$1 FOR UPDATE`, w.Policy); err != nil {
 			return err
 		}
-		return store.RefreshLockedCollection(ctx, tx, w.Policy)
+		start := time.Now()
+		err := store.RefreshLockedCollection(ctx, tx, w.Policy)
+		aggregateMS = time.Since(start).Milliseconds()
+		return err
 	})
+	if err == nil {
+		slog.Info("collection refresh", "policy", w.Policy, "delay_ms", delayMS, "aggregate_ms", aggregateMS)
+	}
+	return err
 }
 
 func sortedPolicies(policies map[string]*policyMediaState) []string {

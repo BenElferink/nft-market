@@ -27,7 +27,8 @@ func (tx *historyCollectionCountingTx) Exec(ctx context.Context, sql string, arg
 		tx.aggregations++
 		tx.policies = append(tx.policies, args[0].(string))
 	}
-	if strings.Contains(sql, "assets_complete=false") {
+	// The artwork statement clears assets_complete only when asked to (last argument).
+	if strings.Contains(sql, "assets_complete=false") || strings.Contains(sql, "assets_complete=CASE WHEN $2") && len(args) == 2 && args[1] == true {
 		tx.invalidations++
 	}
 	return tx.Tx.Exec(ctx, sql, args...)
