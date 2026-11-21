@@ -160,6 +160,42 @@ func (db *DB) LatestMintUnit(ctx context.Context, policy string) (string, error)
 	return unit, nil
 }
 
+// collectionLatestMint returns the latest mint of a collection without scanning
+// its assets when the stored row already answers it. RefreshLockedCollection and
+// RefreshLockedCollectionMedia store latestMintImage and latestMintUnit with the
+// same row and order as LatestMintUnit, so the stored unit is always the live one.
+// When that row is an ordinary NFT it is also the newest NFT with an image, so the
+// stored image equals LatestMint. When the newest imaged row is not an NFT
+// (editions, fungibles) the stored image can differ from LatestMint, which only
+// considers NFTs: that case, and a row refreshed before the values were stored,
+// keep the scans. A stored empty image means no imaged row exists, so LatestMint
+// is empty too.
+func (db *DB) collectionLatestMint(ctx context.Context, policy string, collection Document) (string, string, error) {
+	if collection != nil {
+		if image, ok := collection["latestMintImage"].(string); ok {
+			if unit := String(collection, "latestMintUnit"); unit != "" || image == "" {
+				return image, unit, nil
+			}
+		}
+	}
+	image, err := db.LatestMint(ctx, policy)
+	if err != nil {
+		return "", "", err
+	}
+	unit, err := db.LatestMintUnit(ctx, policy)
+	return image, unit, err
+}
+
+// StoredLatestMint is collectionLatestMint for callers that have not loaded
+// the collection row.
+func (db *DB) StoredLatestMint(ctx context.Context, policy string) (string, string, error) {
+	collection, err := db.Collection(ctx, policy)
+	if err != nil {
+		return "", "", err
+	}
+	return db.collectionLatestMint(ctx, policy, collection)
+}
+
 // setLatestMint records the latest mint on a collection and its desk response.
 // The unit key is omitted, never stale, when there is no mint.
 func setLatestMint(collection Document, image, unit string) {
@@ -330,11 +366,7 @@ func (db *DB) Desk(ctx context.Context, policy string, limit, offset int) (Docum
 		more = true
 		offers = offers[:limit]
 	}
-	image, e := db.LatestMint(ctx, policy)
-	if e != nil {
-		return nil, e
-	}
-	unit, e := db.LatestMintUnit(ctx, policy)
+	image, unit, e := db.collectionLatestMint(ctx, policy, collection)
 	if e != nil {
 		return nil, e
 	}

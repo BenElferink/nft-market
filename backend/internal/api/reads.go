@@ -150,11 +150,7 @@ func (s *Server) mintImage(r *http.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	image, err := s.DB.LatestMint(r.Context(), p)
-	if err != nil {
-		return nil, err
-	}
-	unit, err := s.DB.LatestMintUnit(r.Context(), p)
+	image, unit, err := s.DB.StoredLatestMint(r.Context(), p)
 	if err != nil {
 		return nil, err
 	}
