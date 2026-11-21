@@ -418,8 +418,6 @@ func TestAssetFilesVerdictFromIndexerOutput(t *testing.T) {
 	}
 }
 
-// File sub-paths are client-chosen: 403s there never count, and neither files
-// 403s nor 503s can open the image breaker.
 // Sixteen file transfers holding their upstream slots must not starve images.
 func TestAssetFileStreamsDoNotStarveImages(t *testing.T) {
 	release := make(chan struct{})
@@ -457,6 +455,8 @@ func TestAssetFileStreamsDoNotStarveImages(t *testing.T) {
 	}
 }
 
+// File sub-paths are client-chosen: 403s there never count, and neither files
+// 403s nor 503s can open the image breaker.
 func TestAssetFileFailuresNeverOpenTheImageBreaker(t *testing.T) {
 	for _, status := range []int{403, 503} {
 		h := filesHarness([]int16{0}, func(r *http.Request) (*http.Response, error) {
