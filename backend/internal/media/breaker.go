@@ -30,6 +30,11 @@ type breakerBucket struct {
 // injectable for tests.
 type breaker struct {
 	now func() time.Time
+	// route labels a breaker that guards one route of an upstream apart from
+	// the rest ("files"); it adds route=<label> to log lines. A files breaker
+	// does not count 403: sub-paths are client-chosen, so a 403 there says
+	// nothing about our key.
+	route string
 
 	mu        sync.Mutex
 	buckets   [breakerWindow]breakerBucket
@@ -55,7 +60,7 @@ func (b *breaker) allow(name string) bool {
 	}
 	b.openUntil = time.Time{}
 	b.buckets = [breakerWindow]breakerBucket{}
-	slog.Warn("media upstream breaker closed", "upstream", name, "state", "closed")
+	slog.Warn("media upstream breaker closed", b.attrs(name, "state", "closed")...)
 	return true
 }
 
@@ -90,8 +95,17 @@ func (b *breaker) record(name string, counted bool) string {
 	}
 	b.openUntil = now.Add(breakerOpenFor)
 	b.buckets = [breakerWindow]breakerBucket{}
-	slog.Warn("media upstream breaker opened", "upstream", name, "state", "open")
+	slog.Warn("media upstream breaker opened", b.attrs(name, "state", "open")...)
 	return "open"
+}
+
+// attrs builds a log attribute list: the upstream, the route label when set, then kv.
+func (b *breaker) attrs(name string, kv ...any) []any {
+	out := []any{"upstream", name}
+	if b.route != "" {
+		out = append(out, "route", b.route)
+	}
+	return append(out, kv...)
 }
 
 func (b *breaker) state() string {
@@ -140,10 +154,13 @@ func (b *breaker) observe(name string, res upstreamResult, err error, cancelled 
 	case err == nil || err == errUpstreamNotFound:
 		b.record(name, false)
 	case cancelled:
-		slog.Info("media upstream failure", "upstream", name, "class", "cancel", "state", b.state(), "kind", res.upstreamFailureKind, "status", res.upstreamStatus)
+		slog.Info("media upstream failure", b.attrs(name, "class", "cancel", "state", b.state(), "kind", res.upstreamFailureKind, "status", res.upstreamStatus)...)
 	default:
 		class, counted := failureClass(name, res.upstreamFailureKind, res.upstreamStatus)
+		if class == "403" && b.route == "files" {
+			counted = false
+		}
 		state := b.record(name, counted)
-		slog.Warn("media upstream failure", "upstream", name, "class", class, "state", state, "kind", res.upstreamFailureKind, "status", res.upstreamStatus)
+		slog.Warn("media upstream failure", b.attrs(name, "class", class, "state", state, "kind", res.upstreamFailureKind, "status", res.upstreamStatus)...)
 	}
 }

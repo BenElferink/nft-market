@@ -31,7 +31,7 @@ func fileUpstream(contentType, body string) func(*http.Request) (*http.Response,
 }
 
 // filesHarness serves index as the unit's files[k] to nftcdn index mapping.
-func filesHarness(index []int, upstream func(*http.Request) (*http.Response, error)) *assetHarness {
+func filesHarness(index []int16, upstream func(*http.Request) (*http.Response, error)) *assetHarness {
 	h := newAssetHarness("preprod", store.AssetImage{Listed: true}, upstream)
 	h.server.AssetFilesGate = func(context.Context, string) (store.AssetImage, error) {
 		h.lookups.Add(1)
@@ -46,16 +46,16 @@ func TestAssetFileIndexMapping(t *testing.T) {
 	metadata := `{"files":[{"src":"ipfs://QmB/index.html","mediaType":"text/html"},"ipfs://QmA/a.png",{"src":["ipfs://QmC/","c.mp3"],"mediaType":"audio/mpeg"}]}`
 	for name, test := range map[string]struct {
 		files, metadata string
-		want            []int
+		want            []int16
 	}{
 		// The indexer synthesizes files[0] from the image and dedups by src, so
 		// positions differ from the on-chain array.
-		"synthesized image first":                {fmt.Sprintf(`[{"src":%q},{"src":%q},{"src":%q}]`, a, b, c), metadata, []int{1, 0, 2}},
-		"synthesized image absent from metadata": {fmt.Sprintf(`[{"src":"https://gateway.pinata.cloud/ipfs/QmZ/z.png"},{"src":%q}]`, b), metadata, []int{-1, 0}},
-		"metadata files not an array":            {fmt.Sprintf(`[{"src":%q}]`, a), `{"files":{"src":"ipfs://QmA/a.png"}}`, []int{-1}},
-		"no metadata":                            {fmt.Sprintf(`[{"src":%q}]`, a), `{}`, []int{-1}},
-		"first of duplicate sources":             {fmt.Sprintf(`[{"src":%q}]`, a), `{"files":["ipfs://QmA/a.png","ipfs://QmA/a.png"]}`, []int{0}},
-		"empty src":                              {`[{"mime":"x"}]`, metadata, []int{-1}},
+		"synthesized image first":                {fmt.Sprintf(`[{"src":%q},{"src":%q},{"src":%q}]`, a, b, c), metadata, []int16{1, 0, 2}},
+		"synthesized image absent from metadata": {fmt.Sprintf(`[{"src":"https://gateway.pinata.cloud/ipfs/QmZ/z.png"},{"src":%q}]`, b), metadata, []int16{-1, 0}},
+		"metadata files not an array":            {fmt.Sprintf(`[{"src":%q}]`, a), `{"files":{"src":"ipfs://QmA/a.png"}}`, []int16{-1}},
+		"no metadata":                            {fmt.Sprintf(`[{"src":%q}]`, a), `{}`, []int16{-1}},
+		"first of duplicate sources":             {fmt.Sprintf(`[{"src":%q}]`, a), `{"files":["ipfs://QmA/a.png","ipfs://QmA/a.png"]}`, []int16{0}},
+		"empty src":                              {`[{"mime":"x"}]`, metadata, []int16{-1}},
 		"invalid json":                           {`nope`, metadata, nil},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -68,7 +68,7 @@ func TestAssetFileIndexMapping(t *testing.T) {
 }
 
 func TestAssetFileHTMLHeadersAndSigning(t *testing.T) {
-	h := filesHarness([]int{-1, 3, 7}, fileUpstream("text/html; charset=utf-8", "<html></html>"))
+	h := filesHarness([]int16{-1, 3, 7}, fileUpstream("text/html; charset=utf-8", "<html></html>"))
 	for _, tail := range []string{"1/", "2/inner/page.html"} {
 		w := h.get(filesBase+tail, nil)
 		if w.Code != 200 || w.Body.String() != "<html></html>" {
@@ -103,13 +103,13 @@ func TestAssetFileHTMLHeadersAndSigning(t *testing.T) {
 }
 
 func TestAssetFileNonHTMLKeepsNoReferrerAndNoSniff(t *testing.T) {
-	h := filesHarness([]int{0}, fileUpstream("application/javascript", "1+1"))
+	h := filesHarness([]int16{0}, fileUpstream("application/javascript", "1+1"))
 	w := h.get(filesBase+"0/app.js", nil)
 	if w.Code != 200 || w.Header().Get("Referrer-Policy") != "no-referrer" || w.Header().Get("Access-Control-Allow-Origin") != "null" {
 		t.Fatalf("%d %v", w.Code, w.Header())
 	}
 	for _, bad := range []string{"application/x-msdownload", "application/zip", "text/x-evil"} {
-		h := filesHarness([]int{0}, fileUpstream(bad, "x"))
+		h := filesHarness([]int16{0}, fileUpstream(bad, "x"))
 		if w := h.get(filesBase+"0", nil); w.Code != 502 || w.Header().Get("Cache-Control") != "no-store" {
 			t.Errorf("%s served: %d", bad, w.Code)
 		}
@@ -117,7 +117,7 @@ func TestAssetFileNonHTMLKeepsNoReferrerAndNoSniff(t *testing.T) {
 }
 
 func TestAssetFileCORSOnlyOnFilesPaths(t *testing.T) {
-	h := filesHarness([]int{0}, fileUpstream("audio/mpeg", "mp3"))
+	h := filesHarness([]int16{0}, fileUpstream("audio/mpeg", "mp3"))
 	h.server.AssetGate = func(context.Context, string) (store.AssetImage, error) { return store.AssetImage{Listed: true}, nil }
 	h.server.AssetMedia.Transport = assetTransport(func(r *http.Request) (*http.Response, error) {
 		if strings.Contains(r.URL.Path, "/files/") {
@@ -157,7 +157,7 @@ func TestAssetFileCORSOnlyOnFilesPaths(t *testing.T) {
 
 func TestAssetFileRangeIsPassedThrough(t *testing.T) {
 	var seen string
-	h := filesHarness([]int{0}, func(r *http.Request) (*http.Response, error) {
+	h := filesHarness([]int16{0}, func(r *http.Request) (*http.Response, error) {
 		seen = r.Header.Get("Range")
 		return &http.Response{StatusCode: 206, ContentLength: 4, Body: io.NopCloser(strings.NewReader("data")), Header: http.Header{
 			"Content-Type": {"video/mp4"}, "Content-Range": {"bytes 10-13/100"}, "Accept-Ranges": {"bytes"},
@@ -178,7 +178,7 @@ func TestAssetFileRangeIsPassedThrough(t *testing.T) {
 }
 
 func TestAssetFileHotlinkGuardIsNotStrict(t *testing.T) {
-	h := filesHarness([]int{0}, fileUpstream("text/html", "<html></html>"))
+	h := filesHarness([]int16{0}, fileUpstream("text/html", "<html></html>"))
 	h.server.AssetMedia.Transport = assetTransport(func(r *http.Request) (*http.Response, error) {
 		if strings.Contains(r.URL.Path, "/files/") {
 			return fileUpstream("text/html", "<html></html>")(r)
@@ -222,7 +222,7 @@ func TestAssetFileHotlinkGuardIsNotStrict(t *testing.T) {
 }
 
 func TestAssetFileRejectsBeforeUpstream(t *testing.T) {
-	h := filesHarness([]int{0, -1}, fileUpstream("text/html", "x"))
+	h := filesHarness([]int16{0, -1}, fileUpstream("text/html", "x"))
 	long := strings.Repeat("a", 1100)
 	for name, path := range map[string]string{
 		"encoded dot dot":       filesBase + "0/%2e%2e/secret",
@@ -267,7 +267,7 @@ func TestAssetFileRejectsBeforeUpstream(t *testing.T) {
 }
 
 func TestAssetFileAcceptsSafePaths(t *testing.T) {
-	h := filesHarness([]int{4}, fileUpstream("image/png", "png"))
+	h := filesHarness([]int16{4}, fileUpstream("image/png", "png"))
 	for path, want := range map[string]string{
 		"0":                         "/files/4",
 		"0/":                        "/files/4/",
@@ -288,7 +288,7 @@ func TestAssetFileAcceptsSafePaths(t *testing.T) {
 }
 
 func TestAssetFileCatalogueAndFeatureGates(t *testing.T) {
-	h := filesHarness([]int{0}, fileUpstream("text/html", "x"))
+	h := filesHarness([]int16{0}, fileUpstream("text/html", "x"))
 	h.server.AssetFilesGate = func(context.Context, string) (store.AssetImage, error) {
 		h.lookups.Add(1)
 		return store.AssetImage{}, nil
@@ -301,17 +301,17 @@ func TestAssetFileCatalogueAndFeatureGates(t *testing.T) {
 		t.Errorf("negative verdict not cached: %d lookups", h.lookups.Load())
 	}
 	// The files verdict has its own cache: an image verdict never answers for it.
-	h2 := filesHarness([]int{0}, fileUpstream("text/html", "x"))
+	h2 := filesHarness([]int16{0}, fileUpstream("text/html", "x"))
 	h2.get("/ipfs/asset/"+assetTestUnit+"/thumb256", nil)
 	if w := h2.get(filesBase+"0/", nil); w.Code != 200 {
 		t.Errorf("files lookup answered from the image cache: %d", w.Code)
 	}
-	off := filesHarness([]int{0}, fileUpstream("text/html", "x"))
+	off := filesHarness([]int16{0}, fileUpstream("text/html", "x"))
 	off.server.NFTCDN = nil
 	if w := off.get(filesBase+"0/", nil); w.Code != 503 || w.Header().Get("Cache-Control") != "no-store" {
 		t.Errorf("feature off: %d", w.Code)
 	}
-	failing := filesHarness([]int{0}, fileUpstream("text/html", "x"))
+	failing := filesHarness([]int16{0}, fileUpstream("text/html", "x"))
 	failing.server.AssetFilesGate = func(context.Context, string) (store.AssetImage, error) {
 		return store.AssetImage{}, context.DeadlineExceeded
 	}
@@ -327,7 +327,7 @@ func TestAssetFileCatalogueAndFeatureGates(t *testing.T) {
 		}
 	}
 	// HEAD works and carries no body.
-	h3 := filesHarness([]int{0}, fileUpstream("text/html", "<html>"))
+	h3 := filesHarness([]int16{0}, fileUpstream("text/html", "<html>"))
 	req := httptest.NewRequest("HEAD", "https://api.aggro.pro"+filesBase+"0/", nil)
 	w := httptest.NewRecorder()
 	h3.server.Handler().ServeHTTP(w, req)
@@ -343,7 +343,7 @@ func TestAssetFileNoLeakAndBreakerLabel(t *testing.T) {
 	slog.SetDefault(slog.New(slog.NewTextHandler(writerFunc(func(p []byte) (int, error) { mu.Lock(); defer mu.Unlock(); return logs.Write(p) }), &slog.HandlerOptions{Level: slog.LevelDebug})))
 	t.Cleanup(func() { slog.SetDefault(previous) })
 	// Successes and failures: no response and no log line names the signed URL.
-	ok := filesHarness([]int{0}, fileUpstream("text/html", "<html></html>"))
+	ok := filesHarness([]int16{0}, fileUpstream("text/html", "<html></html>"))
 	w := ok.get(filesBase+"0/", nil)
 	blob := w.Body.String()
 	for key, values := range w.Header() {
@@ -351,7 +351,10 @@ func TestAssetFileNoLeakAndBreakerLabel(t *testing.T) {
 	}
 	assertNoLeak(t, "success response", blob)
 
-	bad := filesHarness([]int{0}, func(r *http.Request) (*http.Response, error) {
+	bad := filesHarness([]int16{0}, func(r *http.Request) (*http.Response, error) {
+		if !strings.Contains(r.URL.Path, "/files/") {
+			return assetPNG(200, "pixels"), nil
+		}
 		return &http.Response{StatusCode: 503, Body: io.NopCloser(strings.NewReader(r.URL.String())), Header: http.Header{"Content-Type": {"text/plain"}}}, nil
 	})
 	for i := 0; i < 30; i++ {
@@ -361,20 +364,21 @@ func TestAssetFileNoLeakAndBreakerLabel(t *testing.T) {
 		}
 		assertNoLeak(t, "failure response", w.Body.String())
 	}
-	// The files route shares the asset breaker: once open, it also short-circuits images.
+	// The files route has its own breaker: once open it short-circuits files only,
+	// and the image route keeps serving.
 	calls := bad.calls.Load()
 	if w := bad.get(filesBase+"0/", nil); w.Code != 503 || w.Header().Get("Cache-Control") != "no-store" || bad.calls.Load() != calls {
 		t.Fatalf("breaker did not open for files: %d calls %d->%d", w.Code, calls, bad.calls.Load())
 	}
 	bad.server.AssetGate = func(context.Context, string) (store.AssetImage, error) { return store.AssetImage{Listed: true}, nil }
-	if w := bad.get("/ipfs/asset/"+assetTestUnit+"/thumb256", nil); w.Code != 503 || bad.calls.Load() != calls {
-		t.Errorf("image route not behind the same breaker: %d", w.Code)
+	if w := bad.get("/ipfs/asset/"+assetTestUnit+"/thumb256", nil); w.Code != 200 || w.Body.String() != "pixels" {
+		t.Errorf("file failures blacked out the image route: %d", w.Code)
 	}
 	mu.Lock()
 	captured := logs.String()
 	mu.Unlock()
 	assertNoLeak(t, "log", captured)
-	for _, want := range []string{`msg="media upstream failure"`, "upstream=asset", `msg="media upstream breaker opened"`} {
+	for _, want := range []string{`msg="media upstream failure"`, "upstream=asset", "route=files", `msg="media upstream breaker opened"`} {
 		if !strings.Contains(captured, want) {
 			t.Errorf("log missing %s:\n%s", want, captured)
 		}
@@ -410,5 +414,44 @@ func TestAssetFilesVerdictFromIndexerOutput(t *testing.T) {
 	}
 	if got, err := s.assetFilesVerdict(context.Background(), strings.Repeat("e", 56)+"ff"); err != nil || got.Listed {
 		t.Fatalf("uncatalogued: %+v err=%v", got, err)
+	}
+}
+
+// File sub-paths are client-chosen: 403s there never count, and neither files
+// 403s nor 503s can open the image breaker.
+func TestAssetFileFailuresNeverOpenTheImageBreaker(t *testing.T) {
+	for _, status := range []int{403, 503} {
+		h := filesHarness([]int16{0}, func(r *http.Request) (*http.Response, error) {
+			if !strings.Contains(r.URL.Path, "/files/") {
+				return assetPNG(200, "pixels"), nil
+			}
+			return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader("x")), Header: http.Header{"Content-Type": {"text/plain"}}}, nil
+		})
+		h.server.AssetGate = func(context.Context, string) (store.AssetImage, error) { return store.AssetImage{Listed: true}, nil }
+		for i := 0; i < 40; i++ {
+			h.get(filesBase+"0/", nil)
+		}
+		if w := h.get("/ipfs/asset/"+assetTestUnit+"/thumb256", nil); w.Code != 200 {
+			t.Errorf("status %d: image route not serving after file failures: %d", status, w.Code)
+		}
+		w := h.get(filesBase+"0/", nil)
+		if status == 403 && w.Code != 502 {
+			t.Errorf("files 403 counted by the files breaker: %d", w.Code)
+		}
+		if status == 503 && w.Code != 503 {
+			t.Errorf("files 503 did not open the files breaker: %d", w.Code)
+		}
+	}
+}
+
+func TestSameHostRefererDoesNotUnlockStrictImages(t *testing.T) {
+	h := filesHarness([]int16{0}, fileUpstream("image/webp", "pixels"))
+	h.server.AssetGate = func(context.Context, string) (store.AssetImage, error) { return store.AssetImage{Listed: true}, nil }
+	headers := map[string]string{"Sec-Fetch-Site": "cross-site", "Sec-Fetch-Dest": "image", "Sec-Fetch-Mode": "no-cors", "Referer": "https://api.aggro.pro/"}
+	if w := h.get("/ipfs/asset/"+assetTestUnit+"/thumb256", headers); w.Code != 403 {
+		t.Errorf("image with same-host referer: %d", w.Code)
+	}
+	if w := h.get(filesBase+"0", headers); w.Code != 200 {
+		t.Errorf("files with same-host referer: %d", w.Code)
 	}
 }

@@ -285,10 +285,11 @@ describe("NftMedia asset route", () => {
     const file = { unit, index: 3 };
     const base = `https://api.aggro.pro/ipfs/asset/${unit}/files/3`;
 
-    it("serves HTML through the directory URL, still sandboxed without referrer", () => {
-      const { container } = render(<NftMedia seed="u" name="Page" image="https://gateway.pinata.cloud/ipfs/Qm/index.html" mime="text/html" file={file} controls />);
+    it("keeps HTML on the legacy path, still sandboxed without referrer", () => {
+      const image = "https://gateway.pinata.cloud/ipfs/Qm/index.html";
+      const { container } = render(<NftMedia seed="u" name="Page" image={image} mime="text/html" file={file} controls />);
       const frame = container.querySelector("iframe");
-      expect(frame).toHaveAttribute("src", `${base}/`);
+      expect(frame).toHaveAttribute("src", image);
       expect(frame).toHaveAttribute("sandbox", "allow-scripts");
       expect(frame).toHaveAttribute("referrerPolicy", "no-referrer");
     });
@@ -324,11 +325,32 @@ describe("NftMedia asset route", () => {
       expect(container.textContent).toMatch(/html/i);
     });
 
-    it("keeps the poster fallback after a playback error", () => {
-      const { container, getByRole } = render(<NftMedia seed="u" name="Clip" image="https://gateway.pinata.cloud/ipfs/Qm/a.mp4" mime="video/mp4" file={file} controls />);
+    it("switches once to the legacy source on the first files-route error, then shows unavailable", () => {
+      const legacy = "https://gateway.pinata.cloud/ipfs/Qm/a.mp4";
+      const { container, getByRole } = render(<NftMedia seed="u" name="Clip" image={legacy} mime="video/mp4" file={file} controls />);
+      expect(container.querySelector("video")).toHaveAttribute("src", base);
+      fireEvent.error(container.querySelector("video")!);
+      expect(container.querySelector("video")).toHaveAttribute("src", legacy);
+      expect(container.querySelector("[role=status]")).toBeNull();
       fireEvent.error(container.querySelector("video")!);
       expect(getByRole("status", { name: "Clip unavailable" })).toBeInTheDocument();
-      expect(getByRole("button", { name: "Retry media" })).toBeInTheDocument();
+      fireEvent.click(getByRole("button", { name: "Retry media" }));
+      expect(container.querySelector("video")).toHaveAttribute("src", legacy);
+    });
+
+    it("falls back the same way for audio", () => {
+      const legacy = "https://gateway.pinata.cloud/ipfs/Qm/a.mp3";
+      const { container, getByRole } = render(<NftMedia seed="u" name="Tone" image={legacy} mime="audio/mpeg" file={file} controls />);
+      fireEvent.error(container.querySelector("audio")!);
+      expect(container.querySelector("audio")).toHaveAttribute("src", legacy);
+      fireEvent.error(container.querySelector("audio")!);
+      expect(getByRole("status", { name: "Tone unavailable" })).toBeInTheDocument();
+    });
+
+    it("shows unavailable on the first error when there is no files-route source", () => {
+      const { container, getByRole } = render(<NftMedia seed="u" name="Clip" image="/clip.webm" mime="video/webm" controls />);
+      fireEvent.error(container.querySelector("video")!);
+      expect(getByRole("status", { name: "Clip unavailable" })).toBeInTheDocument();
     });
   });
 });

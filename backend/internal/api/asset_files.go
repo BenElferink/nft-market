@@ -70,7 +70,7 @@ func (s *Server) assetFile(proxy *media.AssetProxy) http.HandlerFunc {
 			mediaStatus(w, r, 404)
 			return
 		}
-		upstream, ok := s.NFTCDN.FileURL(unit, verdict.FileIndex[k], path)
+		upstream, ok := s.NFTCDN.FileURL(unit, int(verdict.FileIndex[k]), path)
 		if !ok {
 			mediaStatus(w, r, 404)
 			return
@@ -104,7 +104,7 @@ func (s *Server) assetFilesVerdict(ctx context.Context, unit string) (store.Asse
 // differ from the on-chain array; matching by src recovers the on-chain index
 // nftcdn addresses. An entry with no match (for example a synthesized image
 // that is not in the metadata files array) maps to -1 and is a 404.
-func assetFileIndex(filesJSON, metadataJSON []byte) []int {
+func assetFileIndex(filesJSON, metadataJSON []byte) []int16 {
 	var files []struct {
 		Src string `json:"src"`
 	}
@@ -116,7 +116,7 @@ func assetFileIndex(filesJSON, metadataJSON []byte) []int {
 	if len(files) > maxAssetFiles {
 		files = files[:maxAssetFiles]
 	}
-	out := make([]int, len(files))
+	out := make([]int16, len(files))
 	for k, f := range files {
 		out[k] = -1
 		if f.Src == "" {
@@ -127,7 +127,7 @@ func assetFileIndex(filesJSON, metadataJSON []byte) []int {
 				break
 			}
 			if src == f.Src {
-				out[k] = i
+				out[k] = int16(i)
 				break
 			}
 		}

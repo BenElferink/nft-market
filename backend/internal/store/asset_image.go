@@ -13,7 +13,7 @@ type AssetImage struct {
 	GIF    bool // declared or named as an animated GIF
 	// FileIndex maps a catalogue files[k] to nftcdn's metadata files index, or
 	// -1 when it has none. Set only by the files route's lookup.
-	FileIndex []int
+	FileIndex []int16
 }
 
 // AssetFilesRaw is the catalogue's display files list and raw metadata files

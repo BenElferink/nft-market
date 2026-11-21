@@ -4,6 +4,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -43,6 +44,10 @@ type AssetProxy struct {
 	HeaderTimeout time.Duration
 	admission
 	breaker breaker
+	// filesBreaker guards ServeFile apart from the image breaker: file
+	// sub-paths are client-chosen, so their failures must never black out images.
+	filesBreaker breaker
+	filesOnce    sync.Once
 }
 
 // Serve answers one GET or HEAD image request from upstreamURL.
@@ -62,9 +67,10 @@ func (p *AssetProxy) ServeFile(w http.ResponseWriter, r *http.Request, upstreamU
 }
 
 func (p *AssetProxy) serve(w http.ResponseWriter, r *http.Request, upstreamURL string, file bool) {
-	csp, allow := assetCSP, allowedAssetMIME
+	csp, allow, brk := assetCSP, allowedAssetMIME, &p.breaker
 	if file {
-		csp, allow = ipfsSandbox, allowedIPFSMIME
+		csp, allow, brk = ipfsSandbox, allowedIPFSMIME, &p.filesBreaker
+		p.filesOnce.Do(func() { p.filesBreaker.route = "files" })
 	}
 	w.Header().Set("Content-Security-Policy", csp)
 	w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -101,7 +107,7 @@ func (p *AssetProxy) serve(w http.ResponseWriter, r *http.Request, upstreamURL s
 		ifNoneMatch:         revalidate,
 		distinguishNotFound: true,
 		name:                "asset",
-		breaker:             &p.breaker,
+		breaker:             brk,
 	})
 	if err != nil {
 		if err == errUpstreamNotFound {

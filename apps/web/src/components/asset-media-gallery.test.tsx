@@ -72,10 +72,24 @@ describe("AssetMediaGallery files route", () => {
   });
 
   it("addresses a file by its position in the catalogue files list, not the display order", () => {
-    // The catalogue lists the synthesized image first, so the page is files[1].
+    // The catalogue lists the synthesized image first, so the audio is files[1].
+    const { container } = render(<AssetMediaGallery listing={files([{ src: `${gateway}/a.mp3`, mime: "audio/mpeg" }])} />);
+    fireEvent.click(screen.getAllByTestId("asset-media-thumb")[1]!);
+    expect(container.querySelector('[data-testid="asset-media"] audio')).toHaveAttribute("src", `https://api.aggro.pro/ipfs/asset/${listing.asset.unit}/files/1`);
+  });
+
+  it("keeps HTML on the legacy iframe path", () => {
     const { container } = render(<AssetMediaGallery listing={files([{ src: `${gateway}/index.html`, mime: "text/html" }])} />);
     fireEvent.click(screen.getAllByTestId("asset-media-thumb")[1]!);
-    expect(container.querySelector("iframe")).toHaveAttribute("src", `https://api.aggro.pro/ipfs/asset/${listing.asset.unit}/files/1/`);
+    expect(container.querySelector("iframe")?.getAttribute("src")).toContain(`/ipfs/${cid}/index.html`);
+    expect(container.querySelector("iframe")?.getAttribute("src")).not.toContain("/files/");
+  });
+
+  it("skips the files route when the media is the synthesized image field", () => {
+    const video = `${gateway}/v.mp4`;
+    const { container } = render(<AssetMediaGallery listing={{ ...listing, image: video, files: [{ src: video, mime: "video/mp4" }] }} />);
+    expect(container.querySelector('[data-testid="asset-media"] video')?.getAttribute("src")).toContain(`/ipfs/${cid}/v.mp4`);
+    expect(container.querySelector('[data-testid="asset-media"] video')?.getAttribute("src")).not.toContain("/files/");
   });
 
   it("serves audio and video by the bare file URL", () => {

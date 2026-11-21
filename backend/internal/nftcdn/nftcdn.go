@@ -159,7 +159,8 @@ const maxFilePath = 1024
 // ValidFilePath validates the escaped remainder after /files/{k}: empty, "/", or
 // "/seg/seg[/]". Segments are non-empty, use only URL-safe characters (so the
 // signed string is exactly what nftcdn receives), never decode to "." or "..",
-// and never carry an encoded separator or control character at any decoding depth.
+// never carry an encoded separator or control character, and never an encoded
+// percent (%25), so no second decoder can see a different path.
 func ValidFilePath(path string) bool {
 	if path == "" {
 		return true
@@ -188,25 +189,18 @@ func ValidFilePath(path string) bool {
 				return false
 			}
 		}
-		decoded := segment
-		for depth := 0; depth < 4; depth++ {
-			if decoded == "." || decoded == ".." || !utf8.ValidString(decoded) {
-				return false
-			}
-			for _, c := range decoded {
-				if c < 32 || c == 127 || c == '/' || c == '\\' {
-					return false
-				}
-			}
-			if !strings.Contains(decoded, "%") {
-				break
-			}
-			next, err := url.PathUnescape(decoded)
-			if err != nil {
-				return false
-			}
-			decoded = next
-			if depth == 3 && strings.Contains(decoded, "%") {
+		// An encoded percent (%25) would let a second decoder see a different
+		// path, so it is refused outright; the single decode below is then the
+		// full decode.
+		if strings.Contains(segment, "%25") {
+			return false
+		}
+		decoded, err := url.PathUnescape(segment)
+		if err != nil || decoded == "." || decoded == ".." || !utf8.ValidString(decoded) {
+			return false
+		}
+		for _, c := range decoded {
+			if c < 32 || c == 127 || c == '/' || c == '\\' {
 				return false
 			}
 		}

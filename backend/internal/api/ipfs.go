@@ -84,7 +84,8 @@ func (s *Server) hotlinkBlocked(w http.ResponseWriter, r *http.Request, strict b
 		origin := u.Scheme + "://" + strings.ToLower(u.Host)
 		// A document this API served (a sandboxed NFT page sending strict-origin
 		// referrers to its own relative assets) is not a third-party hotlink.
-		if origin == assetMediaOrigin || s.Config.AllowsOrigin(origin) || strings.EqualFold(u.Host, r.Host) {
+		// Strict routes (the image variants) do not take this exception.
+		if origin == assetMediaOrigin || s.Config.AllowsOrigin(origin) || (!strict && strings.EqualFold(u.Host, r.Host)) {
 			return false
 		}
 	}

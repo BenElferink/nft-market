@@ -31,10 +31,11 @@ the asset gallery) load from the API asset route, never from a provider URL:
 layout's `sizes`; activity rows use `thumb256`; the asset detail view uses
 `large`, and Open original links to `original`. Animated GIF previews come from
 the API. The variants are used only for image media with a unit. On the asset
-detail view, HTML, audio and video files with a unit load from the files route
-(see below); owner `/media/{id}` uploads, `data:` URIs, model and other files, and
-anything without a unit keep their existing paths. Collection art derived from the
-latest mint is the one non-asset-view use of the variants (see below). Asset OG and Twitter
+detail view, audio and video files with a unit load from the files route (see
+below) unless the file is the catalogue's top-level image field; HTML stays on its
+legacy path for now. Owner `/media/{id}` uploads, `data:` URIs, model and other
+files, and anything without a unit keep their existing paths. Collection art derived
+from the latest mint is the one non-asset-view use of the variants (see below). Asset OG and Twitter
 metadata point at the absolute `thumb512` URL. Elements never set `crossorigin`
 (foreign-origin requests are rejected with 403).
 
@@ -47,10 +48,14 @@ the API admits plain `<img>` loads that carry no `Origin` header.
 
 Audio/video use one API URL (the files route when the asset has a unit, else
 `/ipfs/{CID}`), native metadata preload and explicit retry after a terminal error.
+The first error on a files-route source switches once to the legacy `/ipfs/{CID}`
+source before "Media unavailable" is shown (retry then repeats the legacy source).
 Non-image thumbnails remain stock previews with a type badge. HTML uses a
-sandboxed iframe (`sandbox="allow-scripts"`, `referrerPolicy="no-referrer"`) whose
-`src` is the files route directory URL when the asset has a unit; files and models
-expose a single API file link.
+sandboxed iframe (`sandbox="allow-scripts"`, `referrerPolicy="no-referrer"`) that
+stays on the legacy `/ipfs/{CID}` path: the files route's HTML handling exists in
+the API, but relative-asset resolution on nftcdn `/files` is unverified and a failed
+document is a bare "Not Found", so the storefront switches HTML over only after a
+mainnet check through the deployed API. Files and models expose a single API file link.
 HTML scripts/styles/fonts and relative IPFS assets can use the same bounded
 endpoint. The sandbox permits scripts but never same-origin privileges. Proxy
 responses enforce CSP and nosniff, strip cookies and provider headers, and keep
@@ -128,8 +133,11 @@ are allowed, while iframe embeds stay guarded; `/ipfs/{content}` allows a reques
 with no Referer header at all, because sandboxed IPFS HTML (opaque origin,
 `no-referrer`) loads its relative assets that way, and also its `Origin: null`
 reads, as does the asset files route; the `/ipfs/asset` image variants stay strict.
-A Referer whose host is the API's own host also passes (a files document with
-`Referrer-Policy: strict-origin` sends the API origin to its own assets). Requests without `Sec-Fetch-Site` (crawlers,
+On the non-strict routes a Referer whose host is the API's own host also passes (a
+files document with `Referrer-Policy: strict-origin` sends the API origin to its
+own assets); the strict image variants do not take that exception. Because the
+files route is not strict, an image listed in a token's `files[]` can be fetched
+through it without the strict guard. Requests without `Sec-Fetch-Site` (crawlers,
 curl, OG fetchers) and `same-origin`, `same-site` and `none` are unaffected. The
 guard stops only naive hotlinks: a third party can strip the Referer (for
 example with `Referrer-Policy: no-referrer`) and load `/ipfs` content anyway.
@@ -243,7 +251,8 @@ catalogued NFT from nftcdn's `/files/{i}/{path}` endpoint, signed server-side
 like the images. Signed URLs and the key never reach a response, header or log.
 A bare `/files/{k}` is the file itself (audio, video); `/files/{k}/` is the HTML
 directory form, whose relative links resolve under the same prefix. The storefront
-uses the directory form for the HTML iframe and the bare form for `<audio>`/`<video>`.
+currently uses only the bare form for `<audio>`/`<video>`; HTML iframes stay on the
+legacy path (see above).
 
 **Index mapping.** `{k}` is a position in the catalogue's `files` list; nftcdn's
 `{i}` is a position in the on-chain metadata `files` array. They differ, because
@@ -263,14 +272,15 @@ and shares the image gate's per-unit coalescing and one-at-a-time database looku
 **Validation.** `{k}` is 1 to 3 decimal digits without leading zeros, at most 255.
 The remaining path is at most 1,024 characters of URL-safe characters, with
 non-empty segments (one trailing slash is allowed), no segment that decodes to `.`
-or `..` at any of up to four decoding levels, and no encoded `/`, `\` or control
-character. Anything else is a 404 with no upstream request. The client query
+or `..`, and no encoded `/`, `\` or control character. Any encoded percent (`%25`)
+is refused, so no second decoder can see a different path. Anything else is a 404 with no upstream request. The client query
 string is ignored and never forwarded; the whole sub-path is part of the signed
 string.
 
 **Headers.** The proxy rules, admission pools and circuit breaker are the image
-route's (one `asset` breaker for all nftcdn traffic; failures log
-`upstream=asset`). MIME types follow `/ipfs` (images, audio, video, models, fonts,
+route's (files traffic has its own breaker, separate from the image breaker, because
+sub-paths are client-chosen: failures log `upstream=asset route=files`, a 403 is
+not counted there, and file failures can never stop image delivery). MIME types follow `/ipfs` (images, audio, video, models, fonts,
 `text/html`, `text/plain`, CSS, JavaScript, JSON, wasm, PDF, octet-stream);
 others are a 502. nftcdn's own CSP, CORS, cache and cookie headers are never
 forwarded. Every response carries the `/ipfs` sandbox CSP (`sandbox allow-scripts;
