@@ -212,7 +212,7 @@ describe("review fixes", () => {
   });
   it("labels the action list on every non-disabled card", () => {
     view();
-    expect(screen.getAllByText("Supported actions").length).toBe(screen.getAllByTestId("venue-card").length);
+    expect(screen.getAllByText(/^Supported (actions|once active)$/).length).toBe(screen.getAllByTestId("venue-card").length);
   });
 });
 
@@ -231,13 +231,27 @@ describe("fixed action matrix", () => {
   });
 });
 
+describe("activation boundary on action marks", () => {
+  it("uses success green and 'Supported actions' only for active venues", () => {
+    view(overview(okTip, [venue("wayup", { status: "active", actions: ["buy"] }), venue("flipr", { status: "pending", actions: ["buy"] })]));
+    const card = (id: string) => screen.getAllByTestId("venue-card").find(c => c.dataset.venue === id)!;
+    const mark = (id: string) => card(id).querySelector("[data-action='buy'] svg")!;
+    expect(within(card("wayup")).getByText("Supported actions")).toBeInTheDocument();
+    expect(mark("wayup")).toHaveClass("text-up");
+    expect(within(card("flipr")).getByText("Supported once active")).toBeInTheDocument();
+    expect(within(card("flipr")).queryByText("Supported actions")).not.toBeInTheDocument();
+    expect(mark("flipr")).not.toHaveClass("text-up");
+    expect(card("flipr").querySelector("[data-action='buy']")).toHaveTextContent("Supported");
+  });
+});
+
 describe("disabled venues", () => {
   const disabled = (id: ProtocolVenue["venue"]) => venue(id, { status: "disabled", actions: ["buy"], profiles: [{ id: `${id}-ask`, role: "ask", paymentHash: "1".repeat(56), actions: [] }], liquidity: liquidity(7, "1000000", 4) });
   it("shows only logo, name, badge, reason and profiles with a specific reason per venue", () => {
     view(overview(okTip, [disabled("tokhun"), disabled("crashr"), disabled("flipr")]));
     const card = (id: string) => screen.getAllByTestId("venue-card").find(c => c.dataset.venue === id)!;
     expect(within(card("tokhun")).getByTestId("venue-disabled-reason")).toHaveTextContent("Disabled for safety. Tokhun's on-chain contract doesn't verify ownership, price, payment or delivery");
-    expect(within(card("crashr")).getByTestId("venue-disabled-reason")).toHaveTextContent("Disabled until verified. Crashr hasn't published a mainnet deployment");
+    expect(within(card("crashr")).getByTestId("venue-disabled-reason")).toHaveTextContent("Disabled until verified. No verified mainnet deployment matches Crashr's audited contract source");
     expect(within(card("flipr")).getByTestId("venue-disabled-reason")).toHaveTextContent("Not supported on Aggro yet.");
     for (const id of ["tokhun", "crashr", "flipr"]) {
       const c = card(id);

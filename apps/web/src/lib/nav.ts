@@ -20,3 +20,6 @@ const byHref = (href: string) => [...NAV, ...PERSONAL_NAV].find((item) => item.h
 /** Burger menu order: Market, Collections, Activity (rendered between the two lists), Favorites, Protocol, Fee benefits. */
 export const MENU_NAV_BEFORE_ACTIVITY = HEADER_NAV;
 export const MENU_NAV_AFTER_ACTIVITY = [byHref("/favorites"), byHref("/protocol"), byHref("/discounts")] as const;
+
+/** Footer DOM order (also its visual order): Market, Collections, Favorites, Protocol, Fee benefits. */
+export const FOOTER_NAV = [...MENU_NAV_BEFORE_ACTIVITY, ...MENU_NAV_AFTER_ACTIVITY] as const;

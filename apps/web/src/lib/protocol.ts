@@ -86,9 +86,12 @@ export function aggroActions(): string[] {
 }
 
 /** Every action any venue can support, buy-side first; each card renders this same fixed list. */
-export const ALL_ACTIONS: readonly VenueAction[] = [
-  "buy", "offer", "collectionOffer", "cancelOffer", "list", "updatePrice", "unlist", "acceptOffer", "migrate",
-];
+const ACTION_DISPLAY_ORDER = {
+  buy: 0, offer: 1, collectionOffer: 2, cancelOffer: 3, list: 4, updatePrice: 5, unlist: 6, acceptOffer: 7, migrate: 8,
+} satisfies Record<VenueAction, number>; // a new VenueAction fails to compile until it is placed here
+export const ALL_ACTIONS: readonly VenueAction[] = (Object.keys(ACTION_DISPLAY_ORDER) as VenueAction[]).sort(
+  (a, b) => ACTION_DISPLAY_ORDER[a] - ACTION_DISPLAY_ORDER[b],
+);
 
 export interface VenueLogo {
   src: string;
@@ -114,7 +117,7 @@ export const VENUE_LOGO: Record<string, VenueLogo> = {
 /** Why a venue is disabled; mirrors docs/third-party-venues.md. */
 const DISABLED_REASON: Record<string, string> = {
   tokhun: "Disabled for safety. Tokhun's on-chain contract doesn't verify ownership, price, payment or delivery, so trades can't be routed through it safely.",
-  crashr: "Disabled until verified. Crashr hasn't published a mainnet deployment that matches its audited contract source.",
+  crashr: "Disabled until verified. No verified mainnet deployment matches Crashr's audited contract source.",
 };
 export function disabledReason(venue: string): string {
   return DISABLED_REASON[venue] ?? "Not supported on Aggro yet.";

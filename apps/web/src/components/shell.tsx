@@ -3,19 +3,10 @@ import Link from "next/link";
 import { SITE_BLURB } from "@aggro/types";
 import { SiteHeader } from "@/components/site-header";
 import { Wordmark, SiteActions } from "@/components/wordmark";
-import { NAV, PERSONAL_NAV } from "@/lib/nav";
+import { FOOTER_NAV } from "@/lib/nav";
 import { ChainMark, XGlyph } from "@/components/brand-marks";
 import { IconLink } from "@/components/ui/button";
 import { TradingStatus } from "@/components/trading-status";
-
-// Desktop footer keeps two rows: Market · Collections · Favorites, then Protocol · Fee benefits.
-const FOOTER_DESKTOP_ORDER: Record<string, string> = {
-  "/": "lg:order-1",
-  "/collections": "lg:order-2",
-  "/favorites": "lg:order-3",
-  "/protocol": "lg:order-4",
-  "/discounts": "lg:order-5",
-};
 
 export function Shell({ children }: { children: React.ReactNode }) {
   return (
@@ -41,12 +32,12 @@ export function Shell({ children }: { children: React.ReactNode }) {
           <p className="mt-2 max-w-sm text-xs leading-relaxed text-muted">{SITE_BLURB}</p>
           </div>
           <nav aria-label="Footer" className="grid grid-cols-2 content-start gap-x-3 text-sm text-muted lg:grid-cols-3">
-            {[...NAV, ...PERSONAL_NAV].map((item) => (
+            {FOOTER_NAV.map((item) => (
               <Link
                 key={item.href}
                 href={item.href}
                 prefetch
-                className={`nav-link inline-flex min-h-11 items-center gap-2 rounded-[var(--radius-control)] px-3 py-2 hover:text-foreground ${FOOTER_DESKTOP_ORDER[item.href] ?? ""}`}
+                className={`nav-link inline-flex min-h-11 items-center gap-2 rounded-[var(--radius-control)] px-3 py-2 hover:text-foreground`}
               >
                 <item.icon className="size-4 shrink-0" aria-hidden="true" />
                 {item.label}

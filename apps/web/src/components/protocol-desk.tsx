@@ -182,18 +182,20 @@ function VenueLogoTile({ row }: { row: VenueRow }) {
   );
 }
 
-function ActionMatrix({ actions }: { actions: string[] }) {
+function ActionMatrix({ actions, status }: { actions: string[]; status: VenueStatus }) {
+  // Success green means usable now; pending venues show the same marks in neutral foreground.
+  const live = status === "active";
   const supported = new Set(actions);
   return (
     <div>
-      <p className="text-xs text-muted">Supported actions</p>
+      <p className="text-xs text-muted">{live ? "Supported actions" : "Supported once active"}</p>
       <ul className="mt-1 grid grid-cols-2 gap-x-3 gap-y-1 text-sm" data-testid="venue-actions">
         {ALL_ACTIONS.map(action => {
           const yes = supported.has(action);
           const Icon = yes ? Check : X;
           return (
             <li key={action} className={`flex min-w-0 items-center gap-1.5 ${yes ? "" : "text-muted"}`} data-action={action} data-supported={yes}>
-              <Icon className={`size-4 shrink-0 ${yes ? "text-up" : "text-muted"}`} aria-hidden="true" />
+              <Icon className={`size-4 shrink-0 ${yes ? (live ? "text-up" : "text-foreground") : "text-muted"}`} aria-hidden="true" />
               <span className="min-w-0 break-words">{actionLabel(action)}</span>
               <span className="sr-only">{yes ? "Supported" : "Not supported"}</span>
             </li>
@@ -243,7 +245,7 @@ function VenueCard({ row, network }: { row: VenueRow; network: string }) {
         <p className="text-sm leading-relaxed text-muted" data-testid="venue-disabled-reason">{row.disabledReason}</p>
       ) : (
         <>
-          <ActionMatrix actions={row.actions} />
+          <ActionMatrix actions={row.actions} status={row.status} />
           <VenueStats row={row} />
         </>
       )}
