@@ -37,7 +37,7 @@ var ErrRemoteOperation = errors.New("operation unavailable outside private broke
 func remoteFiatRead(method, endpoint, key string, body any, bound int64) bool {
 	return method == http.MethodGet && key == "" && body == nil && bound > 0 && bound <= 10000 &&
 		(endpoint == "https://api.coingecko.com/api/v3/simple/price?ids=cardano&vs_currencies=usd" ||
-			endpoint == "https://api.coinbase.com/v2/exchange-rates?currency=ADA")
+			endpoint == "https://api.coinbase.com/v2/prices/ADA-USD/spot")
 }
 
 func (c *Client) TransactionMatches(ctx context.Context, hash string) ([]Match, error) {

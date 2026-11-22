@@ -62,7 +62,7 @@ func TestADARateFallbackAndResponseBounds(t *testing.T) {
 					}
 					return rateResponse(200, primary), nil
 				case "api.coinbase.com":
-					return rateResponse(200, `{"data":{"rates":{"USD":"0.45"}}}`), nil
+					return rateResponse(200, spotBody("0.45")), nil
 				default:
 					t.Fatalf("unexpected quote service %s", r.URL.Host)
 					return nil, errors.New("unexpected")
@@ -80,7 +80,7 @@ func TestADARateFallbackAndResponseBounds(t *testing.T) {
 				if r.URL.Host == "api.coingecko.com" {
 					return rateResponse(503, `{}`), nil
 				}
-				return rateResponse(200, `{"data":{"rates":{"USD":"`+value+`"}}}`), nil
+				return rateResponse(200, spotBody(value)), nil
 			})
 			_, err := s.rate(rateRequest())
 			publicStatus(t, err, 503)
@@ -134,12 +134,12 @@ func TestADARateTimeoutStillLeavesFallbackBudget(t *testing.T) {
 		if err := r.Context().Err(); err != nil {
 			return nil, err
 		}
-		return rateResponse(200, `{"data":{"rates":{"USD":"0.45"}}}`), nil
+		return rateResponse(200, spotBody("0.45")), nil
 	})
 	assertRate(t, s, 0.45)
 }
 
-func TestADARateRejectsInvalidOverridesAndExpiredFailureCache(t *testing.T) {
+func TestADARateRejectsInvalidOverridesAndCanceledColdRequest(t *testing.T) {
 	for _, value := range []string{"0", "-1", "NaN", "Inf", "1000.01", "bad"} {
 		s := Server{Config: config.Config{ADAUSDOverride: value}}
 		_, err := s.rate(rateRequest())
@@ -152,8 +152,6 @@ func TestADARateRejectsInvalidOverridesAndExpiredFailureCache(t *testing.T) {
 		}
 	}
 	s := rateServer(t, func(*http.Request) (*http.Response, error) { return rateResponse(503, `{}`), nil })
-	s.rateValue = 0.5
-	s.rateUpdated = time.Now().Add(-121 * time.Second)
 	_, err := s.rate(rateRequest())
 	publicStatus(t, err, 503)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -203,4 +201,146 @@ func TestPeerLimiterRejectsForwardedHeaderAndPortRotation(t *testing.T) {
 	if ok, err := s.allow(other, 1); err != nil || !ok {
 		t.Fatalf("different peer shared budget: %v %v", ok, err)
 	}
+}
+
+func spotBody(amount string) string {
+	return `{"data":{"amount":"` + amount + `","base":"ADA","currency":"USD"}}`
+}
+
+// remoteRateServer sends the rate reads through the API's Remote allowlist and bound.
+func remoteRateServer(t *testing.T, transport rateTransport) *Server {
+	t.Helper()
+	s := rateServer(t, transport)
+	s.Provider.Remote = struct{ provider.Remote }{}
+	return s
+}
+
+func TestADARateFallbackPassesRemoteAllowlistAndBound(t *testing.T) {
+	var spotCalls int
+	s := remoteRateServer(t, func(r *http.Request) (*http.Response, error) {
+		switch r.URL.Host {
+		case "api.coingecko.com":
+			return rateResponse(503, `{}`), nil
+		case "api.coinbase.com":
+			spotCalls++
+			if r.URL.String() != "https://api.coinbase.com/v2/prices/ADA-USD/spot" {
+				t.Errorf("fallback url %s", r.URL)
+			}
+			return rateResponse(200, spotBody("0.14591")), nil
+		}
+		t.Fatalf("unexpected host %s", r.URL.Host)
+		return nil, errors.New("unexpected")
+	})
+	assertRate(t, s, 0.14591)
+	if spotCalls != 1 {
+		t.Fatalf("spot calls=%d", spotCalls)
+	}
+}
+
+func TestADARateRejectsWrongSpotPair(t *testing.T) {
+	for _, body := range []string{
+		`{"data":{"amount":"0.45","base":"BTC","currency":"USD"}}`,
+		`{"data":{"amount":"0.45","base":"ADA","currency":"EUR"}}`,
+		`{"data":{"base":"ADA","currency":"USD"}}`,
+	} {
+		s := remoteRateServer(t, func(r *http.Request) (*http.Response, error) {
+			if r.URL.Host == "api.coingecko.com" {
+				return rateResponse(503, `{}`), nil
+			}
+			return rateResponse(200, body), nil
+		})
+		_, err := s.rate(rateRequest())
+		publicStatus(t, err, 503)
+	}
+}
+
+func TestADARateRateLimitedPrimaryLeavesFallbackTime(t *testing.T) {
+	s := remoteRateServer(t, func(r *http.Request) (*http.Response, error) {
+		if r.URL.Host == "api.coingecko.com" {
+			return rateResponse(429, `{}`), nil
+		}
+		if err := r.Context().Err(); err != nil {
+			return nil, err
+		}
+		return rateResponse(200, spotBody("0.45")), nil
+	})
+	assertRate(t, s, 0.45)
+}
+
+func TestADARateHangingPrimaryThroughRemote(t *testing.T) {
+	s := remoteRateServer(t, func(r *http.Request) (*http.Response, error) {
+		if r.URL.Host == "api.coingecko.com" {
+			<-r.Context().Done()
+			return nil, r.Context().Err()
+		}
+		return rateResponse(200, spotBody("0.45")), nil
+	})
+	assertRate(t, s, 0.45)
+}
+
+func TestADARateServesLastKnownThenExpires(t *testing.T) {
+	var calls atomic.Int64
+	s := rateServer(t, func(*http.Request) (*http.Response, error) {
+		calls.Add(1)
+		return rateResponse(503, `{}`), nil
+	})
+	s.rateValue = 0.5
+	s.rateUpdated = time.Now().Add(-10 * time.Minute)
+	assertRate(t, s, 0.5)
+	if calls.Load() != 2 {
+		t.Fatalf("calls=%d want primary and fallback", calls.Load())
+	}
+	// Past the maximum age the value is no longer served.
+	s.rateUpdated = time.Now().Add(-rateMaxStale - time.Second)
+	s.rateRetryAt = time.Time{}
+	_, err := s.rate(rateRequest())
+	publicStatus(t, err, 503)
+}
+
+func TestADARateColdCacheBothDownIs503(t *testing.T) {
+	s := rateServer(t, func(*http.Request) (*http.Response, error) { return rateResponse(503, `{}`), nil })
+	_, err := s.rate(rateRequest())
+	publicStatus(t, err, 503)
+}
+
+func TestADARateNoRefetchDuringBackoff(t *testing.T) {
+	var calls atomic.Int64
+	s := rateServer(t, func(*http.Request) (*http.Response, error) {
+		calls.Add(1)
+		return rateResponse(503, `{}`), nil
+	})
+	s.rateValue, s.rateUpdated = 0.5, time.Now().Add(-10*time.Minute)
+	assertRate(t, s, 0.5)
+	after := calls.Load()
+	for i := 0; i < 5; i++ {
+		assertRate(t, s, 0.5)
+	}
+	if calls.Load() != after {
+		t.Fatalf("refetched during backoff: %d calls", calls.Load()-after)
+	}
+	s.rateRetryAt = time.Now().Add(-time.Second)
+	assertRate(t, s, 0.5)
+	if calls.Load() == after {
+		t.Fatal("did not retry after backoff")
+	}
+}
+
+func TestADARateCancellationDoesNotPoisonBackoffOrCache(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	var calls atomic.Int64
+	s := rateServer(t, func(r *http.Request) (*http.Response, error) {
+		if calls.Add(1) == 1 {
+			cancel()
+			return nil, r.Context().Err()
+		}
+		return rateResponse(200, `{"cardano":{"usd":0.7}}`), nil
+	})
+	s.rateValue, s.rateUpdated = 0.5, time.Now().Add(-10*time.Minute)
+	if _, err := s.rate(rateRequest().WithContext(ctx)); !errors.Is(err, context.Canceled) {
+		t.Fatalf("err=%v", err)
+	}
+	if !s.rateRetryAt.IsZero() || s.rateValue != 0.5 {
+		t.Fatal("cancellation changed backoff or cache")
+	}
+	assertRate(t, s, 0.7)
 }
