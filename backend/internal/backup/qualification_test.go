@@ -264,4 +264,38 @@ func TestPostgreSQL18QualificationBackup(t *testing.T) {
 			t.Fatal("failed commit repeated")
 		}
 	})
+	t.Run("manifest above 16 MiB completes and replays", func(t *testing.T) {
+		execSQL(`INSERT INTO application.media(object_bucket,id,content_type,object_key,object_version_id,content_hash,size_bytes) SELECT 'fixture-media','large-'||g,'image/png','cardano/'||g||'/'||repeat('<',990),repeat('<',1000),encode(sha256(g::text::bytea),'hex'),4 FROM generate_series(1,1500) g`)
+		large := opts
+		large.Prefix, large.QualificationID = "large/", ""
+		large.Dump = func(_ context.Context, _ *pgx.Conn, _ string, w io.Writer) error {
+			_, err := w.Write([]byte("synthetic dump"))
+			return err
+		}
+		for _, id := range []string{"", uuid.NewString()} {
+			large.QualificationID = id
+			done, err := Run(ctx, pool, objects, large)
+			if err != nil || done.AlreadyComplete || done.Manifest.Size <= 16<<20 {
+				t.Fatal("large manifest not written", done.Manifest.Size, err)
+			}
+			if got, err := readManifest(ctx, objects, done.Manifest); err != nil || len(got.References) != 1501 {
+				t.Fatal("large manifest not read", err)
+			}
+			again, err := Run(ctx, pool, objects, large)
+			if err != nil || !again.AlreadyComplete || again.Manifest != done.Manifest {
+				t.Fatal("large manifest not reused", err)
+			}
+		}
+	})
+	t.Run("oversized references fail before verification and upload", func(t *testing.T) {
+		execSQL(`INSERT INTO application.media(object_bucket,id,content_type,object_key,object_version_id,content_hash,size_bytes) SELECT 'fixture-media','over-'||g,'image/png','cardano/'||g||'/'||repeat('<',990),repeat('<',1000),encode(sha256(g::text::bytea),'hex'),4 FROM generate_series(1501,4300) g`)
+		over := opts
+		over.Prefix, over.QualificationID = "over/", ""
+		over.VerifyReference = func(context.Context, objectstore.Locator) error { t.Error("verified"); return nil }
+		over.Dump = func(context.Context, *pgx.Conn, string, io.Writer) error { t.Error("dumped"); return nil }
+		stored := len(objects.data)
+		if _, err := Run(ctx, pool, objects, over); err == nil || err.Error() != "backup source references exceed manifest bound" || len(objects.data) != stored {
+			t.Fatal("oversized references not refused early", err)
+		}
+	})
 }

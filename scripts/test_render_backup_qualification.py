@@ -219,6 +219,13 @@ class Qualification(unittest.TestCase):
             self.assertFalse(f.execute());self.assertTrue(f.read('cleanup-observation-0')['commandRestored']);self.assertFalse((f.x.root/'complete.json').exists())
         f=self.fixture();f.api.receipt_copies=2;self.assertFalse(f.execute())
 
+    def test_manifest_bounds_match_backup(self):
+        for size, references, accepted in ((48*1024*1024, 150000, True), (48*1024*1024+1, 150000, False), (48*1024*1024, 150001, False)):
+            with self.subTest(size=size, references=references):
+                f=self.fixture()
+                f.api.receipt_change=lambda x:(x['manifest'].update(size=size),x['qualification'].update(sourceReferences=references,pins=references+2))
+                self.assertEqual(f.execute(),accepted)
+
     def test_bad_log_attribution_refuses(self):
         for mutate in [lambda rows:rows[0]['labels'][0].update(value='foreign'),
                        lambda rows:rows[0]['labels'][2].update(value='foreign-instance'),

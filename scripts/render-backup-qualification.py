@@ -57,7 +57,7 @@ def approved(value, now):
         images.add((pin['image'], pin['platform']))
     require(len(images) == 1, 'shared_image')
     require(value['backupBucket'] == 'aggro-backup-374315430813-us-east-2' and value['backupPrefix'] == 'database/'
-            and type(value['minimumSourceReferences']) is int and 1 <= value['minimumSourceReferences'] <= 100000, 'output_scope')
+            and type(value['minimumSourceReferences']) is int and 1 <= value['minimumSourceReferences'] <= 150000, 'output_scope')
     budget = value['budget']
     require(set(budget) == {'capCents', 'priorLedgerCents', 'incrementalMaxCents', 'ledgerSHA256', 'pricingVerifiedAt', 'pricingURL'}, 'budget_shape')
     require(all(type(budget[k]) is int and budget[k] >= 0 for k in ('capCents', 'priorLedgerCents', 'incrementalMaxCents'))
@@ -251,11 +251,11 @@ class Exercise:
                     and isinstance(locator['versionId'], str) and 1 <= len(locator['versionId']) <= 1024 and locator['versionId'] != 'null'
                     and all(32 <= ord(c) < 127 for c in locator['versionId'])
                     and isinstance(locator['sha256'], str) and re.fullmatch('[a-f0-9]{64}', locator['sha256'])
-                    and type(locator['size']) is int and 1 <= locator['size'] <= 16*1024*1024, 'manifest_locator')
+                    and type(locator['size']) is int and 1 <= locator['size'] <= 48*1024*1024, 'manifest_locator')
             require(set(proof) == {'snapshotAt', 'chunks', 'sourceReferences', 'pins'}
                     and max(start, d.timestamp(self.a['notBeforeSnapshot'])) <= d.timestamp(proof['snapshotAt']) <= end
                     and type(proof['chunks']) is int and 1 <= proof['chunks'] <= 161
-                    and type(proof['sourceReferences']) is int and self.a['minimumSourceReferences'] <= proof['sourceReferences'] <= 100000
+                    and type(proof['sourceReferences']) is int and self.a['minimumSourceReferences'] <= proof['sourceReferences'] <= 150000
                     and type(proof['pins']) is int and proof['chunks'] + 1 <= proof['pins'] <= proof['chunks'] + proof['sourceReferences'] + 1, 'snapshot_proof')
             receipts.append(item)
         require(len(receipts) == 1 and len(instances) == 1, 'receipt_count')

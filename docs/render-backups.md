@@ -29,7 +29,8 @@ SHA256 and size before a backup can complete.
 45-minute deadline and writes no local spool: `pg_dump` output is streamed through
 one reusable in-memory buffer of 128 MiB, and each full buffer is hashed and
 uploaded as an immutable chunk while the dump is still running, so the cron
-container's ephemeral disk is not used and memory is bounded by that one chunk.
+container's ephemeral disk is not used and dump memory is bounded by that one chunk.
+The buffer is released before the manifest, which is held in memory, is encoded.
 `pg_dump` uses custom-format `zstd:3` compression (`pg_restore` reads it
 transparently), so `BACKUP_MAX_BYTES` bounds the compressed archive. Chunks are at
 most 128 MiB. An exceeded bound fails the run; it does not silently truncate the
@@ -46,8 +47,11 @@ conflict (with the chunk index), the byte bound exceeded (with the bound), or
 line. The dump's broken pipe is only ever reported when nothing upstream failed.
 The database password is redacted and row data is never included; a connection
 error line may name the server host, port, user and database.
-The manifest is bounded to 16 MiB and at most 100,000 source references; exceeding
-either limit also fails closed. Reconstruction may temporarily require twice the
+The manifest is bounded to 48 MiB and at most 150,000 source references (interim
+bounds, NFT-373); exceeding either limit also fails closed. The count, and
+references that alone exceed the byte bound, fail before the dump starts. An image
+from before NFT-462 cannot reuse, qualify or reconstruct a manifest above 16 MiB
+or 100,000 references: after an image rollback, restore with a current image. Reconstruction may temporarily require twice the
 archive size while the verified spool is copied into the new operator output.
 
 ## Snapshot and receipt semantics
@@ -116,7 +120,7 @@ needs investigation; generating a new UUID is a separately reviewed new attempt.
 Orphan versions remain retained. The no-argument command keeps its original
 `id`, `manifest` and `alreadyComplete` receipt and daily retry semantics. A
 newly completed run also reports `sourceReferences`, `dumpBytes` and `chunks`,
-so the daily log tracks growth toward the 100,000 source-reference manifest
+so the daily log tracks growth toward the 150,000 source-reference manifest
 bound (NFT-373) and the dump byte bound; a reused daily receipt omits them.
 
 A successful qualification receipt adds `qualification` with `snapshotAt`,
