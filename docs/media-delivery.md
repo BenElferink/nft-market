@@ -103,8 +103,8 @@ layout's `sizes`; activity rows use `thumb256`; the asset detail view uses
 the API. The variants are used only for image media with a unit. On the asset
 detail view, HTML, audio and video files with a unit load from the files route (see
 below), including media that is also the catalogue's top-level image field (the
-indexer derives `image` from `files[0]`, so it is `files/0`). Owner `/media/{id}` uploads, `data:` URIs, model and other
-files, and anything without a unit keep their existing paths. Collection art derived
+indexer derives `image` from `files[0]`, so it is `files/0`). Models and other files use the files route too. Owner `/media/{id}` uploads, `data:` URIs
+and anything without a unit keep their existing paths. Collection art derived
 from the latest mint is the one non-asset-view use of the variants (see below). Asset OG and Twitter
 metadata point at the absolute `thumb512` URL. Elements never set `crossorigin`
 (foreign-origin requests are rejected with 403).
@@ -118,9 +118,13 @@ the API admits plain `<img>` loads that carry no `Origin` header.
 
 Audio/video use the files route `files/{k}` (k is the file's position in the
 catalogue files list), native metadata preload and explicit retry after a terminal
-error. A file that is not in the catalogue files list (an image field with no
-matching on-chain file) has no reference: audio and video show the poster and
-"Media unavailable", HTML shows the poster and a type badge;
+error. A src absent from the catalogue files list has no reference: audio and
+video show the poster and "Media unavailable", HTML shows the poster and a type
+badge. An entry the indexer synthesized from the image field (not on-chain file
+metadata) still has a reference (`files/0`) and the route returns 404 for it:
+audio and video then show "Media unavailable" with retry, and HTML shows the
+route's 404 inside the sandboxed frame (known limit: the client cannot tell the
+cases apart);
 there is no legacy `/ipfs/{CID}` fallback. Extra image files load from the same
 route, and a model or unknown file's "Open file" link appears only with a reference.
 Non-image thumbnails remain stock previews with a type badge. HTML uses a

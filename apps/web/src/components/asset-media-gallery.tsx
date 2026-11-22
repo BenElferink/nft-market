@@ -15,8 +15,10 @@ export function AssetMediaGallery({ listing }: { listing: Listing }) {
   // the catalogue's own files list (not the display order, which prepends the
   // image). The main image field is often also files[0] (the indexer derives it
   // from the files list), so media that equals the image still gets a file ref
-  // when it is in the files list; image kinds prefer the unit variants. An entry
-  // that is not on-chain file metadata has no ref and the route would 404.
+  // when it is in the files list; image kinds prefer the unit variants. Only a src
+  // absent from the files list has no ref. An entry the indexer synthesized from
+  // the image field (not on-chain file metadata) still gets a ref, and the route
+  // answers 404 for it; the client cannot tell the two apart.
   const fileFor = (src?: string) => {
     if (!src) return undefined;
     const index = (listing.files ?? []).findIndex(file => sameMediaRef(file.src, src));
