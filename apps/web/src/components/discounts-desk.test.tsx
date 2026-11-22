@@ -2,7 +2,6 @@ import { BASE_FEE_TIERS } from "@/test/loyalty-fixtures";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import DiscountsPage from "@/app/discounts/page";
-import { guestFeeTiers } from "@/lib/guest-fee-tiers";
 import { MockWalletSession } from "./wallet-session";
 
 const mocks = vi.hoisted(() => ({ summary: vi.fn(), challenge: vi.fn(), verify: vi.fn() }));
@@ -19,7 +18,7 @@ beforeEach(() => { vi.clearAllMocks(); mocks.summary.mockResolvedValue(summary);
 afterEach(cleanup);
 
 describe("Discounts page", () => {
-  it("shows the base tier schedule to guests without requesting wallet data", () => {
+  it("shows the loyalty ladder to guests without requesting wallet data", async () => {
     render(view(null));
     expect(screen.getByRole("heading", { name: "Discounts", level: 1 })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Connect to see your fees" })).toBeInTheDocument();
@@ -30,7 +29,9 @@ describe("Discounts page", () => {
     expect(rows.map(text)).toEqual([
       ["0–99", "5 ADA", "25 ADA"], ["100–199", "4 ADA", "20 ADA"], ["200–299", "3 ADA", "15 ADA"], ["300+", "2 ADA", "10 ADA"],
     ]);
-    expect(rows.map(text)).toEqual(guestFeeTiers().map((t, i, all) => [i === 3 ? `${t.minimumConfirmedCount}+` : `${t.minimumConfirmedCount}–${all[i + 1]!.minimumConfirmedCount - 1}`, `${Number(t.singleLovelace) / 1e6} ADA`, `${Number(t.batchLovelace) / 1e6} ADA`]));
+    expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
+    expect(screen.getByText(/before holder discounts/)).toBeInTheDocument();
+    await act(async () => {});
     expect(mocks.summary).not.toHaveBeenCalled();
   });
   it("requests only the connected wallet and resets earned progress on wallet change", async () => {

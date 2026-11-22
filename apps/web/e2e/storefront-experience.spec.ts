@@ -394,6 +394,7 @@ test("disconnected discounts show base tiers, request no personal history and co
     page.getByRole("table", { name: "Aggro service fee tiers" }),
   ).toBeVisible();
   await expect(page.getByText("Your rate")).toHaveCount(0);
+  await page.waitForLoadState("networkidle");
   expect(personal).toEqual([]);
   await page
     .getByRole("button", { name: "Connect to see your fees" })

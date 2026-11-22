@@ -22,12 +22,26 @@ test.afterEach(async ({ request }) => {
   expect(evidence.blocked).toBe(0);
 });
 
+/** The guest ladder: first row is the base rate, with no personalized progress or holder discount. */
+async function expectGuestLadder(page: Page) {
+  const table = page.getByRole("table", { name: "Aggro service fee tiers" });
+  const first = table.getByRole("row").nth(1);
+  await expect(first).toContainText("0–99");
+  await expect(first.getByRole("cell").nth(0)).toHaveText(/^5\s*ADA$/);
+  await expect(first.getByRole("cell").nth(1)).toHaveText(/^25\s*ADA$/);
+  await expect(page.getByRole("progressbar")).toHaveCount(0);
+  await expect(page.getByText("Your rate")).toHaveCount(0);
+  await expect(page.getByTestId("holder-benefits")).toHaveCount(0);
+  await expect(table.locator("s")).toHaveCount(0);
+}
+
 test("guest makes no personal request; keyboard connect exposes only synthetic base reads", async ({ page, request }) => {
   await open(page, "guest");
-  await expect(page.getByRole("table", { name: "Aggro service fee tiers" })).toHaveCount(0);
+  await expectGuestLadder(page);
   expect((await (await request.get(`${api}/__fixture/readonly`)).json()).reads).toEqual([]);
-  const connect = page.getByRole("button", { name: "Connect to see your discounts" });
+  const connect = page.getByRole("button", { name: "Connect to see your fees" });
   await connect.focus(); await page.keyboard.press("Enter");
+  await expect(page.getByRole("heading", { name: "Your Aggro fees" })).toBeVisible();
   await expect(page.getByRole("table", { name: "Aggro service fee tiers" })).toBeVisible();
   await expect(page.getByText("This wallet does not support identity proofs. Trading remains available at base fees.")).toBeVisible();
   const reads = (await (await request.get(`${api}/__fixture/readonly`)).json()).reads;
@@ -77,8 +91,9 @@ test("payment-only, network and wallet switches never inherit another identity's
   await expect(page.getByRole("progressbar")).toHaveCount(0);
   const before = (await (await request.get(`${api}/__fixture/readonly`)).json()).reads.length;
   await role(page, "guest");
-  await expect(page.getByRole("button", { name: "Connect to see your discounts" })).toBeVisible();
-  await expect(page.getByRole("table", { name: "Aggro service fee tiers" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Connect to see your fees" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Your Aggro fees" })).toHaveCount(0);
+  await expectGuestLadder(page);
   expect((await (await request.get(`${api}/__fixture/readonly`)).json()).reads).toHaveLength(before);
 });
 
@@ -105,10 +120,11 @@ test("late response cannot repopulate a disconnected wallet; suspended accountin
   await scenario(request, "delayed"); await open(page);
   await expect(page.getByTestId("fee-summary-loading")).toBeVisible();
   await role(page, "guest");
-  await expect(page.getByRole("button", { name: "Connect to see your discounts" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Connect to see your fees" })).toBeVisible();
   // Drain the old request through its bounded fixture delay before reconnecting.
   await expect.poll(async () => (await (await request.get(`${api}/__fixture/readonly`)).json()).active).toBe(0);
-  await expect(page.getByRole("table", { name: "Aggro service fee tiers" })).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Your Aggro fees" })).toHaveCount(0);
+  await expectGuestLadder(page);
   await scenario(request, "suspended"); await role(page, "stake");
   await expect(page.getByText("Fee history is delayed or temporarily unavailable. Your earned progress is preserved.")).toBeVisible();
   await expect(page.getByRole("progressbar")).toHaveCount(0);

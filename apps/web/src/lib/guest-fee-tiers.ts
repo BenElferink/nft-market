@@ -2,15 +2,17 @@ import { aggroServiceFee, loyaltyTier } from "@aggro/tx";
 
 export type GuestFeeTier = { tier: number; minimumConfirmedCount: number; singleLovelace: bigint; batchLovelace: bigint };
 
-/** Base fee schedule for a wallet-less visitor, derived from the shared fee functions so it cannot drift. */
+const SCAN_LIMIT = 100_000;
+
+/** Loyalty ladder before holder discounts, derived from the shared fee functions so it cannot drift. */
 export function guestFeeTiers(): GuestFeeTier[] {
-  const firstCount = new Map<number, number>();
-  for (let confirmed = 0; firstCount.size < 4 || loyaltyTier(confirmed) === 3 && !firstCount.has(3); confirmed++) {
-    const tier = loyaltyTier(confirmed);
-    if (!firstCount.has(tier)) firstCount.set(tier, confirmed);
-    if (confirmed > 10_000) break;
+  const top = loyaltyTier(Number.MAX_SAFE_INTEGER);
+  const firstCount: number[] = [];
+  for (let confirmed = 0; firstCount.length <= top; confirmed++) {
+    if (confirmed > SCAN_LIMIT) throw new Error(`Loyalty tier ${firstCount.length} starts beyond ${SCAN_LIMIT} confirmed transactions.`);
+    if (loyaltyTier(confirmed) === firstCount.length) firstCount.push(confirmed);
   }
-  return [...firstCount].sort(([a], [b]) => a - b).map(([tier, minimumConfirmedCount]) => ({
+  return firstCount.map((minimumConfirmedCount, tier) => ({
     tier,
     minimumConfirmedCount,
     singleLovelace: aggroServiceFee(1, minimumConfirmedCount),

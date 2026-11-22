@@ -190,7 +190,7 @@ function TierPrice({ original, final, discounted }: { original: bigint; final: b
   </span>;
 }
 
-/** Base fee schedule for visitors without a wallet: tier 0, no discount applied. */
+/** Loyalty ladder before holder discounts, for visitors without a wallet. A guest pays the first row. */
 export function GuestFeeTiers() {
   const session = useWalletSession();
   const tiers = guestFeeTiers();
@@ -199,7 +199,7 @@ export function GuestFeeTiers() {
       <div className="space-y-4 p-3 sm:p-4">
         <div>
           <h2 id="aggro-fees-title" className="text-lg font-semibold">Aggro fees</h2>
-          <p className="mt-1 max-w-lg text-sm text-muted">Every 100 qualifying transactions unlocks lower fees. These are the base rates; no discount is applied until you connect.</p>
+          <p className="mt-1 max-w-lg text-sm text-muted">Every 100 qualifying transactions unlocks lower fees. These are loyalty rates before holder discounts. Without a verified wallet you pay the {tiers[0]!.minimumConfirmedCount}–{tiers[1]!.minimumConfirmedCount - 1} rate. Connect and verify your wallet to use your history.</p>
         </div>
         <Button variant="primary" type="button" className="max-w-full whitespace-normal px-4 py-2 text-sm" onClick={() => session.openConnect({ chain: "cardano" })}>Connect to see your fees</Button>
       </div>
