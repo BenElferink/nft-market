@@ -1,14 +1,11 @@
 package api
 
 import (
-	"context"
 	"encoding/json"
-	"math"
 	"math/big"
 	"net/http"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/benelferink/nft-market/backend/internal/cardano"
 	"github.com/benelferink/nft-market/backend/internal/config"
@@ -389,51 +386,4 @@ func (s *Server) walletListings(r *http.Request) (any, error) {
 		return nil, err
 	}
 	return s.DB.WalletListings(r.Context(), a, cardano.Stake(a), addresses, keys)
-}
-func (s *Server) rate(r *http.Request) (any, error) {
-	valid := func(n float64) bool { return n > 0 && n <= 1000 && !math.IsNaN(n) && !math.IsInf(n, 0) }
-	if override := s.Config.ADAUSDOverride; override != "" {
-		n, err := strconv.ParseFloat(override, 64)
-		if err != nil || !valid(n) {
-			return nil, unavailable("ADA rate unavailable.")
-		}
-		return store.Document{"usdPerAda": n}, nil
-	}
-	s.rateMu.Lock()
-	defer s.rateMu.Unlock()
-	if time.Since(s.rateUpdated) < 120*time.Second && valid(s.rateValue) {
-		return store.Document{"usdPerAda": s.rateValue}, nil
-	}
-	if err := r.Context().Err(); err != nil {
-		return nil, err
-	}
-	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
-	defer cancel()
-	var gecko struct {
-		Cardano struct {
-			USD float64 `json:"usd"`
-		} `json:"cardano"`
-	}
-	geckoCtx, stopGecko := context.WithTimeout(ctx, 4*time.Second)
-	err := s.Provider.Request(geckoCtx, "GET", "https://api.coingecko.com/api/v3/simple/price?ids=cardano&vs_currencies=usd", "", nil, &gecko, 10000)
-	stopGecko()
-	rate := gecko.Cardano.USD
-	if err != nil || !valid(rate) {
-		var coinbase struct {
-			Data struct {
-				Rates map[string]string `json:"rates"`
-			} `json:"data"`
-		}
-		err = s.Provider.Request(ctx, "GET", "https://api.coinbase.com/v2/exchange-rates?currency=ADA", "", nil, &coinbase, 10000)
-		if err != nil {
-			return nil, unavailable("ADA rate unavailable.")
-		}
-		rate, err = strconv.ParseFloat(coinbase.Data.Rates["USD"], 64)
-		if err != nil || !valid(rate) {
-			return nil, unavailable("ADA rate unavailable.")
-		}
-	}
-	s.rateValue = rate
-	s.rateUpdated = time.Now()
-	return store.Document{"usdPerAda": rate}, nil
 }

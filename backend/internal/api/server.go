@@ -37,6 +37,8 @@ type Server struct {
 	rateMu       sync.Mutex
 	rateValue    float64
 	rateUpdated  time.Time
+	rateRetryAt  time.Time
+	rateLogged   map[string]time.Time
 	searches     atomic.Int32
 	sitemaps     atomic.Int32
 
