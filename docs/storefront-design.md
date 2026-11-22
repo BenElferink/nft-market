@@ -196,6 +196,14 @@ scroll position, keyboard activation, text-input focus and disabled controls.
 Activity carries an explicit return target: desktop uses its own trigger, while
 Menu hands off the persistent Menu button before its transient contents unmount.
 
+Render every relative time through `TimeAgo`, `EventAgo` or `useLiveText`
+(`apps/web/src/lib/live-clock.tsx`). Never print the API's `ago` directly or call
+`formatAgo` once during render: both freeze. One timer ticks on each wall-clock
+second and a label renders only when its text changes. Seconds show under a
+minute; larger units round down and change as each one completes. The root
+layout seeds hydration with the server's time. Labels are not live regions, so
+screen readers do not announce each tick.
+
 `AmbientField` draws scattered seeded hexadecimal fragments on one canvas behind
 content. These invented fragments are decoration, not wallet, transaction or
 chain data. A cached text atlas avoids per-frame text rasterization. Pointer

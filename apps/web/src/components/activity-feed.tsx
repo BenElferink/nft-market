@@ -19,6 +19,7 @@ import { ChainFilter, ChainFilterScope } from "@/components/chain-filter";
 import { useFeedChainFilter } from "@/components/home-feed-filters";
 import { VenueFilter } from "@/components/venue-filter";
 import { ActivityKindBadge } from "@/components/activity-kind-badge";
+import { EventAgo } from "@/components/time-ago";
 import { VenueBadge } from "@/components/venue-badge";
 import type { ActivityEvent } from "@/lib/catalog-types";
 import { remainingViewportHeight } from "@/lib/viewport-fill-height";
@@ -64,8 +65,8 @@ export function ActivityRow({
           <span className={`kind-dot kind-${event.kind}`} />
           {event.label}
         </p>
-        <p className="mt-0.5 text-[11px] text-muted" data-testid="event-ago">
-          {event.ago}
+        <p className="tabular mt-0.5 text-[11px] text-muted" data-testid="event-ago">
+          <EventAgo event={event} />
         </p>
       </div>
       <div className="activity-chips badge-row shrink-0 gap-1.5">
