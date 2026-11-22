@@ -70,9 +70,9 @@ function ExplorerLink({ hash, label, network }: { hash: string; label: string; n
   );
 }
 
-function Stat({ label, value, testId, valueClass, children }: { label: string; value: string; testId: string; valueClass?: string; children?: React.ReactNode }) {
+function Stat({ label, value, testId, valueClass, className, children }: { label: string; value: string; testId: string; valueClass?: string; className?: string; children?: React.ReactNode }) {
   return (
-    <div className="min-w-0" data-testid={testId}>
+    <div className={`min-w-0 ${className ?? ""}`} data-testid={testId}>
       <dt className="text-xs text-muted">{label}</dt>
       <dd className={`mt-1 break-words text-base font-semibold tabular sm:text-lg ${valueClass ?? ""}`}>{value}</dd>
       {children}
@@ -123,12 +123,16 @@ function ChainTip({ tip, now, chain }: { tip: ProtocolTip; now: number; chain: s
         </Badge>
         {age ? <span className="text-xs text-muted" data-testid="tip-age">{age}</span> : null}
       </div>
-      <dl className="grid grid-cols-2 gap-x-3 gap-y-4 lg:grid-cols-4">
+      <dl className="grid grid-cols-2 gap-x-3 gap-y-4 lg:grid-cols-3">
+        {/* Spans the full row below lg so three cells never leave a hole in the two-column layout. */}
+        <Stat testId="tip-observed" className="col-span-2 lg:col-span-1" label={tip.status === "ok" ? "Observed live slot" : "Last observed slot"} value={formatSlot(tip.observedSlot)}>
+          <p className="mt-1 text-xs text-muted" data-testid="tip-stability-note">
+            Stable target = observed slot − {tip.stabilitySlots.toLocaleString("en-US")} slots
+          </p>
+        </Stat>
         <Stat testId="tip-covered" label="Covered through" value={formatSlot(tip.coveredSlot)}>
           <Sparkline points={tipSeries(tip.history, "coveredSlot")} name="Covered slot" unit="slot" colorClass="text-up" />
         </Stat>
-        <Stat testId="tip-target" label="Stable target" value={formatSlot(tip.stableTargetSlot)} />
-        <Stat testId="tip-observed" label={tip.status === "ok" ? "Observed live slot" : "Last observed slot"} value={formatSlot(tip.observedSlot)} />
         <Stat testId="tip-distance" label="Distance to target" value={formatSlotDistance(tip.distanceSlots)} valueClass="text-accent">
           <Sparkline points={tipSeries(tip.history, "distanceSlots")} name="Distance to target" unit="slots" colorClass="text-accent" />
         </Stat>

@@ -18,10 +18,12 @@ for (const theme of ["light", "dark"] as const) {
     await expect(page.getByRole("heading", { name: "Protocol", level: 1 })).toBeVisible();
     const tip = page.getByTestId("chain-tip");
     await expect(tip.getByTestId("tip-status")).toHaveText("Synced");
-    for (const label of ["Covered through", "Stable target", "Observed live slot", "Distance to target"]) {
+    for (const label of ["Observed live slot", "Covered through", "Distance to target"]) {
       await expect(tip.getByText(label, { exact: true })).toBeVisible();
     }
     await expect(tip.getByTestId("tip-distance")).toContainText("1,752 slots");
+    await expect(tip.getByTestId("tip-target")).toHaveCount(0);
+    await expect(tip.getByTestId("tip-stability-note")).toHaveText("Stable target = observed slot − 2,160 slots");
     await expect(page.locator('[data-venue="jpg"]')).toHaveCount(1);
     await expect(page.locator('[data-venue="jpg"]').getByTestId("venue-listings")).toHaveText("6,200");
     const disabled = page.locator('[data-venue="tokhun"]');
@@ -53,9 +55,15 @@ test("protocol page never scrolls horizontally from 320px to desktop", async ({ 
     expect(await page.evaluate(() => document.documentElement.scrollWidth), `${width}px`).toBeLessThanOrEqual(width);
     const columns = await page.getByTestId("tip-covered").evaluate(el => Math.round(el.getBoundingClientRect().top));
     const distance = await page.getByTestId("tip-distance").evaluate(el => Math.round(el.getBoundingClientRect().top));
-    // Four across on desktop, two by two below 1024px.
-    if (width >= 1024) expect(distance).toBe(columns);
-    else expect(distance).toBeGreaterThan(columns);
+    // Three across on desktop; below 1024px observed spans the first row, covered and distance share the second.
+    const observed = await page.getByTestId("tip-observed").evaluate(el => Math.round(el.getBoundingClientRect().top));
+    if (width >= 1024) {
+      expect(distance).toBe(columns);
+      expect(observed).toBe(columns);
+    } else {
+      expect(distance).toBe(columns);
+      expect(columns).toBeGreaterThan(observed);
+    }
   }
 });
 

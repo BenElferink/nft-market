@@ -28,7 +28,7 @@ func pureMixed(t *testing.T) *mixedFixture {
 }
 
 func collectionTestWire(policy string) store.Document {
-	return store.Document{"policyId": policy, "chain": "cardano", "title": "Policy 00000000", "description": "", "logo": "", "banner": "", "socials": store.Document{}, "ownerAddress": "", "nftCount": 64, "assetCount": 64, "floorLovelace": mixedPrice, "volumeLovelace": mixedVolume}
+	return store.Document{"policyId": policy, "chain": "cardano", "title": "LoadAsset", "description": "", "logo": "", "banner": "", "socials": store.Document{}, "ownerAddress": "", "nftCount": 64, "assetCount": 64, "floorLovelace": mixedPrice, "volumeLovelace": mixedVolume}
 }
 
 func publicEventFixture(m *mixedFixture, i int) store.Document {

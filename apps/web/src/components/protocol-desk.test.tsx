@@ -59,7 +59,11 @@ describe("chain tip", () => {
     expect(screen.getByTestId("tip-status")).toHaveTextContent("Synced");
     expect(within(stat("tip-covered")).getByText("Covered through")).toBeInTheDocument();
     expect(stat("tip-covered")).toHaveTextContent("123,456,789,012,000,000");
-    expect(stat("tip-target")).toHaveTextContent("Stable target");
+    expect(screen.queryByTestId("tip-target")).not.toBeInTheDocument();
+    expect(stat("tip-observed")).toHaveTextContent("Stable target = observed slot − 2,160 slots");
+    const order = ["tip-observed", "tip-covered", "tip-distance"].map(id => stat(id));
+    expect(order[0].compareDocumentPosition(order[1]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(order[1].compareDocumentPosition(order[2]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(stat("tip-observed")).toHaveTextContent("Observed live slot");
     expect(stat("tip-observed")).toHaveTextContent("123,456,789,012,345,678");
     expect(stat("tip-distance")).toHaveTextContent("343,518 slots");
@@ -69,13 +73,13 @@ describe("chain tip", () => {
     view(overview({ ...okTip, status: "stale", stableTargetSlot: null, distanceSlots: null }));
     expect(screen.getByTestId("tip-status")).toHaveTextContent("Stale");
     expect(stat("tip-observed")).toHaveTextContent("Last observed slot");
-    expect(stat("tip-target").querySelector("dd")).toHaveTextContent(/^—$/);
+    expect(stat("tip-observed")).toHaveTextContent("Stable target = observed slot − 2,160 slots");
     expect(stat("tip-distance").querySelector("dd")).toHaveTextContent(/^—$/);
   });
   it("labels an unavailable tip with every unknown value as a dash", () => {
     view(overview({ status: "unavailable", observedSlot: null, observedAt: null, stableTargetSlot: null, coveredSlot: null, distanceSlots: null, stabilitySlots: 2160, history: [] }));
     expect(screen.getByTestId("tip-status")).toHaveTextContent("Unavailable");
-    for (const id of ["tip-covered", "tip-target", "tip-observed", "tip-distance"]) expect(stat(id).querySelector("dd")).toHaveTextContent(/^—$/);
+    for (const id of ["tip-covered", "tip-observed", "tip-distance"]) expect(stat(id).querySelector("dd")).toHaveTextContent(/^—$/);
     expect(screen.queryByTestId("tip-age")).not.toBeInTheDocument();
   });
   it("keeps a zero distance as zero when the target is known", () => {

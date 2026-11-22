@@ -95,6 +95,10 @@ func runOperator(ctx context.Context, c config.Config, args []string) (result er
 		if _, err := parseMediaRefArguments(args[1:]); err != nil {
 			return err
 		}
+	case "collection-title-refresh":
+		if _, err := parseTitleRefreshArguments(args[1:]); err != nil {
+			return err
+		}
 	case "datum-accept-unavailable":
 		if len(args) < 2 || len(args) > 3 || len(args) == 3 && args[2] != "--apply" {
 			return errors.New("datum-accept-unavailable requires MANIFEST.json [--apply]")
@@ -103,7 +107,7 @@ func runOperator(ctx context.Context, c config.Config, args []string) (result er
 		return errors.New("unsupported operator operation")
 	}
 	limit := 5 * time.Minute
-	if args[0] == "media-ref-backfill" {
+	if args[0] == "media-ref-backfill" || args[0] == "collection-title-refresh" {
 		// A bulk rewrite is batched and resumable; a rerun continues where an
 		// expired bound stopped.
 		limit = 6 * time.Hour
@@ -180,6 +184,13 @@ func runOperator(ctx context.Context, c config.Config, args []string) (result er
 	}
 	if args[0] == "media-ref-backfill" {
 		value, err := mediaRefOperator(operation, db, args[1:])
+		if err != nil {
+			return err
+		}
+		return write(value)
+	}
+	if args[0] == "collection-title-refresh" {
+		value, err := titleRefreshOperator(operation, db, args[1:], os.Stdout, os.Stderr)
 		if err != nil {
 			return err
 		}

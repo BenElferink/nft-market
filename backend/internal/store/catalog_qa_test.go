@@ -4,10 +4,13 @@ import (
 	"context"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -218,6 +221,55 @@ func TestCollectionCommonWordsAreConservative(t *testing.T) {
 		{"星空 赤", "星空 青", ""},
 		{"星空の猫 赤", "星空の猫 青", "星空の猫"},
 		{"", "Berry Alba", ""},
+		{"ChilledKong", "ChilledKong8888", "ChilledKong"},
+		{"Ada Realm Plot x:-1 y:5", "Ada Realm Plot x:9 y:-1", "Ada Realm Plot"},
+		{"HOSKY C(ash Grab)NFT 1", "HOSKY C(ash Grab)NFT 99", "HOSKY C(ash Grab)NFT"},
+		{"HOSKY C(ash Grab)NFT 2282", "HOSKY C(ash Grab)NFT 2999", "HOSKY C(ash Grab)NFT"},
+		{"Kong1", "Kong9", "Kong"},
+		{"Kong", "Kongz 1", ""},
+		{"Berry 1", "Berry_9", ""},
+		{"Plot x:1", "Plot x:9", "Plot"},
+		{"Plot x:10", "Plot x:19", "Plot"},
+		{"Area51 Alien", "Area51 Base", "Area51"},
+		{"D20", "D6", ""},
+		{"Kong 1", "Promo", ""},
+		{"Kong1", "Kong19", "Kong"},
+		{"Area51", "Area519", "Area"},
+		{"Tile row:1", "Tile row:9", "Tile"},
+		{"Tile #1", "Tile #9", "Tile"},
+		{"Web3Kitty", "Web3Kitty 12", ""},
+		{"Area51", "Area51 Base", ""},
+		{"Area51 Alien", "Area51Base", ""},
+		{"CryptoD20 Red", "CryptoD20Blue", ""},
+		{"Part I: Co", "Part I: Zeta", "Part I"},
+		{"Gen 2: Co", "Gen 2: Zeta", "Gen 2"},
+		{"Cat Is: 1", "Cat Is: 9", "Cat Is"},
+		{"Cats – Red", "Cats – Blue", "Cats"},
+		{"Cats — Red", "Cats — Blue", "Cats"},
+		{"Cats • Red", "Cats • Blue", "Cats"},
+		{"Cats · Red", "Cats · Blue", "Cats"},
+		{"Cats ｜ Red", "Cats ｜ Blue", "Cats"},
+		{"Cats \"Red\"", "Cats \"Blue\"", "Cats"},
+		{"Cats 'Red'", "Cats 'Blue'", "Cats"},
+		{"Cats “Red”", "Cats “Blue”", "Cats"},
+		{"Cats ! 1", "Cats ! 9", "Cats"},
+		{"Cats $ 1", "Cats $ 9", "Cats"},
+		{"Cats № 1", "Cats № 9", "Cats"},
+		{"Ada Realm Plot x:-27 y:75", "Ada Realm Plot x:-1 y:5", "Ada Realm Plot"},
+		{"Ada Realm Plot x:-27 y:75", "Ada Realm Plot x:-27 y:9", "Ada Realm Plot"},
+		{"Plot x: -1", "Plot x: -9", "Plot"},
+		{"Plot (x:1)", "Plot (x:9)", "Plot"},
+		{"Plot ID: #A1", "Plot ID: #B2", "Plot"},
+		{"HOSKY C(ash Grab)NFT 1", "HOSKY C(ash Grab)NFT 9", "HOSKY C(ash Grab)NFT"},
+		{"Plot (Red) 1", "Plot (Red) 9", "Plot (Red)"},
+		{"Dragon Ball Z: Goku", "Dragon Ball Z: Vegeta", "Dragon Ball Z"},
+		{"Mega Man X: Zero", "Mega Man X: Sigma", "Mega Man X"},
+		{"Project X: Alpha", "Project X: Beta", "Project X"},
+		{"Generation Y: Red", "Generation Y: Blue", "Generation Y"},
+		{"Team No: Alpha", "Team No: Beta", "Team No"},
+		{"Cardano ID: Alpha", "Cardano ID: Beta", "Cardano ID"},
+		{"Gen X: 12", "Gen X: 99", "Gen X"},
+		{"Grid X:1 Y:2", "Grid X:3 Y:9", "Grid"},
 	} {
 		if got := commonCollectionStem(row.first, row.last); got != row.want {
 			t.Errorf("commonCollectionStem(%q,%q)=%q want %q", row.first, row.last, got, row.want)
@@ -256,4 +308,119 @@ func TestCollectionSharedWordsRefreshNewAssetsBurnsAndOwnerTitle(t *testing.T) {
 	}
 	catalogAsset(t, db, p, "07", "1", "Unrelated", "", 4492807)
 	check("Chosen title")
+}
+
+// NFT-440: names reported on aggro.pro, end to end through UpsertAsset
+// (AssetStem) and the collection refresh.
+func TestCollectionTitlesForReportedCollections(t *testing.T) {
+	db := catalogDB(t)
+	ctx := context.Background()
+	for _, row := range []struct {
+		policy string
+		names  []string
+		want   string
+	}{
+		{"c56d4cceb8a8550534968e1bf165137ca41e908d2d780cc1402079bd", []string{"ChilledKong", "ChilledKong1000", "ChilledKong8888", "ChilledKong2"}, "ChilledKong"},
+		{"b5240b3ae40bca2cc56b0fdfd7553724ccd18c56a98937d6b6f76265", []string{"Ada Realm Plot x:-27 y:75", "Ada Realm Plot x:9 y:-1", "Ada Realm Plot x:-1 y:5"}, "Ada Realm Plot"},
+		{"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1", []string{"HOSKY C(ash Grab)NFT 2282", "HOSKY C(ash Grab)NFT 17", "HOSKY C(ash Grab)NFT 9031"}, "HOSKY C(ash Grab)NFT"},
+		{"a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2", []string{"Lonely Piece"}, "Lonely Piece"},
+		{"a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3", []string{"Kong 1", "Promo"}, "Policy a3a3a3a3"},
+	} {
+		for i, name := range row.names {
+			catalogAsset(t, db, row.policy, fmt.Sprintf("%02x", i+1), "1", name, "", int64(4492800+i))
+		}
+		// A CIP-68 reference token never takes part in the title.
+		catalogAsset(t, db, row.policy, "000643b0ff", "1", "Reference unrelated", "", 4492900)
+		refresh(t, db, row.policy)
+		doc, err := db.Collection(ctx, row.policy)
+		if err != nil || String(doc, "title") != row.want {
+			t.Errorf("%s title=%q want %q (%v)", row.policy[:8], String(doc, "title"), row.want, err)
+		}
+	}
+}
+
+// A derived title never ends in an unbalanced or non-word rune and is a
+// word-bounded prefix of every stem in the sorted range.
+func TestCommonCollectionStemProperties(t *testing.T) {
+	pieces := []string{"Cats", "Kong", "Plot", "Ada", "Realm", "x:", "y:", "ID:", "#", "-", "1", "9", "27", "A", "b", " ", " ", "(", ")", "[", "]", "\"", "'", "–", "•", "!", "$", "№", ":", "_", "Web3", "é", "ñ"}
+	seed := uint64(88172645463325252)
+	next := func(n int) int {
+		seed ^= seed << 13
+		seed ^= seed >> 7
+		seed ^= seed << 17
+		return int(seed % uint64(n))
+	}
+	stem := func() string {
+		var b strings.Builder
+		for i, n := 0, 1+next(7); i < n; i++ {
+			b.WriteString(pieces[next(len(pieces))])
+		}
+		return strings.Join(strings.Fields(b.String()), " ")
+	}
+	for i := 0; i < 200000; i++ {
+		var stems []string
+		for j, n := 0, 2+next(3); j < n; j++ {
+			stems = append(stems, stem())
+		}
+		first, last := stems[0], stems[0]
+		for _, s := range stems {
+			first, last = min(first, s), max(last, s)
+		}
+		title := commonCollectionStem(first, last)
+		if title == "" {
+			continue
+		}
+		if first == last {
+			continue
+		}
+		end, _ := utf8.DecodeLastRuneInString(title)
+		if !stemWordRune(end) {
+			opener, ok := closingBracket[end]
+			if !ok || strings.Count(title, string(opener)) < strings.Count(title, string(end)) {
+				t.Fatalf("%q,%q -> %q ends in a non-word or unbalanced rune", first, last, title)
+			}
+		}
+		for _, s := range []string{first, last} {
+			if !strings.HasPrefix(s, title) {
+				t.Fatalf("%q,%q -> %q is not a prefix of %q", first, last, title, s)
+			}
+			rest, _ := utf8.DecodeRuneInString(s[len(title):])
+			if rest != utf8.RuneError && (unicode.IsLetter(rest) || unicode.IsMark(rest)) {
+				t.Fatalf("%q,%q -> %q cuts inside a word of %q", first, last, title, s)
+			}
+		}
+	}
+}
+
+// A word-valued "Title L: Word" never loses its label L.
+func TestWordValuedLabelIsKept(t *testing.T) {
+	for _, label := range []string{"X", "Y", "Z", "x", "y", "ID", "id", "No", "Nr", "Num", "Lat", "Lon", "Lng", "Row", "Col", "I", "Q"} {
+		for _, words := range [][2]string{{"Alpha", "Beta"}, {"Goku", "Vegeta"}, {"Red", "Blue"}} {
+			first, last := "Title "+label+": "+words[0], "Title "+label+": "+words[1]
+			if first > last {
+				first, last = last, first
+			}
+			if got, want := commonCollectionStem(first, last), "Title "+label; got != want {
+				t.Errorf("commonCollectionStem(%q,%q)=%q want %q", first, last, got, want)
+			}
+		}
+	}
+}
+
+func TestDeriveCollectionTitleMatchesRefreshRules(t *testing.T) {
+	p := "c56d4cceb8a8550534968e1bf165137ca41e908d2d780cc1402079bd"
+	for _, row := range []struct {
+		stems      int
+		stem, a, b string
+		want       string
+	}{
+		{1, "Solo", "Solo", "Solo", "Solo"},
+		{2, "Kong", "ChilledKong", "ChilledKong8888", "ChilledKong"},
+		{2, "", "Kong 1", "Promo", "Policy c56d4cce"},
+		{0, "", "", "", "Policy c56d4cce"},
+	} {
+		if got := DeriveCollectionTitle(p, row.stems, row.stem, row.a, row.b); got != row.want {
+			t.Errorf("DeriveCollectionTitle(%d,%q,%q,%q)=%q want %q", row.stems, row.stem, row.a, row.b, got, row.want)
+		}
+	}
 }
