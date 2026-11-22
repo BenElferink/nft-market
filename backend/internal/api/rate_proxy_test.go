@@ -3,7 +3,9 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -343,4 +345,81 @@ func TestADARateCancellationDoesNotPoisonBackoffOrCache(t *testing.T) {
 		t.Fatal("cancellation changed backoff or cache")
 	}
 	assertRate(t, s, 0.7)
+}
+
+type rateLogs struct {
+	mu    sync.Mutex
+	lines []string
+}
+
+func (h *rateLogs) Enabled(context.Context, slog.Level) bool { return true }
+func (h *rateLogs) WithAttrs([]slog.Attr) slog.Handler       { return h }
+func (h *rateLogs) WithGroup(string) slog.Handler            { return h }
+func (h *rateLogs) Handle(_ context.Context, r slog.Record) error {
+	line := r.Message
+	r.Attrs(func(a slog.Attr) bool { line += fmt.Sprintf(" %s=%s", a.Key, a.Value); return true })
+	h.mu.Lock()
+	h.lines = append(h.lines, line)
+	h.mu.Unlock()
+	return nil
+}
+
+func captureRateLogs(t *testing.T) *rateLogs {
+	t.Helper()
+	h := &rateLogs{}
+	prev := slog.Default()
+	slog.SetDefault(slog.New(h))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+	return h
+}
+
+func (h *rateLogs) want(t *testing.T, lines ...string) {
+	t.Helper()
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if fmt.Sprint(h.lines) != fmt.Sprint(lines) {
+		t.Fatalf("log lines %q want %q", h.lines, lines)
+	}
+}
+
+func TestADARateLogsFallbackTimeoutWhenBothSourcesHang(t *testing.T) {
+	logs := captureRateLogs(t)
+	s := remoteRateServer(t, func(r *http.Request) (*http.Response, error) {
+		<-r.Context().Done()
+		return nil, r.Context().Err()
+	})
+	_, err := s.rate(rateRequest())
+	publicStatus(t, err, 503)
+	logs.want(t, "ADA rate source failed source=coingecko class=timeout", "ADA rate source failed source=coinbase class=timeout")
+	// A second failure inside the log interval, past the backoff, adds no lines.
+	s.rateRetryAt = time.Time{}
+	s.Provider.HTTP.Transport = rateTransport(func(*http.Request) (*http.Response, error) { return rateResponse(503, `{}`), nil })
+	_, _ = s.rate(rateRequest())
+	logs.want(t, "ADA rate source failed source=coingecko class=timeout", "ADA rate source failed source=coinbase class=timeout")
+}
+
+func TestADARateLogClassesSeparateRateLimitFromTimeoutAndStatus(t *testing.T) {
+	logs := captureRateLogs(t)
+	s := remoteRateServer(t, func(r *http.Request) (*http.Response, error) {
+		if r.URL.Host == "api.coingecko.com" {
+			return rateResponse(429, `secret upstream body`), nil
+		}
+		return rateResponse(503, `secret upstream body`), nil
+	})
+	_, err := s.rate(rateRequest())
+	publicStatus(t, err, 503)
+	logs.want(t, "ADA rate source failed source=coingecko class=rate_limited", "ADA rate source failed source=coinbase class=http_503")
+}
+
+func TestADARateLogsNothingWhenCallerLeaves(t *testing.T) {
+	logs := captureRateLogs(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	s := remoteRateServer(t, func(r *http.Request) (*http.Response, error) {
+		cancel()
+		return nil, r.Context().Err()
+	})
+	if _, err := s.rate(rateRequest().WithContext(ctx)); !errors.Is(err, context.Canceled) {
+		t.Fatalf("err=%v", err)
+	}
+	logs.want(t)
 }

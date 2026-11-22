@@ -95,7 +95,7 @@ func TestRemoteFiatReadsHaveExactUncredentialedBounds(t *testing.T) {
 		method, url, key string
 		body             any
 		bound            int64
-	}{{"POST", endpoint, "", nil, 10000}, {"GET", endpoint + "&other=x", "", nil, 10000}, {"GET", endpoint, "secret", nil, 10000}, {"GET", endpoint, "", map[string]string{}, 10000}, {"GET", endpoint, "", nil, 10001}, {"GET", endpoint, "", nil, 0}, {"GET", "https://api.coinbase.com.evil.invalid/v2/prices/ADA-USD/spot", "", nil, 10000}} {
+	}{{"POST", endpoint, "", nil, 10000}, {"GET", endpoint + "?other=x", "", nil, 10000}, {"GET", "https://api.coinbase.com/v2/exchange-rates?currency=ADA", "", nil, 10000}, {"GET", endpoint, "secret", nil, 10000}, {"GET", endpoint, "", map[string]string{}, 10000}, {"GET", endpoint, "", nil, 10001}, {"GET", endpoint, "", nil, 0}, {"GET", "https://api.coinbase.com.evil.invalid/v2/prices/ADA-USD/spot", "", nil, 10000}} {
 		if remoteFiatRead(tc.method, tc.url, tc.key, tc.body, tc.bound) {
 			t.Fatal("expanded local fiat capability", tc)
 		}

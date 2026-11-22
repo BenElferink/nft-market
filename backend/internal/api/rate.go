@@ -28,7 +28,11 @@ const (
 func validRate(n float64) bool { return n > 0 && n <= 1000 && !math.IsNaN(n) && !math.IsInf(n, 0) }
 
 // rateFailure names a failure without upstream text, so it is safe to log.
-func rateFailure(ctx context.Context, err error) string {
+// provider.Client.Request sleeps through a 429 with 1, 2 and 4 s backoffs and,
+// when the context ends mid-sleep, returns the bare context error. A transport
+// timeout is always wrapped (safeTransportError), so a bare context error means
+// the source was rate limiting us until the leg's deadline.
+func rateFailure(err error) string {
 	var status provider.HTTPError
 	switch {
 	case err == nil:
@@ -37,7 +41,9 @@ func rateFailure(ctx context.Context, err error) string {
 		return "http_" + strconv.Itoa(status.Status)
 	case errors.Is(err, provider.ErrResponseTooLarge):
 		return "too_large"
-	case errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded):
+	case err == context.DeadlineExceeded || err == context.Canceled:
+		return "rate_limited"
+	case errors.Is(err, context.DeadlineExceeded):
 		return "timeout"
 	}
 	return "error"
@@ -55,7 +61,7 @@ func (s *Server) rateLog(source, class string) {
 	slog.Warn("ADA rate source failed", "source", source, "class", class)
 }
 
-func (s *Server) fetchRate(ctx context.Context) (float64, bool) {
+func (s *Server) fetchRate(caller, ctx context.Context) (float64, bool) {
 	var gecko struct {
 		Cardano struct {
 			USD float64 `json:"usd"`
@@ -63,13 +69,13 @@ func (s *Server) fetchRate(ctx context.Context) (float64, bool) {
 	}
 	primary, stop := context.WithTimeout(ctx, ratePrimary)
 	err := s.Provider.Request(primary, "GET", geckoURL, "", nil, &gecko, 10000)
-	class := rateFailure(primary, err)
+	class := rateFailure(err)
 	stop()
 	if err == nil && validRate(gecko.Cardano.USD) {
 		delete(s.rateLogged, "coingecko")
 		return gecko.Cardano.USD, true
 	}
-	if ctx.Err() == nil {
+	if caller.Err() == nil {
 		s.rateLog("coingecko", class)
 	}
 	var spot struct {
@@ -87,8 +93,8 @@ func (s *Server) fetchRate(ctx context.Context) (float64, bool) {
 		}
 		err = nil
 	}
-	if ctx.Err() == nil {
-		s.rateLog("coinbase", rateFailure(ctx, err))
+	if caller.Err() == nil {
+		s.rateLog("coinbase", rateFailure(err))
 	}
 	return 0, false
 }
@@ -121,7 +127,7 @@ func (s *Server) rate(r *http.Request) (any, error) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), rateBudget)
 	defer cancel()
-	rate, ok := s.fetchRate(ctx)
+	rate, ok := s.fetchRate(r.Context(), ctx)
 	if ok {
 		s.rateValue, s.rateUpdated, s.rateRetryAt = rate, time.Now(), time.Time{}
 		return store.Document{"usdPerAda": rate}, nil
