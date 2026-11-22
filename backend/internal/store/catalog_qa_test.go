@@ -270,6 +270,41 @@ func TestCollectionCommonWordsAreConservative(t *testing.T) {
 		{"Cardano ID: Alpha", "Cardano ID: Beta", "Cardano ID"},
 		{"Gen X: 12", "Gen X: 99", "Gen X"},
 		{"Grid X:1 Y:2", "Grid X:3 Y:9", "Grid"},
+		// NFT-492: a stray edition letter or label cut directly before digits.
+		{"Karavahana p2", "Karavahana p7", "Karavahana"}, // real asset names (3db92e8f)
+		{"DPGenesis D1", "DPGenesis D9", "DPGenesis"},    // real: "DPGenesis D1 03116" (164da077)
+		// Real names from the public API (policy prefix in the NFT-492 manifest).
+		{"spacecoins ODYSSEY v1", "spacecoins ODYSSEY v10", "spacecoins ODYSSEY"},                                      // 0815a731
+		{"Facing Infinity V1 [Bokeh-Vision]", "Facing Infinity V3 [Bokeh-Vision]", "Facing Infinity"},                  // 17ca7d51
+		{"VR Party Season Pass B2236", "VR Party Season Pass B2284", "VR Party Season Pass"},                           // 2649cb2c
+		{"Karavahana p10", "Karavahana p9", "Karavahana"},                                                              // 342155f7
+		{"NOIRBLOCK#A", "NOIRBLOCK#A104", "NOIRBLOCK"},                                                                 // 40a16dae
+		{"Skull-Jammiez V1", "Skull-Jammiez V7 [Bokeh-Vision]", "Skull-Jammiez"},                                       // 4323bc00
+		{"“Painfully Beautiful” (1 of 19)", "“Painfully Beautiful” (Original)", "Painfully Beautiful"},                 // 456e0de4
+		{"Thai Smile Elephant C1001", "Thai Smile Elephant C1140", "Thai Smile Elephant"},                              // 514b951c
+		{"Title certificate N27C1 - Pablo van Vinci", "Title certificate N7C1 - Pablo van Vinci", "Title certificate"}, // 59200521
+		{"King Charles S", "King Charles S1", "King Charles"},                                                          // 7fef75a0
+		{"Eudaimonia W1001", "Eudaimonia W1048", "Eudaimonia"},                                                         // 8f43df9d
+		{"SparKs No1", "SparKs No2", "SparKs"},                                                                         // 95ae5f80
+		{"aeoniumsky TM", "aeoniumsky TM17", "aeoniumsky TM"},                                                          // 13e22a7a stays
+		{"spacecoins ODYSSEY v1", "spacecoins ODYSSEY v9", "spacecoins ODYSSEY"},
+		{"Facing Infinity V1", "Facing Infinity V30", "Facing Infinity"},
+		{"NOIRBLOCK#A1", "NOIRBLOCK#A9", "NOIRBLOCK"},
+		{"Skull-Jammiez V1", "Skull-Jammiez V9", "Skull-Jammiez"},
+		{"King Charles S1", "King Charles S99", "King Charles"},
+		{"SparKs No1", "SparKs No9", "SparKs"},
+		{"SparKs Nr1", "SparKs Nr9", "SparKs"},
+		{"Plot Row1", "Plot Row9", "Plot"},
+		{"X A1", "X A9", ""},
+		{"“Painfully Beautiful", "“Painfully Beauty", "Painfully"},
+		{"“Painfully Beautiful 1", "“Painfully Beautiful 9", "Painfully Beautiful"},
+		{"“Quoted” Cats 1", "“Quoted” Cats 9", "“Quoted” Cats"},
+		{"Cardi-B1", "Cardi-B9", "Cardi-B"},
+		{"He's1", "He's9", "He's"},
+		{"D.O.C1", "D.O.C9", "D.O.C"},
+		{"Dragon Ball Z 1", "Dragon Ball Z 9", "Dragon Ball Z"},
+		{"Convict Kitty1", "Convict Kitty9", "Convict Kitty"},
+		{"Set free1", "Set free9", "Set free"},
 	} {
 		if got := commonCollectionStem(row.first, row.last); got != row.want {
 			t.Errorf("commonCollectionStem(%q,%q)=%q want %q", row.first, row.last, got, row.want)

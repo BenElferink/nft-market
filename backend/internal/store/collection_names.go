@@ -99,7 +99,11 @@ func commonCollectionStem(first, last string) string {
 			cut--
 		}
 	}
-	prefix := trimStemTail(string(a[:cut]), first, last)
+	raw := a[:cut]
+	if first != last && cut > 0 && unicode.IsLetter(raw[cut-1]) {
+		raw = dropStemLabelToken(raw)
+	}
+	prefix := dropUnmatchedOpeningQuote(trimStemTail(string(raw), first, last))
 	letters := 0
 	for _, r := range prefix {
 		if unicode.IsLetter(r) {
@@ -114,6 +118,36 @@ func commonCollectionStem(first, last string) string {
 		return ""
 	}
 	return prefix
+}
+
+// dropStemLabelToken handles a cut made directly between a letter and digits
+// ("Karavahana p2".."p7", "SparKs No1"): when the last token, after a space, "#"
+// or "_", is a single letter or a label word, it is an edition marker and is
+// dropped. Other separators keep it ("Cardi-B", "He's", "D.O.C").
+func dropStemLabelToken(r []rune) []rune {
+	i := len(r)
+	for i > 0 && r[i-1] != ' ' && r[i-1] != '#' && r[i-1] != '_' && r[i-1] != '\t' {
+		i--
+	}
+	if i == 0 {
+		return r
+	}
+	token := string(r[i:])
+	if utf8.RuneCountInString(token) == 1 || stemLabelWords[strings.ToLower(token)] {
+		return r[:i]
+	}
+	return r
+}
+
+// dropUnmatchedOpeningQuote removes a leading quote that nothing closes.
+func dropUnmatchedOpeningQuote(s string) string {
+	r, size := utf8.DecodeRuneInString(s)
+	closer := map[rune]rune{'“': '”', '‘': '’', '"': '"', '«': '»', '„': '“'}
+	c, ok := closer[r]
+	if !ok || strings.ContainsRune(s[size:], c) {
+		return s
+	}
+	return strings.Join(strings.Fields(s[size:]), " ")
 }
 
 // trimStemTail removes what cannot end a title until nothing more changes:

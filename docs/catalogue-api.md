@@ -62,7 +62,9 @@ and `Berry Aquamarine` infer `Berry`.
 
 The fallback is case-sensitive and conservative: partial-word matches, generic
 names such as `NFT`, very short prefixes and inconsistent separators do not
-produce a title. Conflicting names fall back to `Policy <prefix>`. Empty names
+produce a title. A single letter or a label word such as `No` left directly
+before the numbers (`Karavahana p2`, `SparKs No1`) and an unmatched opening
+quote are not kept. Conflicting names fall back to `Policy <prefix>`. Empty names
 and reference tokens do not determine the name. Mint/burn/metadata refreshes
 recalculate the result under the collection lock; owner overrides survive.
 
