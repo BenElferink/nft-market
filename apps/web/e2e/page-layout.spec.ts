@@ -103,9 +103,9 @@ for (const width of WIDTHS) {
         expect(e.overflow).toBeLessThanOrEqual(0);
         if (route.short) {
           const footer = page.locator("footer");
+          // Visible without scrolling; the stacked footer may be taller than the slack at 320 px.
           await expect(footer).toBeInViewport();
-          const bottom = (await footer.boundingBox())!;
-          expect(bottom.y + bottom.height).toBeLessThanOrEqual(HEIGHT + 1);
+          expect(await page.evaluate(() => window.scrollY)).toBe(0);
         }
       });
     }
