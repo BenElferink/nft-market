@@ -1,11 +1,11 @@
 "use client";
 
-import { formatAgo } from "@aggro/tx";
 import { assetPath, collectionPath } from "@aggro/types";
 import type { ActivityEvent } from "@/lib/catalog-types";
 import { ActivityKindBadge, OfferIcon } from "@/components/activity-kind-badge";
 import { Badge, badgeIconClass } from "@/components/badge";
 import { AssetCard, AssetCardPrice } from "@/components/asset-card";
+import { EventAgo } from "@/components/time-ago";
 import { VenueBadge } from "@/components/venue-badge";
 import { NativeAssets, NativeListingPrice } from "@/components/native-assets";
 
@@ -42,6 +42,6 @@ export function ActivityCard({ event }: { event: ActivityEvent }) {
       amountTestId="activity-card-amount"
     />}
     metadata={<>{orderTotal && event.members?.length ? <span className="break-words text-[11px] text-muted">{event.members.length} asset {event.members.length === 1 ? "type" : "types"} · {unknownPrice ? "transferred" : "price for the complete order"}</span> : null}<VenueBadge venue={event.venue} chain={event.chain} size="s" />
-      <time className="shrink-0 text-[11px] text-muted" dateTime={validDate ? date.toISOString() : undefined} suppressHydrationWarning>{validDate ? formatAgo(event.at) : event.ago}</time></>}
+      <time className="tabular shrink-0 text-[11px] text-muted" dateTime={validDate ? date.toISOString() : undefined}><EventAgo event={event} /></time></>}
   />;
 }

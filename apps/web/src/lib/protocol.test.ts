@@ -23,6 +23,7 @@ describe("protocol formatting", () => {
     expect(formatObservedAge("2026-11-20T11:59:48Z", now)).toBe("Observed 12 s ago");
     expect(formatObservedAge("2026-11-20T11:55:00Z", now)).toBe("Observed 5 min ago");
     expect(formatObservedAge("2026-11-20T12:00:05Z", now)).toBeNull();
+    expect(formatObservedAge("2026-11-20T12:00:04.999Z", now)).toBe("Observed 0 s ago");
     expect(formatObservedAge(null, now)).toBeNull();
     expect(formatObservedAge("nope", now)).toBeNull();
   });

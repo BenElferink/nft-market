@@ -14,6 +14,7 @@ import { Badge, type BadgeVariant } from "@/components/badge";
 import { ChainMark } from "@/components/brand-marks";
 import { CopyButton } from "@/components/copy-button";
 import { PageIntro } from "@/components/page-intro";
+import { TipAge } from "@/components/protocol-tip-age";
 import { PERSONAL_NAV } from "@/lib/nav";
 import {
   ALL_ACTIONS,
@@ -22,7 +23,6 @@ import {
   actionLabel,
   buildVenueRows,
   formatLovelaceAda,
-  formatObservedAge,
   formatShare,
   formatSlot,
   formatSlotDistance,
@@ -110,8 +110,7 @@ function Sparkline({ points, name, unit, colorClass }: { points: TipPoint[]; nam
   );
 }
 
-function ChainTip({ tip, now, chain }: { tip: ProtocolTip; now: number; chain: string }) {
-  const age = formatObservedAge(tip.observedAt, now);
+function ChainTip({ tip, chain }: { tip: ProtocolTip; chain: string }) {
   const headingId = `tip-${chain}`;
   return (
     <section aria-labelledby={headingId} className="surface-panel space-y-3 p-3 sm:p-4" data-testid="chain-tip" data-status={tip.status}>
@@ -121,7 +120,7 @@ function ChainTip({ tip, now, chain }: { tip: ProtocolTip; now: number; chain: s
           <span aria-hidden="true" className={`mr-1.5 inline-block size-2 rounded-full ${TIP_DOT[tip.status]}`} data-testid="tip-dot" />
           {TIP_STATUS_LABEL[tip.status]}
         </Badge>
-        {age ? <span className="text-xs text-muted" data-testid="tip-age">{age}</span> : null}
+        <TipAge observedAt={tip.observedAt} />
       </div>
       <dl className="grid grid-cols-2 gap-x-3 gap-y-4 lg:grid-cols-3">
         {/* Spans the full row below lg so three cells never leave a hole in the two-column layout. */}
@@ -342,7 +341,7 @@ function MidnightSoon() {
   );
 }
 
-export function ProtocolDesk({ overview, release, now }: { overview: ProtocolOverview; release: ContractRelease | null; now: number }) {
+export function ProtocolDesk({ overview, release }: { overview: ProtocolOverview; release: ContractRelease | null }) {
   return (
     <div className="space-y-6" data-testid="protocol-desk">
       <PageIntro title="Protocol" />
@@ -353,7 +352,7 @@ export function ProtocolDesk({ overview, release, now }: { overview: ProtocolOve
             <h2 id={`chain-${chain.chain}`} className="text-lg font-semibold tracking-tight">{chainName(chain.chain)}</h2>
             <span className="text-xs capitalize text-muted">{chain.network}</span>
           </div>
-          <ChainTip tip={chain.tip} now={now} chain={chain.chain} />
+          <ChainTip tip={chain.tip} chain={chain.chain} />
           <Venues chain={chain} />
         </section>
       ))}

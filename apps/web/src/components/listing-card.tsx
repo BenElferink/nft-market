@@ -3,7 +3,7 @@
 import Link from "next/link";
 import type { Listing } from "@aggro/types";
 import { assetPath, collectionPath, defaultCollectionTitle, listingHasAsk } from "@aggro/types";
-import { formatAgo } from "@aggro/tx";
+import { TimeAgo } from "@/components/time-ago";
 import { AssetCard, AssetCardPrice } from "@/components/asset-card";
 import { ActivityKindBadge } from "@/components/activity-kind-badge";
 import { AssetKindBadge, ChainBadge, VenueBadge } from "@/components/venue-badge";
@@ -30,7 +30,6 @@ export function ListingCard({
   const spent = useListingSpent(listing.id);
   const listed = listingHasAsk(listing);
   const listedAt = listing.listedAt ? Date.parse(listing.listedAt) : NaN;
-  const listedAgo = listed && Number.isFinite(listedAt) ? formatAgo(listedAt) : undefined;
   const href = assetPath(listing.asset.unit, listing.chain);
   if (spent) return null;
 
@@ -48,7 +47,7 @@ export function ListingCard({
     </Link>}
     quote={listing.recoveryOnly ? <p className="text-xs text-muted">Owner recovery</p> : listing.marketOrder || listing.nativePrice || listing.priceAssets?.length ? <ListingNativeConsideration listing={listing} /> : <AssetCardPrice label={listed ? "Current ask" : "No current ask"} amount={listed ? listing.priceLovelace : undefined} chain={listing.chain} amountTestId="listing-card-amount" />}
     metadata={listed ? <><VenueBadge venue={listing.venue} chain={listing.chain} />
-      {listedAgo ? <time className="shrink-0 text-[11px] text-muted" data-testid="listed-ago" dateTime={listing.listedAt} suppressHydrationWarning>{listedAgo}</time> : null}</> : showChain ? <ChainBadge chain={listing.chain} /> : undefined}
+      {Number.isFinite(listedAt) ? <time className="tabular shrink-0 text-[11px] text-muted" data-testid="listed-ago" dateTime={listing.listedAt}><TimeAgo at={listedAt} /></time> : null}</> : showChain ? <ChainBadge chain={listing.chain} /> : undefined}
     actions={<ListingCardActions listing={listing} showMigrate={showMigrate} onBuy={onBuy} />}
   />;
 }
