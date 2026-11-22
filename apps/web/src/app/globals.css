@@ -33,6 +33,9 @@
   --ambient-ink: #7c3aed;
   --shadow-card: 0 6px 24px -14px rgba(24, 39, 75, 0.2);
   --shadow-raised: 0 20px 70px -28px rgba(24, 39, 75, 0.25);
+  --page-gutter: 1rem;
+  --page-max: 80rem;
+  --header-height: 4.25rem;
   --radius-control: 0.75rem;
   --radius-card: 1.25rem;
   --motion-fast: 160ms;
@@ -108,6 +111,8 @@ html.dark {
 @layer base {
   html {
     color-scheme: light;
+    /* The sticky header is --header-height tall; keep focus and anchors clear of it (WCAG 2.4.11). */
+    scroll-padding-top: calc(var(--header-height) + 0.75rem);
   }
   html.dark {
     color-scheme: dark;
@@ -1207,6 +1212,14 @@ html.dark .ranked-list-quote-chain {
   }
 }
 
+/* One gutter and one maximum width shared by header, main and footer. */
+.page-frame {
+  margin-inline: auto;
+  width: 100%;
+  max-width: var(--page-max);
+  padding-inline: var(--page-gutter);
+}
+
 .site-header {
   position: sticky;
   top: 0;
@@ -1526,7 +1539,7 @@ html.dark .ranked-list-quote-chain {
   [data-testid="wallet-button"][data-compact] .header-wallet-dot { display: none; }
 }
 @media (max-width: 389px) {
-  .header-inner { padding-inline: 0.75rem; gap: 0.5rem; }
+  .header-inner { gap: 0.5rem; }
   .header-inner [data-testid="pro-tag"] { display: none; }
 }
 
