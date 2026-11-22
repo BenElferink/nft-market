@@ -36,6 +36,23 @@ func (a *EvidenceArchive) ReadEvidence(ctx context.Context, k evidence.Key) (evi
 	return a.reader().ReadEvidence(ctx, k)
 }
 
+// captureDependenciesSQL links a captured record to the records of the same
+// transaction: those whose own context names it, plus datums observed with it.
+// Discovery runs it for every captured component inside the history fence, so
+// its cost must follow that transaction, not the archive. An OR of the two
+// conditions reads every datum record. Both MATERIALIZED and the bare id lookup
+// in observed are load-bearing: network or kind beside that lookup lets stale
+// or missing statistics pick (network,kind,hash) and scan every datum again.
+const captureDependenciesSQL = `WITH direct AS(
+ SELECT r.id,r.kind FROM evidence_archive_records r WHERE r.network=$2 AND r.context->>'transactionId'=$3
+), observed AS MATERIALIZED(
+ SELECT r.id,r.network,r.kind FROM evidence_archive_records r
+ WHERE r.id=ANY(ARRAY(SELECT o.record_id FROM evidence_archive_observations o WHERE o.context->>'transactionId'=$3))
+), related AS(
+ SELECT id,kind FROM direct WHERE id<>$1
+ UNION SELECT id,kind FROM observed WHERE network=$2 AND kind='datum' AND id<>$1
+) INSERT INTO evidence_archive_dependencies(parent_id,child_id) SELECT id,$1 FROM related WHERE kind<>'datum' UNION SELECT $1,id FROM related WHERE $4<>'datum' ON CONFLICT DO NOTHING`
+
 // CaptureEvidence must share the caller's source/checkpoint transaction. The
 // caller authenticates original ledger identity before capture. No object I/O.
 func CaptureEvidence(ctx context.Context, tx pgx.Tx, p evidence.Payload, c archive.Context) (int64, error) {
@@ -91,7 +108,7 @@ func CaptureEvidence(ctx context.Context, tx pgx.Tx, p evidence.Payload, c archi
 	if c.TransactionID != "" {
 		// Original components are the roots of their selected transaction evidence.
 		// A shared datum does not pin unrelated creator transactions in reverse.
-		if _, err = tx.Exec(ctx, `WITH related AS(SELECT r.id,r.kind FROM evidence_archive_records r WHERE r.network=$2 AND r.id<>$1 AND (r.context->>'transactionId'=$3 OR (r.kind='datum' AND EXISTS(SELECT FROM evidence_archive_observations o WHERE o.record_id=r.id AND o.context->>'transactionId'=$3)))) INSERT INTO evidence_archive_dependencies(parent_id,child_id) SELECT id,$1 FROM related WHERE kind<>'datum' UNION SELECT $1,id FROM related WHERE $4<>'datum' ON CONFLICT DO NOTHING`, id, p.Key.Network, c.TransactionID, string(p.Key.Kind)); err != nil {
+		if _, err = tx.Exec(ctx, captureDependenciesSQL, id, p.Key.Network, c.TransactionID, string(p.Key.Kind)); err != nil {
 			return 0, err
 		}
 	}

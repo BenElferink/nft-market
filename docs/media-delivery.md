@@ -58,7 +58,9 @@ NFT images, using units the API resolves and stores in the collection body:
 
 Units are written, not computed on read: `RefreshLockedCollection` calls
 `store.RefreshCollectionMediaUnits` in its transaction, and the signed settings save
-calls it in the same transaction as the logo/banner UPDATE. A body marker
+calls it in the same transaction as the logo/banner UPDATE. `RefreshLockedCollectionMedia`
+(history commits) writes the same units from the latest-mint row it chose, looking up
+only artwork that row cannot answer. A body marker
 `mediaUnitsFor` (not in the API schema) records the logo/banner pair last resolved.
 Collections no refresh has touched are settled by `BackfillCollectionMediaUnits`, run by
 the periodic `market-start` job: at most 50 collections per pass with an IPFS logo or
