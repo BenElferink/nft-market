@@ -1,13 +1,14 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, within } from "@testing-library/react";
 import type { ContractRelease } from "@aggro/api";
 import { VENUE_CAPABILITIES } from "@aggro/types";
 import { ProtocolDesk, explorerScriptUrl } from "./protocol-desk";
 import type { ProtocolChain, ProtocolOverview, ProtocolTip, ProtocolVenue } from "@/lib/protocol";
 
-afterEach(cleanup);
-
 const NOW = Date.parse("2026-11-20T12:00:30Z");
+beforeEach(() => { vi.spyOn(Date, "now").mockReturnValue(NOW); });
+afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+
 const zero = { count: 0, volumeLovelace: "0" };
 const liquidity = (listingCount: number, d30: string, count30 = 1) => ({
   listingCount,
@@ -47,7 +48,7 @@ const release: ContractRelease = {
     registry: { cbor: "", hash: "d".repeat(56), address: "addr1reg", language: "PlutusV3" },
   },
 };
-const view = (data = overview(), rel: ContractRelease | null = release) => render(<ProtocolDesk overview={data} release={rel} now={NOW} />);
+const view = (data = overview(), rel: ContractRelease | null = release) => render(<ProtocolDesk overview={data} release={rel} />);
 const stat = (id: string) => screen.getByTestId(id);
 const supportedActions = (card: HTMLElement) =>
   [...within(card).getByTestId("venue-actions").querySelectorAll<HTMLElement>("[data-supported='true']")].map(li => li.dataset.action);

@@ -41,12 +41,15 @@ export function formatLovelaceAda(lovelace: bigint | string | null | undefined):
   return `${negative ? "-" : ""}₳${groupDigits(whole.toString())}${fraction ? `.${fraction}` : ""}`;
 }
 
+// The age follows the browser's clock, which can trail the API's slightly (the API allows the same skew).
+const CLOCK_SKEW_MS = 5000;
+
 /** Observed age in whole seconds/minutes/hours; unknown or future timestamps return null. */
 export function formatObservedAge(observedAt: string | null | undefined, now: number): string | null {
   if (!observedAt) return null;
   const at = Date.parse(observedAt);
-  if (!Number.isFinite(at) || at > now) return null;
-  const seconds = Math.floor((now - at) / 1000);
+  if (!Number.isFinite(at) || at - now >= CLOCK_SKEW_MS) return null;
+  const seconds = Math.max(0, Math.floor((now - at) / 1000));
   if (seconds < 60) return `Observed ${seconds} s ago`;
   const minutes = Math.floor(seconds / 60);
   if (minutes < 60) return `Observed ${minutes} min ago`;

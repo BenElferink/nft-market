@@ -43,6 +43,20 @@ for (const theme of ["light", "dark"] as const) {
   });
 }
 
+test("the observed age moves every second without a reload or hydration error", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", error => errors.push(error.message));
+  page.on("console", message => { if (message.type() === "error" && /hydrat/i.test(message.text())) errors.push(message.text()); });
+  await openDesign(page, "/protocol");
+  const age = page.getByTestId("tip-age");
+  await expect(age).toHaveText(/^Observed \d+ s ago$/);
+  for (let i = 0; i < 2; i++) {
+    const shown = await age.innerText();
+    await expect(age).not.toHaveText(shown, { timeout: 3000 });
+  }
+  expect(errors).toEqual([]);
+});
+
 test("protocol page never scrolls horizontally from 320px to desktop", async ({ page, request }) => {
   await request.post(`${apiURL}/__fixture/release`, { data: { visible: true } });
   await openDesign(page, "/protocol");

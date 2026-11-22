@@ -1,7 +1,8 @@
 import type { ChainId } from "@aggro/types";
 import { CHAIN_LABEL, CHAIN_TONE, resolveChain } from "@aggro/types";
-import { formatAda, formatAgo } from "@aggro/tx";
+import { formatAda } from "@aggro/tx";
 import { ChainMark } from "@/components/brand-marks";
+import { TimeAgo } from "@/components/time-ago";
 
 export function SalePriceQuote({
   priceLovelace,
@@ -46,10 +47,9 @@ export function ChainListQuote({ chain }: { chain?: ChainId }) {
   );
 }
 
-export function soldAgoLabel(soldAt: string): string {
+export function SoldAgo({ soldAt }: { soldAt: string }) {
   const at = Date.parse(soldAt);
-  if (!Number.isFinite(at)) return "recently";
-  return formatAgo(at);
+  return Number.isFinite(at) ? <TimeAgo at={at} /> : "recently";
 }
 
 export function SoldAgoQuote({ soldAt }: { soldAt: string }) {
@@ -60,8 +60,8 @@ export function SoldAgoQuote({ soldAt }: { soldAt: string }) {
       data-testid="sale-sold-at"
     >
       <p className="market-quote-label ranked-list-quote-label">Sold</p>
-      <p className="market-quote-value tabular" suppressHydrationWarning>
-        {soldAgoLabel(soldAt)}
+      <p className="market-quote-value tabular">
+        <SoldAgo soldAt={soldAt} />
       </p>
     </div>
   );

@@ -32,13 +32,13 @@ import {
 import {
   collectionRoyalty,
   compactNumber,
-  formatAgo,
   listIntent,
   offerIntent,
   readAppNetwork,
   unlistIntent,
   updatePriceIntent,
 } from "@aggro/tx";
+import { TimeAgo } from "@/components/time-ago";
 import { AssetCard, AssetCardPrice } from "@/components/asset-card";
 import { ListingNativeConsideration } from "@/components/native-assets";
 import { ActivityKindBadge } from "@/components/activity-kind-badge";
@@ -369,7 +369,6 @@ function WalletAsset({
             : "Confirm price";
 
   const listedAt = listing?.listedAt ? Date.parse(listing.listedAt) : NaN;
-  const listedAgo = Number.isFinite(listedAt) ? formatAgo(listedAt) : undefined;
 
   return (
     <>
@@ -386,7 +385,7 @@ function WalletAsset({
         quote={listing?.recoveryOnly ? <p className="text-xs text-muted">Owner recovery</p> : listing && (listing.marketOrder || listing.nativePrice || listing.priceAssets?.length) ? <ListingNativeConsideration listing={listing} /> : listing && listingHasAsk(listing) ? <AssetCardPrice label="Current ask" amount={listing.priceLovelace} chain={listing.chain} /> : undefined}
         metadata={listing && listingHasAsk(listing) ? <>
           <VenueBadge venue={listing.venue} chain={listing.chain} size="s" />
-          {listedAgo ? <time className="text-[11px] text-muted" dateTime={listing.listedAt} data-testid="wallet-listed-ago" suppressHydrationWarning>{listedAgo}</time> : null}
+          {Number.isFinite(listedAt) ? <time className="tabular text-[11px] text-muted" dateTime={listing.listedAt} data-testid="wallet-listed-ago"><TimeAgo at={listedAt} /></time> : null}
         </> : undefined}
         actions={<div className="flex min-w-0 flex-col gap-2">
         {showPrice ? (

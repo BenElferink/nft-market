@@ -6,6 +6,7 @@ import { useState } from "react";
 import type { ChainId, CollectionRecord } from "@aggro/types";
 import { formatAgo } from "@aggro/tx";
 import { ResyncGlyph } from "@/components/brand-marks";
+import { useLiveText } from "@/lib/live-clock";
 import { useWalletSession } from "@/components/wallet-session";
 import { collectionResyncMessage } from "@/lib/collection-messages";
 
@@ -81,7 +82,7 @@ export function CollectionSyncStatus({
   const busy = syncBusy({ syncStatus }) || pending;
   const canResync = assetsComplete === true && !busy;
   const lastSyncMs = lastSyncedAt ? Date.parse(lastSyncedAt) : NaN;
-  const lastSyncText = Number.isFinite(lastSyncMs) ? formatAgo(lastSyncMs) : "";
+  const lastSyncText = useLiveText(now => (Number.isFinite(lastSyncMs) ? formatAgo(lastSyncMs, now) : ""));
   const status = syncLabel({ assetsComplete, syncStatus });
   const tooltip = syncStatusTooltip({ status, assetsComplete, syncStatus, lastSyncText });
 

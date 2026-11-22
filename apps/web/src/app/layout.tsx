@@ -10,6 +10,7 @@ import {
   THEME_STORAGE_KEY,
   themeBlockingScript,
 } from "@aggro/types";
+import { LiveClockProvider } from "@/lib/live-clock";
 import { NavProgress } from "@/components/nav-progress";
 import { Providers } from "@/components/providers";
 import { Shell } from "@/components/shell";
@@ -82,6 +83,8 @@ function websiteJsonLd(origin: string): string {
   });
 }
 
+const requestTime = () => Date.now();
+
 export default async function RootLayout({ children }: LayoutProps<"/">) {
   const requestHeaders = await headers();
   const nonce = requestHeaders.get("x-nonce") ?? undefined;
@@ -92,6 +95,7 @@ export default async function RootLayout({ children }: LayoutProps<"/">) {
   ]);
   const origin = await siteOrigin();
   const shell = catalogForShell(catalog);
+  const renderedAt = requestTime();
   return (
     <html
       lang="en"
@@ -112,16 +116,18 @@ export default async function RootLayout({ children }: LayoutProps<"/">) {
         />
       </head>
       <body className="site-shell min-h-full flex flex-col bg-background text-foreground">
-        <Providers nonce={nonce} restoreWallet={restoreWallet} collections={shell.collections} events={events}>
-          <NavProgress />
-          <div className="site-content">
-            <Shell>{children}</Shell>
+        <LiveClockProvider renderedAt={renderedAt}>
+          <Providers nonce={nonce} restoreWallet={restoreWallet} collections={shell.collections} events={events}>
+            <NavProgress />
+            <div className="site-content">
+              <Shell>{children}</Shell>
 
-            {/* Vercel stuff (plugins) */}
-            <Analytics />
-            <SpeedInsights />
-          </div>
-        </Providers>
+              {/* Vercel stuff (plugins) */}
+              <Analytics />
+              <SpeedInsights />
+            </div>
+          </Providers>
+        </LiveClockProvider>
       </body>
     </html>
   );

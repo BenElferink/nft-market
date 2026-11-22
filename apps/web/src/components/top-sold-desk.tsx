@@ -8,8 +8,8 @@ import { Badge } from "@/components/badge";
 import {
   ChainListQuote,
   SalePriceQuote,
+  SoldAgo,
   SoldAgoQuote,
-  soldAgoLabel,
 } from "@/components/ranked-list-quote";
 import { AssetKindBadge, VenueBadge } from "@/components/venue-badge";
 import { ActivityKindBadge } from "@/components/activity-kind-badge";
@@ -41,7 +41,7 @@ export function SaleTile({ sale, rank }: { sale: Sale; rank?: number }) {
     subtitle={<><p className="truncate" title={collection}>{collection}</p><AssetKindBadge quantity={sale.asset.quantity} truncate /></>}
     quote={sale.priceAssets?.length ? <div className="min-w-0 space-y-1"><p className="text-[11px] text-muted">Sold for</p><NativeAssets assets={sale.priceAssets} />{/^[1-9][0-9]*$/.test(sale.priceLovelace) ? <AssetCardPrice label="ADA consideration" amount={sale.priceLovelace} chain={sale.chain} /> : null}</div> : <AssetCardPrice label="Sold for" amount={sale.priceLovelace} chain={sale.chain} amountTestId="sale-card-amount" />}
     metadata={<><VenueBadge venue={sale.venue} chain={sale.chain} />
-      <time data-testid="sale-sold-at" className="shrink-0 text-[11px] text-muted" dateTime={Number.isFinite(at) ? sale.soldAt : undefined} suppressHydrationWarning>{soldAgoLabel(sale.soldAt)}</time></>}
+      <time data-testid="sale-sold-at" className="tabular shrink-0 text-[11px] text-muted" dateTime={Number.isFinite(at) ? sale.soldAt : undefined}><SoldAgo soldAt={sale.soldAt} /></time></>}
   />;
 }
 

@@ -142,9 +142,9 @@ describe("ActivityFeed", () => {
       <ActivityFeed
         heightPx={300}
         events={[
-          { ...event(1), kind: "list", ago: "3m ago" },
-          { ...event(2), kind: "bid", label: "Bid ₳12", ago: "1h ago" },
-          { ...event(3), kind: "sale", label: "Sold Alpha", ago: "2d ago" },
+          { ...event(1), kind: "list", at: Date.now() - 3 * 60_000, ago: "stale" },
+          { ...event(2), kind: "bid", label: "Bid ₳12", at: Date.now() - 3_600_000, ago: "stale" },
+          { ...event(3), kind: "sale", label: "Sold Alpha", at: Date.now() - 2 * 86_400_000, ago: "stale" },
         ]}
       />,
     );
