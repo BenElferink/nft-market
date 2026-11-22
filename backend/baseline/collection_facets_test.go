@@ -109,6 +109,7 @@ func TestCollectionTraitFacetsRefusesTampering(t *testing.T) {
 		"CREATE RULE skip AS ON INSERT TO catalogue.collection_trait_facets DO INSTEAD NOTHING",
 		"CREATE TRIGGER skip BEFORE UPDATE ON catalogue.collection_trait_facets FOR EACH ROW EXECUTE FUNCTION suppress_redundant_updates_trigger()",
 		"CREATE TABLE catalogue.facets_child() INHERITS (catalogue.collection_trait_facets)",
+		"ALTER TABLE catalogue.collection_trait_facets ALTER count ADD GENERATED ALWAYS AS IDENTITY",
 		"REVOKE DELETE ON catalogue.collection_trait_facet_sets FROM aggro_render_broker",
 		"REVOKE ALL ON catalogue.collection_trait_facets FROM aggro_render_api,aggro_render_broker,aggro_render_backup",
 		"ALTER TABLE catalogue.collection_trait_facets DROP chain, DROP policy_id, DROP trait, DROP value, DROP count",

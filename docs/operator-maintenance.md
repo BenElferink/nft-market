@@ -366,34 +366,37 @@ selects only what is still pending, so it resumes.
 
 **Before starting.** Record the database's free storage (autoscaling is off) and,
 for a small collection, its current `view=all` `facets` for comparison in step
-5. Locally a stored pair took about 120 bytes including the index, and a set is
+5. Locally a stored pair took about 140 bytes including the index, and a set is
 bounded at 250,000 pairs. Watch
 `pg_total_relation_size('catalogue.collection_trait_facets')` during the run and
 stop it if free storage runs low.
 
 **Release order.** It needs per-service image deploys by digest. The GitHub
-delivery run cannot pause between the broker and the API: if that path is used,
-do step 1 before it runs, then do steps 3 and 5 after it.
+delivery workflow cannot be used for this release: it publishes and deploys in
+one run, and step 1 needs the published image before either deploy.
 
 1. Publish the image. From it, run `operator install-collection-trait-facets-v1`
    as a fixed owner command, then run it again and expect `applied:false`. The
-   running images ignore the new tables.
-2. Deploy the broker, wait until the previous instance is gone, and only then
-   note the UTC time as T. During the overlap the previous broker can change a
-   collection whose set the new one already wrote.
-3. Run the backfill dry run with `--refreshed-before T`, then
+   running images ignore the new tables. The API and active broker of this image
+   do not start without them.
+2. Deploy the broker and wait until the previous instance is gone.
+3. Deploy the API. Until the backfill reaches it, a collection over 25,000 rows
+   shows no filters; smaller ones are aggregated per request. The API goes first
+   because its image carries the backfill command, and its deploy would end an
+   operator shell.
+4. Note the UTC time as T, no earlier than the end of step 2: during that overlap
+   the previous broker can change a collection whose set the new one already
+   wrote. Run the backfill dry run with `--refreshed-before T`, then
    `--apply --refreshed-before T`. Expect an empty `failed`. `after.pending` is
    0, apart from collections created during the run, which their first refresh
    computes.
-4. Deploy the API. Deploying it before step 3 is safe, but collections over
-   25,000 rows show no filters until the backfill reaches them.
-5. Load `/collections/cardano/<policy>/desk?view=all`. The small collection's
-   facets match the recorded ones, apart from changes since. A large one has
-   filters.
+5. Load `/collections/cardano/<policy>/desk?view=all` for the recorded small
+   collection: its facets match, apart from changes since. A large collection
+   has a non-zero row count in `catalogue.collection_trait_facets`.
 
 **Rollback.** Roll back the API, the broker or both to the previous image. It
 needs no schema change: those images ignore the tables. A previous broker stops
 maintaining the facets, so a current API beside it serves aging sets. When the
-broker moves forward again, repeat steps 2 and 3 with a new T. Do not drop the
+broker moves forward again, repeat step 4 with a new T. Do not drop the
 tables while a current API or active broker is deployed, because neither starts
 without them.

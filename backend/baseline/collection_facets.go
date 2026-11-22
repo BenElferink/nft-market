@@ -28,6 +28,7 @@ func VerifyCollectionTraitFacets(ctx context.Context, q Querier) error {
  AND c.relowner=(SELECT datdba FROM pg_catalog.pg_database WHERE datname=current_database())
  AND e.columns=(SELECT string_agg(a.attname||' '||pg_catalog.format_type(a.atttypid,a.atttypmod)||CASE WHEN a.attnotnull THEN '' ELSE ' null' END
    ||CASE WHEN a.atthasdef THEN ' default' ELSE '' END
+   ||CASE WHEN a.attidentity<>'' OR a.attgenerated<>'' THEN ' generated' ELSE '' END
    ||CASE WHEN a.attcollation<>(SELECT t.typcollation FROM pg_catalog.pg_type t WHERE t.oid=a.atttypid) THEN ' collate' ELSE '' END,',' ORDER BY a.attnum)
   FROM pg_catalog.pg_attribute a WHERE a.attrelid=c.oid AND a.attnum>0 AND NOT a.attisdropped)
  AND e.index_def=(SELECT string_agg(pg_catalog.pg_get_indexdef(i.indexrelid)||CASE WHEN i.indisvalid AND i.indisready THEN '' ELSE ' invalid' END,';') FROM pg_catalog.pg_index i WHERE i.indrelid=c.oid)

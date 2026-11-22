@@ -16,11 +16,17 @@ const liveTraitFacetLimit = 25000
 
 // Trait text is publisher-controlled and paths repeat per leaf, so a few
 // megabytes of chain metadata can expand to hundreds of megabytes of it. A set
-// over either bound is computed as empty: it could not be used as a filter
-// list, and serving it would exhaust the desk's timeout or the API's memory.
-// Both are above a 164k-asset collection with a unique value on every asset.
+// over any bound is computed as empty: it could not be used as a filter list,
+// and serving it would exhaust the desk's timeout or the API's memory.
+//
+// Bytes are counted per pair as Go's encoder writes them, which can be six
+// times the text. Each distinct name costs the response an object, so names are
+// bounded too (to as many as one asset can have). At these bounds one response
+// peaked near 136 MB of heap. A 164k-asset collection with a short unique value
+// on every asset is inside all three.
 const (
 	maxTraitFacetPairs = 250000
+	maxTraitFacetNames = 4096
 	maxTraitFacetBytes = 16 << 20
 )
 
@@ -64,7 +70,19 @@ const collectionTraitPairsSQL = `SELECT trait,value,count(*) AS count FROM (
 // boundedTraitPairsSQL is the set the desk may show, stored or live.
 var boundedTraitPairsSQL = `WITH pairs_all AS MATERIALIZED (` + collectionTraitPairsSQL + `)
  SELECT trait,value,count FROM pairs_all WHERE (
-  SELECT count(*)<=` + strconv.Itoa(maxTraitFacetPairs) + ` AND COALESCE(sum(octet_length(trait)+octet_length(value)),0)<=` + strconv.Itoa(maxTraitFacetBytes) + ` FROM pairs_all)`
+  SELECT count(*)<=` + strconv.Itoa(maxTraitFacetNames) + `
+   AND COALESCE(sum(pairs),0)<=` + strconv.Itoa(maxTraitFacetPairs) + `
+   AND COALESCE(sum(bytes),0)<=` + strconv.Itoa(maxTraitFacetBytes) + `
+  FROM (SELECT count(*) AS pairs,sum(` + encodedBytesSQL("trait") + `+` + encodedBytesSQL("value") + `) AS bytes FROM pairs_all GROUP BY trait) names)`
+
+// encodedBytesSQL is a string's length as encoding/json writes it. to_json
+// covers quotes, backslashes and controls; Go also escapes <, >, &, U+2028 and
+// U+2029, each to six bytes.
+func encodedBytesSQL(column string) string {
+	return `(octet_length(to_json(` + column + `)::text)
+   +5*(octet_length(` + column + `)-octet_length(translate(` + column + `,'<>&','')))
+   +(octet_length(` + column + `)-octet_length(translate(` + column + `,U&'\2028\2029',''))))`
+}
 
 // refreshTraitFacetsSQL writes only the difference, so an unchanged refresh of
 // a large collection does not rewrite its whole set. The FULL JOIN can only be
@@ -77,6 +95,10 @@ var boundedTraitPairsSQL = `WITH pairs_all AS MATERIALIZED (` + collectionTraitP
 // search per row, and a chain/policy predicate would let an underestimated
 // index scan drive a nested loop over changes; both are quadratic. It is also
 // never cached: see traitFacetsExecMode.
+//
+// The delete runs before the insert, forced by added's read of removed. A table
+// analysed with a handful of rows can make the delete a sequential scan per
+// change, which must not also read every tuple this statement just inserted.
 var refreshTraitFacetsSQL = `WITH next AS (` + boundedTraitPairsSQL + `),
 have AS (SELECT ctid AS id,trait,value,count FROM collection_trait_facets WHERE chain='cardano' AND policy_id=$1),
 changes AS MATERIALIZED (
@@ -84,10 +106,11 @@ changes AS MATERIALIZED (
  FULL JOIN have ON have.trait=next.trait AND have.value=next.value AND have.count=next.count
  WHERE have.id IS NULL OR next.count IS NULL
 ), removed AS (
- DELETE FROM collection_trait_facets stale USING changes WHERE stale.ctid=changes.id
+ DELETE FROM collection_trait_facets stale USING changes WHERE stale.ctid=changes.id RETURNING 1
 ), added AS (
  INSERT INTO collection_trait_facets(chain,policy_id,trait,value,count)
- SELECT 'cardano',$1,trait,value,count FROM changes WHERE count IS NOT NULL
+ SELECT 'cardano',$1,trait,value,count FROM changes
+ WHERE count IS NOT NULL AND (SELECT count(*) FROM removed)>=0
 )
 INSERT INTO collection_trait_facet_sets(chain,policy_id,refreshed_at) VALUES('cardano',$1,clock_timestamp())
 ON CONFLICT(chain,policy_id) DO UPDATE SET refreshed_at=EXCLUDED.refreshed_at`

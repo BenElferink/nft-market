@@ -39,10 +39,12 @@ changes at the policy's next refresh. For example, a burned asset's value stays
 after the spend of the listing that carried it. In a quiet policy that next
 refresh can be days away or never come.
 
-A set over 250,000 pairs or 16 MiB of trait and value text is computed as empty.
-Both bounds are above a 164k-asset collection with a unique value on every
-asset. They exist because publisher metadata can otherwise expand to more text
-than the desk can serve.
+A set over 250,000 pairs, 4,096 trait names or 16 MiB (trait and value of each
+pair, as encoded in JSON) is computed as empty. All of its filters then
+disappear, low-cardinality ones included, and the response looks like that of a
+collection without traits. A 164k-asset collection with one short unique value
+per asset is inside the bounds. With two such values per asset it is over them.
+The bounds exist so that one response cannot exhaust the API's memory.
 
 A collection whose set was never computed (before the backfill, or before a new
 policy's first refresh) is aggregated per request while its assets and listings

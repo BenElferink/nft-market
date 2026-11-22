@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"math/rand"
 	"reflect"
@@ -588,5 +589,93 @@ func TestTraitFacetsListingFallbackProbesByUnit(t *testing.T) {
 	})
 	if err != nil || strings.Contains(plan, "Seq Scan on listings") {
 		t.Fatalf("listing fallback scans other policies %v\n%s", err, plan)
+	}
+}
+
+func TestTraitFacetsBoundPairsNamesAndEscapedBytes(t *testing.T) {
+	for _, c := range []struct {
+		name          string
+		pairs         int
+		trait, value  string
+		expectedPairs int
+	}{
+		{"pairs at the bound", maxTraitFacetPairs, `'T'`, `i::text`, maxTraitFacetPairs},
+		{"pairs over the bound", maxTraitFacetPairs + 1, `'T'`, `i::text`, 0},
+		{"names at the bound", maxTraitFacetNames, `i::text`, `'v'`, maxTraitFacetNames},
+		{"names over the bound", maxTraitFacetNames + 1, `i::text`, `'v'`, 0},
+		// 3 MiB of text, 18 MiB as encoded.
+		{"escaped bytes over the bound", 3, `'T'`, `i::text||repeat('<',1<<20)`, 0},
+		{"separator bytes over the bound", 3, `'T'`, `i::text||repeat(U&'\2028',1<<20)`, 0},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			db, ctx, p := catalogDB(t), context.Background(), strings.Repeat("a", 56)
+			facetExec(t, db, `INSERT INTO assets(chain,unit,policy_id,asset_name,quantity,body)
+			 SELECT 'cardano',$1::text||lpad(g::text,8,'0'),$1,lpad(g::text,8,'0'),'1',jsonb_build_object('traits',jsonb_agg(jsonb_build_object('trait',`+c.trait+`,'value',`+c.value+`)))
+			 FROM (SELECT i,i/1000 AS g FROM generate_series(1,$2::int) i) s GROUP BY g`, p, c.pairs)
+			refresh(t, db, p)
+			var stored int
+			if err := db.Pool.QueryRow(ctx, `SELECT count(*) FROM collection_trait_facets WHERE policy_id=$1`, p).Scan(&stored); err != nil || stored != c.expectedPairs {
+				t.Fatal("bound", stored, err)
+			}
+		})
+	}
+}
+
+// The measure the bound uses is what encoding/json writes.
+func TestTraitFacetsEncodedBytesMatchEncoder(t *testing.T) {
+	db, ctx := catalogDB(t), context.Background()
+	for _, v := range []string{"", "plain", `"quoted"\`, "<>&", "tab\tnewline\n\x01\x1f", "é✓😀", "\u2028\u2029", "a<b&c>d\u2028"} {
+		var got int
+		if err := db.Pool.QueryRow(ctx, `SELECT `+encodedBytesSQL("$1::text"), v).Scan(&got); err != nil || got != len(JSON(v)) {
+			t.Fatalf("%q: sql %d, encoder %d, %v", v, got, len(JSON(v)), err)
+		}
+	}
+}
+
+// Two analysed rows and no asset statistics plan the delete as a sequential
+// scan per change. It must run before the insert, or it reads every new tuple.
+func TestTraitFacetsFirstFillWithTinyAnalysedTable(t *testing.T) {
+	const pairs = 6000
+	db, ctx, p := catalogDB(t), context.Background(), strings.Repeat("a", 56)
+	facetExec(t, db, `ALTER TABLE assets SET (autovacuum_enabled=false)`)
+	facetExec(t, db, `ALTER TABLE collection_trait_facets SET (autovacuum_enabled=false)`)
+	facetExec(t, db, `INSERT INTO assets(chain,unit,policy_id,asset_name,quantity,body)
+	 SELECT 'cardano',repeat('b',56)||lpad(i::text,8,'0'),repeat('b',56),lpad(i::text,8,'0'),'1','{}' FROM generate_series(1,$1::int) i`, pairs)
+	facetExec(t, db, `INSERT INTO assets(chain,unit,policy_id,asset_name,quantity,body)
+	 SELECT 'cardano',$1::text||lpad(i::text,8,'0'),$1,lpad(i::text,8,'0'),'1',jsonb_build_object('traits',jsonb_build_array(jsonb_build_object('trait','Serial','value',i::text)))
+	 FROM generate_series(1,$2::int) i`, p, pairs)
+	facetExec(t, db, `INSERT INTO collection_trait_facets VALUES('cardano','other','T','a',1),('cardano','other','T','b',1)`)
+	facetExec(t, db, `VACUUM (ANALYZE) collection_trait_facets`)
+
+	var raw []byte
+	if err := db.Pool.QueryRow(ctx, "EXPLAIN (ANALYZE,BUFFERS,FORMAT JSON) "+refreshTraitFacetsSQL, pgx.QueryExecModeExec, p).Scan(&raw); err != nil {
+		t.Fatal(err)
+	}
+	var explained []map[string]any
+	if err := json.Unmarshal(raw, &explained); err != nil {
+		t.Fatal(err)
+	}
+	var deleteHits float64 = -1
+	var walk func(node map[string]any)
+	walk = func(node map[string]any) {
+		if node["Subplan Name"] == "CTE removed" {
+			deleteHits, _ = node["Shared Hit Blocks"].(float64)
+		}
+		children, _ := node["Plans"].([]any)
+		for _, child := range children {
+			if plan, ok := child.(map[string]any); ok {
+				walk(plan)
+			}
+		}
+	}
+	plan, _ := explained[0]["Plan"].(map[string]any)
+	walk(plan)
+	// Linear is about one block per change; quadratic is one per change per new page.
+	if deleteHits < 0 || deleteHits > 5*pairs {
+		t.Fatalf("delete read %v blocks for %d changes", deleteHits, pairs)
+	}
+	var stored int
+	if err := db.Pool.QueryRow(ctx, `SELECT count(*) FROM collection_trait_facets WHERE policy_id=$1`, p).Scan(&stored); err != nil || stored != pairs {
+		t.Fatal("first fill", stored, err)
 	}
 }
