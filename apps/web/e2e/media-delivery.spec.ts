@@ -393,3 +393,15 @@ test("every storefront surface loads media by unit and requests no /ipfs/{cid} U
   expect(requested.some(url => url.includes(`/ipfs/asset/${"a".repeat(56)}416c706861/files/0`))).toBe(true);
   expect(requested.some(url => url.includes(`/ipfs/asset/${"b".repeat(56)}416c706861/`))).toBe(true);
 });
+
+test("a video that is the main image plays from files/0 with no /ipfs/{cid} request", async ({ page, request }) => {
+  expect((await request.post(`${apiURL}/__fixture/media`, { data: { enabled: true, videoFirst: true } })).ok()).toBe(true);
+  const requested: string[] = [];
+  page.on("request", item => { if (item.url().startsWith(`${apiURL}/ipfs/`)) requested.push(item.url()); });
+  await open(page);
+  const video = page.getByTestId("asset-media").locator("video");
+  await expect(video).toHaveAttribute("src", fileMedia(0));
+  await expect(page.getByText("Media unavailable")).toHaveCount(0);
+  expect(requested.some(url => url.startsWith(fileMedia(0)))).toBe(true);
+  expect(requested.filter(cidRequest)).toEqual([]);
+});

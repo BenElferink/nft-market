@@ -13,10 +13,12 @@ export function AssetMediaGallery({ listing }: { listing: Listing }) {
   const unitFor = (src?: string) => (sameMediaRef(src, listing.image) ? listing.asset.unit : undefined);
   // Files load through the API files route, addressed by the file's position in
   // the catalogue's own files list (not the display order, which prepends the
-  // image). The image field can be synthesized into files[0] without being
-  // on-chain file metadata the route can address, so it has no file ref.
+  // image). The main image field is often also files[0] (the indexer derives it
+  // from the files list), so media that equals the image still gets a file ref
+  // when it is in the files list; image kinds prefer the unit variants. An entry
+  // that is not on-chain file metadata has no ref and the route would 404.
   const fileFor = (src?: string) => {
-    if (!src || sameMediaRef(src, listing.image)) return undefined;
+    if (!src) return undefined;
     const index = (listing.files ?? []).findIndex(file => sameMediaRef(file.src, src));
     return index >= 0 ? { unit: listing.asset.unit, index } : undefined;
   };

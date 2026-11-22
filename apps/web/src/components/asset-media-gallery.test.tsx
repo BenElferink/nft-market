@@ -101,9 +101,47 @@ describe("AssetMediaGallery files route", () => {
     expect(frame).toHaveAttribute("sandbox", "allow-scripts");
   });
 
-  it("shows the poster and Media unavailable when the media is the synthesized image field", () => {
+  // The indexer sets image = files[0].src when the metadata has no image field, and
+  // dedupes an image field that is also a metadata file into files[0]; either way
+  // the main media is files/0 and must play.
+  describe.each([
+    ["no image field (image derived from files[0])", (src: string) => ({ image: src, files: [{ src, mime: "" }] })],
+    ["image field also in files (other stored form)", (src: string) => ({ image: src, files: [{ src: src.replace(gateway, `ipfs://${cid}`), mime: "" }] })],
+  ])("main media is the image: %s", (_name, shape) => {
+    const withMime = (src: string, mime: string) => {
+      const s = shape(src);
+      return { ...listing, image: s.image, files: s.files.map(f => ({ ...f, mime })) as Listing["files"] };
+    };
+    const unit = listing.asset.unit;
+    const bare = `https://api.aggro.pro/ipfs/asset/${unit}/files/0`;
+
+    it("plays video from files/0", () => {
+      const { container } = render(<AssetMediaGallery listing={withMime(`${gateway}/v.mp4`, "video/mp4")} />);
+      expect(container.querySelector('[data-testid="asset-media"] video')).toHaveAttribute("src", bare);
+      expect(screen.queryByText("Media unavailable")).toBeNull();
+      expect(container.innerHTML).not.toMatch(/\/ipfs\/(?!asset\/)/);
+    });
+
+    it("plays audio from files/0", () => {
+      const { container } = render(<AssetMediaGallery listing={withMime(`${gateway}/a.mp3`, "audio/mpeg")} />);
+      expect(container.querySelector('[data-testid="asset-media"] audio')).toHaveAttribute("src", bare);
+      expect(screen.queryByText("Media unavailable")).toBeNull();
+    });
+
+    it("frames HTML from files/0/", () => {
+      const { container } = render(<AssetMediaGallery listing={withMime(`${gateway}/index.html`, "text/html")} />);
+      expect(container.querySelector('[data-testid="asset-media"] iframe')).toHaveAttribute("src", `${bare}/`);
+    });
+
+    it("links a model from files/0", () => {
+      const { container } = render(<AssetMediaGallery listing={withMime(`${gateway}/m.glb`, "model/gltf-binary")} />);
+      expect(container.querySelector('[data-testid="asset-media"] a[href]')).toHaveAttribute("href", bare);
+    });
+  });
+
+  it("shows the poster and Media unavailable when the image-only video is not in the files list", () => {
     const video = `${gateway}/v.mp4`;
-    const { container } = render(<AssetMediaGallery listing={{ ...listing, image: video, files: [{ src: video, mime: "video/mp4" }] }} />);
+    const { container } = render(<AssetMediaGallery listing={{ ...listing, image: video, files: undefined }} />);
     expect(container.querySelector('[data-testid="asset-media"] video')).toBeNull();
     expect(screen.getByRole("status", { name: "Alpha unavailable" })).toHaveTextContent("Media unavailable");
     expect(container.innerHTML).not.toMatch(/\/ipfs\/(?!asset\/)/);
