@@ -337,3 +337,46 @@ Run `queue-kick market` afterwards, as above. The inverse lasts only while the
 NFT-440 derivation is rolled back too: the next asset change of a policy
 re-derives the new title. The manifest is validated first: 56-hex policies, a non-empty new title, titles up to 1000
 bytes (an old title may be empty), no unknown fields, no policy repeated with different titles.
+
+## Collection trait facets (NFT-445)
+
+`backend operator collection-trait-facets-backfill [--dry-run|--apply] [--all]
+[--sleep DURATION]` fills the
+[trait facet tables](render-database-baseline.md#collection-trait-facets-upgrade)
+for collections the collection-refresh job has not reached. The default is a dry
+run that only counts `collections` and `pending`.
+
+`--apply` claims a `repair` fence, like the media backfill (same workload
+configuration and six-hour bound). For each pending collection it opens one
+transaction, rechecks the fence, takes the collection row lock the refresh job
+takes, and runs only the facet statement. It changes no collection row, so
+`updated_at` and the sitemap do not move. The default pause between collections
+is 50 ms. Re-enqueueing the refresh was not used: it repeats the whole
+aggregation, and thousands of jobs on the single policy worker would delay every
+live refresh behind them.
+
+A rerun selects only what is still pending, so an interrupted run resumes after
+its retained fence is recovered (see above). `--all` recomputes every collection.
+Lock timeouts are retried five times; any other error stops the run and names the
+policy.
+
+**Release order.**
+
+1. Publish the image. From it, run `operator install-collection-trait-facets-v1`
+   as a fixed owner command, then run it again and expect `applied:false`. The
+   running images ignore the new tables.
+2. Deploy the broker and wait until the previous instance is gone. From then on
+   every refresh maintains the facets. Backfilling earlier would leave sets that
+   the previous broker cannot update.
+3. Run the backfill dry run, then `--apply`. Expect `after.pending` to be 0.
+4. Deploy the API. Deploying it before step 3 is safe, but collections over
+   25,000 rows show no filters until the backfill reaches them.
+5. Load `/collections/cardano/<policy>/desk?view=all` for a large and a small
+   collection and compare their filters.
+
+**Rollback.** Roll back the API, the broker or both to the previous image. It
+needs no schema change: those images ignore the tables. A previous broker stops
+maintaining the facets, so whenever the broker moves forward again, or a current
+API keeps serving beside a previous broker, run the backfill with `--apply --all`
+once the current broker is the only one running. Do not drop the tables while a
+current API or active broker is deployed, because neither starts without them.

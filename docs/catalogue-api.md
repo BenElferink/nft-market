@@ -20,6 +20,27 @@ members, payment assets and amounts. A raw order containing a coin never makes
 that coin an NFT. Wallet recovery and the internal asset ledger are not filtered
 as discovery lists. See [activity and feed contracts](activity-api.md).
 
+## Collection trait facets
+
+The collection desk's `view=all` response lists the trait filters of the whole
+collection, independent of the query and page. It reads them from
+`collection_trait_facets`, which every whole-collection refresh rewrites
+atomically; it does not aggregate them per request. A value comes from the
+asset's `traits`. A plain listing's `traits` count only when the asset has none,
+or when a quantity-one listing has no catalogue row. `Collection`, `Name` and
+`Policy` are excluded, as are empty values. Non-string values keep their JSON
+text form.
+
+Facets therefore lag asset changes by the collection-refresh delay. A market
+write alone does not refresh them, so a value that came only from a listing
+changes at the policy's next refresh.
+
+A collection whose set was never computed (before the backfill, or before a new
+policy's first refresh) is aggregated per request while its assets and listings
+together number at most 25,000. Above that the response has an empty `facets`
+array until the set is computed, because aggregating it would exhaust the desk's
+five-second bound.
+
 ## Automatic collection names
 
 Owner-selected titles take precedence. Otherwise, the indexer first uses its

@@ -73,7 +73,11 @@ func collectionSnapshot(t testing.TB, q store.Querier) string {
 	if err := q.QueryRow(context.Background(), `SELECT COALESCE(jsonb_agg(to_jsonb(c)-'updated_at'-'created_at' ORDER BY policy_id)::text,'[]') FROM collections c`).Scan(&snapshot); err != nil {
 		t.Fatal(err)
 	}
-	return snapshot
+	var facets string
+	if err := q.QueryRow(context.Background(), `SELECT COALESCE(jsonb_agg(to_jsonb(f) ORDER BY policy_id,trait,value)::text,'[]') FROM collection_trait_facets f`).Scan(&facets); err != nil {
+		t.Fatal(err)
+	}
+	return snapshot + facets
 }
 
 func commitHistoryPull(t testing.TB, e *Engine, blocks []Block) {
@@ -322,5 +326,37 @@ func TestHistoryCollectionLatestMintUnitMatchesLogoBeforeRefresh(t *testing.T) {
 			drainCollectionRefresh(t, e)
 			check("after refresh")
 		})
+	}
+}
+
+// The deferred job, and only it, moves trait facets to a pull's final state.
+func TestHistoryCollectionRefreshMaintainsTraitFacets(t *testing.T) {
+	e, p, ctx := integrationEngine(t), strings.Repeat("a", 56), context.Background()
+	facets := func() string {
+		t.Helper()
+		var out string
+		if err := e.DB.Pool.QueryRow(ctx, `SELECT COALESCE(string_agg(trait||'='||value||'#'||count,',' ORDER BY trait,value),'') FROM collection_trait_facets WHERE policy_id=$1`, p).Scan(&out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	meta := func(name, hat string) store.Document {
+		return store.Document{"name": name, "image": "https://example.com/" + name, "Hat": hat}
+	}
+	commitHistoryPull(t, e, []Block{{Slot: 100, Transactions: []store.Document{metadataTx(p, "01", "1", meta("one", "Cap")), metadataTx(p, "02", "1", meta("two", "Cap"))}}})
+	if got := facets(); got != "" {
+		t.Fatal("facets aggregated inside the discover commit", got)
+	}
+	drainCollectionRefresh(t, e)
+	if got := facets(); got != "Hat=Cap#2" {
+		t.Fatal("job did not write facets", got)
+	}
+	commitHistoryPull(t, e, []Block{{Slot: 200, Transactions: []store.Document{metadataTx(p, "02", "-1", nil)}}})
+	if got := facets(); got != "Hat=Cap#2" {
+		t.Fatal("burn changed facets before the job", got)
+	}
+	drainCollectionRefresh(t, e)
+	if got := facets(); got != "Hat=Cap#1" {
+		t.Fatal("burned asset still counted", got)
 	}
 }

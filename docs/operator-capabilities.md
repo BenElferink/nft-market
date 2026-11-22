@@ -18,6 +18,7 @@ operation.
 | `datum-accept-unavailable MANIFEST.json [--apply]` | Exact bounded manifest validation; dry-run by default, fenced mutation only with `--apply` |
 | `media-ref-backfill [--dry-run|--apply] [--inverse] [--batch-size N] [--sleep D]` | Fenced `repair` rewrite of Pinata gateway media URLs to `ipfs://` references (and back); dry-run by default. See [operator maintenance](operator-maintenance.md#media-reference-backfill-nft-409) |
 | `collection-title-refresh [--dry-run|--apply] [--inverse MANIFEST] [--batch-size N] [--sleep D]` | Recomputes collection titles with the collection-refresh job's derivation; dry-run by default, fenced `repair` with `--apply`, conditional restore with `--inverse`. See [operator maintenance](operator-maintenance.md#collection-title-refresh-nft-440) |
+| `collection-trait-facets-backfill [--dry-run|--apply] [--all] [--sleep D]` | Fills the trait facet tables one collection per transaction; dry-run by default, fenced `repair` with `--apply`. See [operator maintenance](operator-maintenance.md#collection-trait-facets-nft-445) |
 
 Provider operations use the private broker with the API TLS identity and named
 read operations. The operator does not gain provider credentials or arbitrary

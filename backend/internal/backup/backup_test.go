@@ -250,6 +250,11 @@ func TestPostgreSQL18SnapshotBackupAndRestore(t *testing.T) {
 	if e = restored.QueryRow(ctx, `SELECT (SELECT count(*) FROM operations.forward_upgrades WHERE id IN ($1,$2)),to_regnamespace('console_observe') IS NOT NULL OR EXISTS(SELECT FROM pg_roles WHERE rolname LIKE 'aggro\_render\_console%')`, baseline.ProviderRecoveryUpgrade, baseline.ConsoleRetirementUpgrade).Scan(&receipts, &consolePresent); e != nil || receipts != 2 || consolePresent {
 		t.Fatal("restored retirement state differs", receipts, consolePresent, e)
 	}
+	// The restricted backup login could read, and so dump, the additive tables.
+	var facetTables int
+	if e = restored.QueryRow(ctx, `SELECT (SELECT count(*) FROM catalogue.collection_trait_facets)+(SELECT count(*) FROM catalogue.collection_trait_facet_sets)`).Scan(&facetTables); e != nil {
+		t.Fatal("restored facet tables missing", e)
+	}
 	const recoveryFunction = "operations.provider_ogmios_session_admit(text,text,text,text,text,smallint,bigint,integer,integer,integer)"
 	if e = owner.QueryRow(ctx, `SELECT prosrc FROM pg_proc WHERE oid=$1::regprocedure`, recoveryFunction).Scan(&sourceBody); e != nil {
 		t.Fatal(e)

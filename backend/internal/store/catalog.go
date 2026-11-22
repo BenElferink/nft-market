@@ -579,6 +579,9 @@ func RefreshLockedCollection(ctx context.Context, tx pgx.Tx, policy string) erro
 	if e != nil {
 		return e
 	}
+	if e = RefreshLockedTraitFacets(ctx, tx, policy); e != nil {
+		return e
+	}
 	return RefreshCollectionMediaUnits(ctx, tx, policy)
 }
 

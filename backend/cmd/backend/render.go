@@ -75,6 +75,12 @@ func runRender(ctx context.Context, command string, c config.Config) (result err
 	if command == "broker" {
 		return runRenderBroker(ctx, startup, db, c)
 	}
+	// The desk reads this additive table; fail the rollout, not each request.
+	if command == "api" {
+		if err := baseline.VerifyCollectionTraitFacets(startup, db.Pool); err != nil {
+			return err
+		}
+	}
 	role := serviceauth.API
 	if command == "fee-authorizer" {
 		role = serviceauth.Authorizer
@@ -177,6 +183,10 @@ func runRenderBroker(ctx, startup context.Context, db *store.DB, c config.Config
 	// Require bounded local metadata repair before constructing any ingestion
 	// source. Standby and request-only serving do not need this index.
 	if err := baseline.VerifyMetadataDatumIndex(startup, db.Pool); err != nil {
+		return err
+	}
+	// Every collection refresh writes the trait facet tables.
+	if err := baseline.VerifyCollectionTraitFacets(startup, db.Pool); err != nil {
 		return err
 	}
 	newProvider := func(workload string) *provider.Client {

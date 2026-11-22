@@ -167,10 +167,10 @@ func applyTx(ctx context.Context, tx pgx.Tx) (bool, error) {
 }
 
 // Install is the fresh-install and bootstrap entry point. On an empty database
-// it runs the base, the provider-recovery upgrade and the console retirement in
-// ONE transaction, so no console role is ever committed. On an existing database
-// it verifies the base and applies the recovery upgrade only; retirement of an
-// existing database is always the explicit operator command.
+// it runs the base, the provider-recovery upgrade, the console retirement and
+// the trait facet tables in ONE transaction, so no console role is ever committed.
+// On an existing database it verifies the base and applies the recovery upgrade
+// only; the other two are always explicit operator commands there.
 func Install(ctx context.Context, conn *pgx.Conn) (bool, error) {
 	tx, err := conn.Begin(ctx)
 	if err != nil {
@@ -189,6 +189,9 @@ func Install(ctx context.Context, conn *pgx.Conn) (bool, error) {
 	}
 	if fresh {
 		if _, err = applyConsoleRetirementTx(ctx, tx); err != nil {
+			return false, err
+		}
+		if _, err = applyCollectionTraitFacetsTx(ctx, tx); err != nil {
 			return false, err
 		}
 	}

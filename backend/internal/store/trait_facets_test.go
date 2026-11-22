@@ -1,0 +1,488 @@
+package store
+
+import (
+	"context"
+	"fmt"
+	"math/rand"
+	"reflect"
+	"slices"
+	"sort"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+)
+
+// The reference is the query the desk ran per request before the table existed,
+// verbatim, over the same browseAssetRows.
+const previousDeskFacetsSQL = browseAssetRows + `SELECT DISTINCT jsonb_build_object('trait',t->>'trait','value',t->>'value') AS body
+		 FROM rows CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(body->'traits')='array' THEN body->'traits' ELSE '[]'::jsonb END) t
+		 WHERE t->>'trait' NOT IN ('Collection','Name','Policy') AND COALESCE(t->>'value','')<>''
+		 ORDER BY body`
+
+func previousDeskFacets(t *testing.T, db *DB, policy string) []Document {
+	t.Helper()
+	pairs, err := db.Documents(context.Background(), previousDeskFacetsSQL, policy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	byTrait, facets := map[string]int{}, []Document{}
+	for _, pair := range pairs {
+		trait := String(pair, "trait")
+		index, ok := byTrait[trait]
+		if !ok {
+			index = len(facets)
+			byTrait[trait] = index
+			facets = append(facets, Document{"trait": trait, "values": []string{}})
+		}
+		facets[index]["values"] = append(facets[index]["values"].([]string), String(pair, "value"))
+	}
+	for _, facet := range facets {
+		sort.Strings(facet["values"].([]string))
+	}
+	sort.Slice(facets, func(i, j int) bool { return String(facets[i], "trait") < String(facets[j], "trait") })
+	return facets
+}
+
+func facetRows(t *testing.T, db *DB, query, policy string) []string {
+	t.Helper()
+	rows, err := db.Pool.Query(context.Background(), query, policy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (string, error) {
+		var trait, value string
+		var count int64
+		err := row.Scan(&trait, &value, &count)
+		return fmt.Sprintf("%q=%q#%d", trait, value, count), err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	slices.Sort(out)
+	return out
+}
+
+const storedPairsForTest = `SELECT trait,value,count FROM collection_trait_facets WHERE chain='cardano' AND policy_id=$1`
+
+// requireFacetParity compares the stored set (pairs and unit counts) and the
+// desk's response with the previous per-request aggregation.
+func requireFacetParity(t *testing.T, db *DB, policy string) []Document {
+	t.Helper()
+	want := facetRows(t, db, browseAssetRows+`SELECT t->>'trait',t->>'value',count(DISTINCT unit)
+	 FROM rows CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(body->'traits')='array' THEN body->'traits' ELSE '[]'::jsonb END) t
+	 WHERE t->>'trait' NOT IN ('Collection','Name','Policy') AND COALESCE(t->>'value','')<>'' GROUP BY 1,2`, policy)
+	if got := facetRows(t, db, storedPairsForTest, policy); !slices.Equal(got, want) {
+		t.Fatalf("stored facets differ\n got %v\nwant %v", got, want)
+	}
+	previous := previousDeskFacets(t, db, policy)
+	page, err := db.BrowseDesk(context.Background(), policy, BrowseOptions{View: "all", Limit: 5, Traits: []Document{}})
+	if err != nil || !reflect.DeepEqual(page["facets"], previous) {
+		t.Fatalf("desk facets differ %v\n got %s\nwant %s", err, JSON(page["facets"]), JSON(previous))
+	}
+	return previous
+}
+
+func facetExec(t *testing.T, db *DB, sql string, args ...any) {
+	t.Helper()
+	if _, err := db.Pool.Exec(context.Background(), sql, args...); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// traits is raw JSON; "" leaves the key out.
+func facetAsset(t *testing.T, db *DB, policy, name, quantity, traits string) {
+	t.Helper()
+	body := `{}`
+	if traits != "" {
+		body = `{"traits":` + traits + `}`
+	}
+	facetExec(t, db, `INSERT INTO assets(chain,unit,policy_id,asset_name,quantity,body) VALUES('cardano',$1::text||$2::text,$1,$2,$3,$4::jsonb)
+	 ON CONFLICT(chain,unit) DO UPDATE SET quantity=EXCLUDED.quantity,body=EXCLUDED.body`, policy, name, quantity, body)
+}
+
+func facetListing(t *testing.T, db *DB, id, policy, unit, quantity, traits string) {
+	t.Helper()
+	body := Document{"id": id, "seller": "seller", "asset": Document{"unit": unit, "assetName": unit[56:], "quantity": quantity}}
+	facetExec(t, db, `INSERT INTO listings(chain,id,collection_policy_id,unit,seller,price_num,body)
+	 VALUES('cardano',$1,$2,$3,'seller',5,$4::jsonb||CASE WHEN $5='' THEN '{}'::jsonb ELSE jsonb_build_object('traits',NULLIF($5,'')::jsonb) END)
+	 ON CONFLICT(chain,id) DO UPDATE SET body=EXCLUDED.body`, id, policy, unit, JSON(body), traits)
+}
+
+func TestTraitFacetsMatchPreviousDistinctOnFixtures(t *testing.T) {
+	long := strings.Repeat("x", 9000) // beyond any btree key
+	pair := func(value string) string { return `[{"trait":"T","value":` + value + `}]` }
+	for _, c := range []struct {
+		name, asset, quantity, traits string
+		listings                      []string // traits of plain listings of the same unit
+		listingOnly                   bool
+		empty                         bool
+	}{
+		{name: "string", traits: pair(`"Red"`)},
+		{name: "integer", traits: pair(`9007199254740993`)},
+		{name: "decimal keeps its scale", traits: pair(`5.10`)},
+		{name: "boolean", traits: pair(`false`)},
+		{name: "array value keeps nulls", traits: pair(`[1,null,"a"]`)},
+		{name: "object value loses nulls", traits: pair(`{"a":null,"b":1}`)},
+		{name: "null value", traits: pair(`null`), empty: true},
+		{name: "empty value", traits: pair(`""`), empty: true},
+		{name: "space value", traits: pair(`" "`)},
+		{name: "long value", traits: pair(`"` + long + `"`)},
+		{name: "long trait", traits: `[{"trait":"` + long + `","value":"v"}]`},
+		{name: "empty trait", traits: `[{"trait":"","value":"v"}]`},
+		{name: "numeric trait", traits: `[{"trait":7,"value":"v"}]`},
+		{name: "reserved traits", traits: `[{"trait":"Collection","value":"a"},{"trait":"Name","value":"b"},{"trait":"Policy","value":"c"}]`, empty: true},
+		{name: "missing trait", traits: `[{"value":"v"},{"trait":null,"value":"v"}]`, empty: true},
+		{name: "non-object members", traits: `["x",1,null,[1]]`, empty: true},
+		{name: "repeated in one asset", traits: `[{"trait":"T","value":"a"},{"trait":"T","value":"a"}]`},
+		{name: "many values", traits: `[{"trait":"T","value":"b"},{"trait":"T","value":"B"},{"trait":"T","value":"é"},{"trait":"t","value":"a"}]`},
+		{name: "object traits", traits: `{"T":"v"}`, empty: true},
+		{name: "string traits hide the listing", traits: `"T"`, listings: []string{pair(`"stale"`)}, empty: true},
+		{name: "empty traits hide the listing", traits: `[]`, listings: []string{pair(`"stale"`)}, empty: true},
+		{name: "asset beats listing", traits: pair(`"current"`), listings: []string{pair(`"stale"`), pair(`"older"`)}},
+		{name: "absent uses every listing", listings: []string{pair(`"a"`), pair(`"b"`), pair(`"a"`)}},
+		{name: "null uses listing", traits: `null`, listings: []string{pair(`{"a":null}`)}},
+		{name: "absent with non-array listing", listings: []string{`{"T":"v"}`, `null`, ""}, empty: true},
+		{name: "listing only", listingOnly: true, listings: []string{pair(`{"a":null}`), pair(`"b"`)}},
+		{name: "listing only coin", quantity: "2", listingOnly: true, listings: []string{pair(`"v"`)}, empty: true},
+		{name: "coin", quantity: "2", traits: pair(`"v"`), empty: true},
+		{name: "reference token", asset: "000643B001", traits: pair(`"v"`), empty: true},
+		{name: "fungible token", asset: "0014df1001", traits: pair(`"v"`), empty: true},
+		{name: "rich fungible token", asset: "001bc28001", traits: pair(`"v"`), empty: true},
+		{name: "user token", asset: "000de14001", traits: pair(`"v"`)},
+		{name: "empty collection", asset: "-", empty: true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			db, p := catalogDB(t), strings.Repeat("a", 56)
+			name, quantity := c.asset, c.quantity
+			if name == "" {
+				name = "01"
+			}
+			if quantity == "" {
+				quantity = "1"
+			}
+			if err := EnsureCollection(context.Background(), db.Pool, p); err != nil {
+				t.Fatal(err)
+			}
+			if !c.listingOnly && name != "-" {
+				facetAsset(t, db, p, name, quantity, c.traits)
+			}
+			for i, traits := range c.listings {
+				facetListing(t, db, fmt.Sprint("l", i), p, p+name, quantity, traits)
+			}
+			refresh(t, db, p)
+			if got := requireFacetParity(t, db, p); (len(got) == 0) != c.empty {
+				t.Fatalf("fixture did not exercise its case: %s", JSON(got))
+			}
+		})
+	}
+}
+
+func TestTraitFacetsIgnoreMarketOrderProjections(t *testing.T) {
+	db, ctx := catalogDB(t), context.Background()
+	p, q := strings.Repeat("a", 56), strings.Repeat("b", 56)
+	order := marketMembersFixture()
+	order["traits"] = []Document{{"trait": "T", "value": "order body"}}
+	if err := UpsertListing(ctx, db.Pool, order, "members"); err != nil {
+		t.Fatal(err)
+	}
+	facetAsset(t, db, p, "01", "1", "")
+	facetAsset(t, db, q, "01", "1", `[{"trait":"T","value":"asset"}]`)
+	refresh(t, db, p)
+	refresh(t, db, q)
+	if got := requireFacetParity(t, db, p); len(got) != 0 {
+		t.Fatal("order body became a facet", got)
+	}
+	if got := requireFacetParity(t, db, q); len(got) != 1 {
+		t.Fatal("member's own traits lost", got)
+	}
+}
+
+// Random histories of additions, changes, removals and burns: after each
+// refresh the incrementally written set equals the previous aggregation.
+func TestTraitFacetsMatchPreviousDistinctRandomized(t *testing.T) {
+	db := catalogDB(t)
+	p, other := strings.Repeat("a", 56), strings.Repeat("b", 56)
+	rng := rand.New(rand.NewSource(445))
+	values := []string{`"a"`, `"b"`, `"B"`, `""`, `1`, `1.0`, `true`, `null`, `{"x":null,"y":2}`, `[null]`}
+	names := []string{"T", "t", "U", "Name", ""}
+	traits := func() string {
+		switch rng.Intn(9) {
+		case 0:
+			return ""
+		case 1:
+			return "null"
+		case 2:
+			return `{}`
+		case 3:
+			return `[]`
+		}
+		items := make([]string, 1+rng.Intn(4))
+		for i := range items {
+			items[i] = fmt.Sprintf(`{"trait":%q,"value":%s}`, names[rng.Intn(len(names))], values[rng.Intn(len(values))])
+		}
+		return "[" + strings.Join(items, ",") + "]"
+	}
+	facetAsset(t, db, other, "01", "1", `[{"trait":"Other","value":"kept"}]`)
+	refresh(t, db, other)
+	nonEmpty := 0
+	for round := 0; round < 150; round++ {
+		for n := 1 + rng.Intn(6); n > 0; n-- {
+			name := fmt.Sprintf("%02x", rng.Intn(14))
+			id := fmt.Sprint("l", rng.Intn(16))
+			switch rng.Intn(8) {
+			case 0:
+				facetExec(t, db, `DELETE FROM assets WHERE unit=$1`, p+name)
+			case 1:
+				facetExec(t, db, `DELETE FROM listings WHERE id=$1`, id)
+			case 2, 3:
+				facetExec(t, db, `DELETE FROM listings WHERE id=$1`, id)
+				facetListing(t, db, id, p, p+name, []string{"1", "1", "2"}[rng.Intn(3)], traits())
+			default:
+				facetAsset(t, db, p, name, []string{"1", "1", "1", "2"}[rng.Intn(4)], traits())
+			}
+		}
+		refresh(t, db, p)
+		if len(requireFacetParity(t, db, p)) > 0 {
+			nonEmpty++
+		}
+	}
+	if nonEmpty < 75 {
+		t.Fatal("random fixture barely produced facets", nonEmpty)
+	}
+	requireFacetParity(t, db, other)
+}
+
+func TestTraitFacetsFollowChangedAndRemovedTraits(t *testing.T) {
+	db, ctx, p := catalogDB(t), context.Background(), strings.Repeat("a", 56)
+	facetAsset(t, db, p, "01", "1", `[{"trait":"Hat","value":"Cap"},{"trait":"Eyes","value":"Blue"}]`)
+	facetAsset(t, db, p, "02", "1", `[{"trait":"Hat","value":"Cap"}]`)
+	refresh(t, db, p)
+	requireFacetParity(t, db, p)
+	for _, step := range []struct {
+		sql  string
+		want int
+	}{
+		{`UPDATE assets SET body='{"traits":[{"trait":"Hat","value":"Crown"}]}' WHERE asset_name='01'`, 1},
+		{`UPDATE assets SET body=body-'traits' WHERE asset_name='01'`, 1},
+		{`DELETE FROM assets WHERE asset_name='02'`, 0},
+	} {
+		facetExec(t, db, step.sql)
+		refresh(t, db, p)
+		if got := requireFacetParity(t, db, p); len(got) != step.want {
+			t.Fatal(step.sql, got)
+		}
+	}
+	// Computed and empty keeps its marker, so it is not treated as pending.
+	var marked bool
+	if err := db.Pool.QueryRow(ctx, `SELECT EXISTS(SELECT FROM collection_trait_facet_sets WHERE policy_id=$1)`, p).Scan(&marked); err != nil || !marked {
+		t.Fatal("empty set has no marker", err)
+	}
+	facetAsset(t, db, p, "03", "1", `[{"trait":"Late","value":"v"}]`)
+	page, err := db.BrowseDesk(ctx, p, BrowseOptions{View: "all", Limit: 5, Traits: []Document{}})
+	if err != nil || len(page["facets"].([]Document)) != 0 {
+		t.Fatal("computed empty set was aggregated per request", err)
+	}
+}
+
+func TestTraitFacetsDeskReadsOnlyTheTable(t *testing.T) {
+	db, ctx, p := catalogDB(t), context.Background(), strings.Repeat("a", 56)
+	facetAsset(t, db, p, "01", "1", `[{"trait":"T","value":"stored"}]`)
+	refresh(t, db, p)
+	facetAsset(t, db, p, "01", "1", `[{"trait":"T","value":"not refreshed"}]`)
+	page, err := db.BrowseDesk(ctx, p, BrowseOptions{View: "all", Limit: 5, Traits: []Document{}})
+	if err != nil || string(JSON(page["facets"])) != `[{"trait":"T","values":["stored"]}]` {
+		t.Fatal("desk aggregated per request", JSON(page["facets"]), err)
+	}
+	rows, err := db.Pool.Query(ctx, "EXPLAIN "+storedTraitFacetsSQL, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan := strings.Join(lines, "\n")
+	for _, banned := range []string{" on assets", " on listings", "Aggregate", "jsonb_array_elements"} {
+		if strings.Contains(plan, banned) {
+			t.Fatalf("facet read still has %q:\n%s", banned, plan)
+		}
+	}
+}
+
+func TestTraitFacetsBeforeBackfill(t *testing.T) {
+	db, ctx, p := catalogDB(t), context.Background(), strings.Repeat("a", 56)
+	if err := EnsureCollection(ctx, db.Pool, p); err != nil {
+		t.Fatal(err)
+	}
+	facetExec(t, db, `INSERT INTO assets(chain,unit,policy_id,asset_name,quantity,body)
+	 SELECT 'cardano',$1::text||lpad(to_hex(i),8,'0'),$1,lpad(to_hex(i),8,'0'),'1',jsonb_build_object('traits',jsonb_build_array(jsonb_build_object('trait','Rank','value',(i%3)::text)))
+	 FROM generate_series(1,$2::int) i`, p, liveTraitFacetLimit)
+	desk := func() []Document {
+		t.Helper()
+		page, err := db.BrowseDesk(ctx, p, BrowseOptions{View: "all", Limit: 5, Traits: []Document{}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return page["facets"].([]Document)
+	}
+	if got, want := desk(), previousDeskFacets(t, db, p); !reflect.DeepEqual(got, want) || len(got) != 1 {
+		t.Fatal("collection at the limit lost its filters before backfill", got)
+	}
+	facetListing(t, db, "over", p, p+"00000001", "1", "")
+	if got := desk(); len(got) != 0 {
+		t.Fatal("collection over the limit was aggregated per request", got)
+	}
+	if err := db.WithTx(ctx, func(tx pgx.Tx) error { return RefreshLockedTraitFacets(ctx, tx, p) }); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := desk(), previousDeskFacets(t, db, p); !reflect.DeepEqual(got, want) || len(got) != 1 {
+		t.Fatal("backfilled large collection has no filters", got)
+	}
+}
+
+func TestTraitFacetsRefreshIsAtomicForReaders(t *testing.T) {
+	db, ctx, p := catalogDB(t), context.Background(), strings.Repeat("a", 56)
+	facetAsset(t, db, p, "01", "1", `[{"trait":"T","value":"old"},{"trait":"Same","value":"s"}]`)
+	refresh(t, db, p)
+	before := facetRows(t, db, storedPairsForTest, p)
+	for _, commit := range []bool{false, true} {
+		tx, err := db.Pool.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback(ctx)
+		if _, err := tx.Exec(ctx, `UPDATE assets SET body='{"traits":[{"trait":"T","value":"new"},{"trait":"Same","value":"s"}]}' WHERE unit=$1`, p+"01"); err != nil {
+			t.Fatal(err)
+		}
+		if err := RefreshCollection(ctx, tx, p); err != nil {
+			t.Fatal(err)
+		}
+		if got := facetRows(t, db, storedPairsForTest, p); !slices.Equal(got, before) {
+			t.Fatal("reader saw an uncommitted set", got)
+		}
+		if !commit {
+			if err := tx.Rollback(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if got := facetRows(t, db, storedPairsForTest, p); !slices.Equal(got, before) {
+				t.Fatal("rollback left a partial set", got)
+			}
+			continue
+		}
+		if err := tx.Commit(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := requireFacetParity(t, db, p); !strings.Contains(string(JSON(got)), "new") || strings.Contains(string(JSON(got)), "old") {
+		t.Fatal("commit left a mixed set", got)
+	}
+}
+
+func TestTraitFacetsSerializeConcurrentRefreshes(t *testing.T) {
+	db, ctx, p := catalogDB(t), context.Background(), strings.Repeat("a", 56)
+	facetAsset(t, db, p, "01", "1", `[{"trait":"T","value":"a"}]`)
+	refresh(t, db, p)
+	first, err := db.Pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer first.Rollback(ctx)
+	if _, err := first.Exec(ctx, `UPDATE assets SET body='{"traits":[{"trait":"T","value":"b"}]}' WHERE unit=$1`, p+"01"); err != nil {
+		t.Fatal(err)
+	}
+	if err := RefreshCollection(ctx, first, p); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		done <- db.WithTx(ctx, func(tx pgx.Tx) error { return RefreshCollection(ctx, tx, p) })
+	}()
+	deadline := time.Now().Add(10 * time.Second)
+	for waiting := false; !waiting; {
+		if err := db.Pool.QueryRow(ctx, `SELECT EXISTS(SELECT FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock')`).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("second refresh did not wait for the collection lock")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if err := first.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	requireFacetParity(t, db, p) // counts and pairs: no duplicate from the waiter
+}
+
+func TestTraitFacetsUnchangedRefreshRewritesNothing(t *testing.T) {
+	db, ctx, p := catalogDB(t), context.Background(), strings.Repeat("a", 56)
+	facetAsset(t, db, p, "01", "1", `[{"trait":"A","value":"1"},{"trait":"B","value":"2"}]`)
+	refresh(t, db, p)
+	versions := func() string {
+		t.Helper()
+		var out string
+		if err := db.Pool.QueryRow(ctx, `SELECT string_agg(trait||':'||count||':'||xmin::text,',' ORDER BY trait) FROM collection_trait_facets WHERE policy_id=$1`, p).Scan(&out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	before := versions()
+	refresh(t, db, p)
+	if after := versions(); after != before {
+		t.Fatal("unchanged refresh rewrote rows", before, after)
+	}
+}
+
+// Plans that go quadratic, or read other policies' listings, on a large table.
+func TestTraitFacetsRefreshPlanStaysLinear(t *testing.T) {
+	db, ctx, p := catalogDB(t), context.Background(), strings.Repeat("a", 56)
+	if err := EnsureCollection(ctx, db.Pool, p); err != nil {
+		t.Fatal(err)
+	}
+	facetExec(t, db, `INSERT INTO assets(chain,unit,policy_id,asset_name,quantity,body)
+	 SELECT 'cardano',$1::text||lpad(to_hex(i),8,'0'),$1,lpad(to_hex(i),8,'0'),'1',jsonb_build_object('traits',jsonb_build_array(jsonb_build_object('trait','Serial','value',i::text)))
+	 FROM generate_series(1,6000) i`, p)
+	facetExec(t, db, `INSERT INTO listings(chain,id,collection_policy_id,unit,seller,price_num,body)
+	 SELECT 'cardano','other:'||i,repeat('b',56),repeat('b',56)||lpad(to_hex(i),8,'0'),'s',5,'{}' FROM generate_series(1,12000) i`)
+	refresh(t, db, p)
+	facetExec(t, db, `ANALYZE assets`)
+	facetExec(t, db, `ANALYZE listings`)
+	facetExec(t, db, `ANALYZE collection_trait_facets`)
+	facetExec(t, db, `UPDATE assets SET body=jsonb_set(body,'{traits,0,value}',to_jsonb('changed '||asset_name))`)
+	for _, mode := range []string{"force_custom_plan", "force_generic_plan"} {
+		var plan string
+		err := db.WithTx(ctx, func(tx pgx.Tx) error {
+			if _, err := tx.Exec(ctx, "SET LOCAL plan_cache_mode="+mode); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, "PREPARE facet_plan(text) AS "+refreshTraitFacetsSQL); err != nil {
+				return err
+			}
+			rows, err := tx.Query(ctx, "EXPLAIN EXECUTE facet_plan('"+p+"')")
+			if err != nil {
+				return err
+			}
+			lines, err := pgx.CollectRows(rows, pgx.RowTo[string])
+			if err != nil {
+				return err
+			}
+			plan = strings.Join(lines, "\n")
+			_, err = tx.Exec(ctx, "DEALLOCATE facet_plan")
+			return err
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, banned := range []string{"ctid = ANY", "Join Filter: (stale.ctid", "Seq Scan on listings l "} {
+			if strings.Contains(plan, banned) {
+				t.Fatalf("%s plan has %q:\n%s", mode, banned, plan)
+			}
+		}
+	}
+	refresh(t, db, p)
+	requireFacetParity(t, db, p)
+}

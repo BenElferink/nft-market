@@ -142,8 +142,8 @@ later in that commit, and once more at the end of the pull.
 The artwork statement sets logo, banner, `latestMintImage` and `latestMintUnit`
 together from the same latest-mint row, so those fields are exact when the
 commit lands. Whole-collection aggregation (`asset_count`, `nft_count`,
-`on_chain_asset_count`, title, `metadata_standard` and mint dates) is not part of
-the discovery commit: it takes seconds for a large policy and would extend the
+`on_chain_asset_count`, title, `metadata_standard`, mint dates and trait facets) is
+not part of the discovery commit: it takes seconds for a large policy and would extend the
 global history lock. The commit instead enqueues a `collection-refresh` job on
 `chain-indexer-policy` (idempotency key `collection-refresh:<policy>`, 15 second
 delay). Those fields therefore lag the commit by the 15 second debounce plus the
