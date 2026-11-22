@@ -230,7 +230,8 @@ func titleTx(ctx context.Context, pool *pgxpool.Pool, fence *maintenance.Fence) 
 	return tx, nil
 }
 
-func applyTitleChanges(ctx context.Context, tx pgx.Tx, changes []titleChange, inverse bool) (applied, skipped int64, err error) {
+// applyTitleChanges returns the changes whose row updated.
+func applyTitleChanges(ctx context.Context, tx pgx.Tx, changes []titleChange, inverse bool) (updated []titleChange, applied, skipped int64, err error) {
 	for _, c := range changes {
 		want, old := c.New, c.Old
 		if inverse {
@@ -238,15 +239,16 @@ func applyTitleChanges(ctx context.Context, tx pgx.Tx, changes []titleChange, in
 		}
 		tag, err := tx.Exec(ctx, titleUpdateSQL, c.Policy, want, old)
 		if err != nil {
-			return 0, 0, err
+			return nil, 0, 0, err
 		}
 		if tag.RowsAffected() == 1 {
+			updated = append(updated, c)
 			applied++
 		} else {
 			skipped++
 		}
 	}
-	return applied, skipped, nil
+	return updated, applied, skipped, nil
 }
 
 func retryTitle(ctx context.Context, fn func() error) error {
@@ -291,11 +293,13 @@ func runTitleRefresh(ctx context.Context, pool *pgxpool.Pool, o titleRefreshOpti
 				return err
 			}
 			if o.Apply {
-				if err := writeTitleLines(manifest, changes); err != nil {
+				updated, applied, skipped, err := applyTitleChanges(ctx, tx, changes, false)
+				if err != nil {
 					return err
 				}
-				applied, skipped, err := applyTitleChanges(ctx, tx, changes, false)
-				if err != nil {
+				// Only rows that updated, written just before commit: a retried
+				// batch never leaves a stale or conflicting line.
+				if err := writeTitleLines(manifest, updated); err != nil {
 					return err
 				}
 				batch.Applied, batch.Skipped = applied, skipped
@@ -419,7 +423,7 @@ func runTitleInverse(ctx context.Context, pool *pgxpool.Pool, o titleRefreshOpti
 				}
 				return tx.Commit(ctx)
 			}
-			a, s, err := applyTitleChanges(ctx, tx, batch, true)
+			_, a, s, err := applyTitleChanges(ctx, tx, batch, true)
 			if err != nil {
 				return err
 			}

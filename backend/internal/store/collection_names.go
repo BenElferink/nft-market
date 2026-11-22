@@ -4,6 +4,7 @@ import (
 	"regexp"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 )
 
 var editionPattern = regexp.MustCompile(`#\s*[0-9]`)
@@ -98,14 +99,7 @@ func commonCollectionStem(first, last string) string {
 			cut--
 		}
 	}
-	prefix := strings.TrimRightFunc(string(a[:cut]), unicode.IsSpace)
-	if m := stemLabel.FindStringSubmatchIndex(prefix); m != nil {
-		token := prefix[m[4]:m[5]]
-		if stemLabelWords[strings.ToLower(token)] || len(token) == 1 && token[0] >= 'a' && token[0] <= 'z' {
-			prefix = prefix[:m[2]]
-		}
-	}
-	prefix = strings.Join(strings.Fields(strings.TrimRight(prefix, " \t_-:;,.|/\\#=+*~(<[{&@")), " ")
+	prefix := trimStemTail(string(a[:cut]))
 	letters := 0
 	for _, r := range prefix {
 		if unicode.IsLetter(r) {
@@ -122,7 +116,42 @@ func commonCollectionStem(first, last string) string {
 	return prefix
 }
 
-var stemLabel = regexp.MustCompile(`(^|\s)([^\s:=]+)[:=]$`)
+// trimStemTail removes what cannot end a title until nothing more changes:
+// trailing runes that are not letters, numbers or marks (except a closing
+// bracket that balances an opener inside the title), then a trailing edition
+// label such as "x:", "ID: #" or "(x:" and any "label:number" pair before it.
+func trimStemTail(s string) string {
+	for {
+		before := s
+		if m := stemLabel.FindStringSubmatchIndex(s); m != nil {
+			token := s[m[4]:m[5]]
+			if stemLabelWords[strings.ToLower(token)] || len(token) == 1 && token[0] >= 'a' && token[0] <= 'z' {
+				s = s[:m[2]]
+			}
+		}
+		s = trimNonWordTail(s)
+		if s == before {
+			return strings.Join(strings.Fields(s), " ")
+		}
+	}
+}
+
+var closingBracket = map[rune]rune{')': '(', ']': '[', '}': '{', '>': '<'}
+
+func trimNonWordTail(s string) string {
+	for {
+		r, size := utf8.DecodeLastRuneInString(s)
+		if size == 0 || stemWordRune(r) && r != utf8.RuneError {
+			return s
+		}
+		if opener, ok := closingBracket[r]; ok && strings.Count(s, string(opener)) >= strings.Count(s, string(r)) {
+			return s
+		}
+		s = s[:len(s)-size]
+	}
+}
+
+var stemLabel = regexp.MustCompile(`(^|[\s(\[{<])([^\s:=()\[\]{}<>]+)[:=][^\p{L}\p{N}]*\p{N}*[^\p{L}\p{N}]*$`)
 var stemLabelWords = map[string]bool{"x": true, "y": true, "z": true, "id": true, "no": true, "nr": true, "num": true, "lat": true, "lon": true, "lng": true, "row": true, "col": true}
 
 func stemWordRune(r rune) bool {

@@ -309,14 +309,23 @@ refresh that held it), and runs
 title_owner_set IS NOT TRUE AND title=$old`. A title that changed in the
 meantime no longer matches `$old`, so a concurrent refresh is never overwritten
 and a rerun is a no-op. Lock timeouts and deadlocks are retried as in the media
-backfill.
+backfill. Manifest lines are written after the batch's updates, just before the
+commit, and only for rows that updated, so a retried batch never leaves a stale
+or conflicting line.
+
+**Batch size.** A batch holds one row lock per collection while it aggregates
+those collections' assets, and a single policy can have 164k assets. For the
+production apply, pass a small `--batch-size` (start at 10-25): large batches
+keep many collection rows locked, blocking the refresh job and asset ingestion
+on them, for as long as the biggest policy in the batch takes to aggregate. A
+dry run takes no row locks and can use the default.
 
 **Procedure.**
 
 1. Dry run, saving stdout: `... operator collection-title-refresh >titles.jsonl`.
    Review the summary and the changes. Attach the summary to the ticket.
 2. Apply, after approval: `... operator collection-title-refresh --apply
-   >titles-applied.jsonl`.
+   --batch-size 25 >titles-applied.jsonl`.
 3. A second dry run must plan 0 changes. Run `... operator queue-kick market`
    so the home page's top-collections rollup picks up the new titles.
 

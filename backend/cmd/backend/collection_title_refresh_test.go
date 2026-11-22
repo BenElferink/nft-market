@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"github.com/benelferink/nft-market/backend/internal/maintenance"
 	"github.com/benelferink/nft-market/backend/internal/store"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 const (
@@ -185,7 +187,7 @@ func TestTitleRefreshSkipsTitleChangedByConcurrentRefresh(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tx.Rollback(context.Background())
-	applied, skipped, err := applyTitleChanges(context.Background(), tx, change, false)
+	_, applied, skipped, err := applyTitleChanges(context.Background(), tx, change, false)
 	if err != nil || applied != 0 || skipped != 1 {
 		t.Fatal(applied, skipped, err)
 	}
@@ -286,5 +288,50 @@ func TestTitleRefreshRoundTripFromEmptyStoredTitle(t *testing.T) {
 	titleRun(t, db, "--apply", "--inverse", file)
 	if titleOf(t, db, titleKong) != "" {
 		t.Fatal("inverse did not restore the empty title")
+	}
+}
+
+// failOnce is a manifest writer whose first write fails with a retryable
+// database error, as a batch transaction does when it loses a lock.
+type failOnce struct {
+	bytes.Buffer
+	failed bool
+}
+
+func (w *failOnce) Write(p []byte) (int, error) {
+	if !w.failed {
+		w.failed = true
+		return 0, &pgconn.PgError{Code: "40001"}
+	}
+	return w.Buffer.Write(p)
+}
+
+func TestTitleRefreshRetriedBatchWritesEachPolicyOnce(t *testing.T) {
+	db, want := titleFixture(t)
+	w := &failOnce{}
+	if _, err := titleRefreshOperator(context.Background(), db, []string{"--apply", "--batch-size", "1", "--sleep", "0s"}, w, nil); err != nil {
+		t.Fatal(err)
+	}
+	if !w.failed {
+		t.Fatal("no batch retried")
+	}
+	seen := map[string]bool{}
+	for _, line := range strings.Split(strings.TrimSpace(w.String()), "\n") {
+		var c titleChange
+		if err := json.Unmarshal([]byte(line), &c); err != nil || seen[c.Policy] || c.New != want[c.Policy] {
+			t.Fatalf("bad or repeated manifest line %q: %v", line, err)
+		}
+		seen[c.Policy] = true
+	}
+	if len(seen) == 0 {
+		t.Fatal("empty manifest")
+	}
+	if _, err := readTitleManifest(strings.NewReader(w.String())); err != nil {
+		t.Fatal("manifest not usable for rollback:", err)
+	}
+	for policy := range seen {
+		if titleOf(t, db, policy) != want[policy] {
+			t.Fatalf("%s not applied", policy[:8])
+		}
 	}
 }

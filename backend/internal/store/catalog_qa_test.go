@@ -9,6 +9,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -242,6 +244,24 @@ func TestCollectionCommonWordsAreConservative(t *testing.T) {
 		{"Part I: Co", "Part I: Zeta", "Part I"},
 		{"Gen 2: Co", "Gen 2: Zeta", "Gen 2"},
 		{"Cat Is: 1", "Cat Is: 9", "Cat Is"},
+		{"Cats – Red", "Cats – Blue", "Cats"},
+		{"Cats — Red", "Cats — Blue", "Cats"},
+		{"Cats • Red", "Cats • Blue", "Cats"},
+		{"Cats · Red", "Cats · Blue", "Cats"},
+		{"Cats ｜ Red", "Cats ｜ Blue", "Cats"},
+		{"Cats \"Red\"", "Cats \"Blue\"", "Cats"},
+		{"Cats 'Red'", "Cats 'Blue'", "Cats"},
+		{"Cats “Red”", "Cats “Blue”", "Cats"},
+		{"Cats ! 1", "Cats ! 9", "Cats"},
+		{"Cats $ 1", "Cats $ 9", "Cats"},
+		{"Cats № 1", "Cats № 9", "Cats"},
+		{"Ada Realm Plot x:-27 y:75", "Ada Realm Plot x:-1 y:5", "Ada Realm Plot"},
+		{"Ada Realm Plot x:-27 y:75", "Ada Realm Plot x:-27 y:9", "Ada Realm Plot"},
+		{"Plot x: -1", "Plot x: -9", "Plot"},
+		{"Plot (x:1)", "Plot (x:9)", "Plot"},
+		{"Plot ID: #A1", "Plot ID: #B2", "Plot"},
+		{"HOSKY C(ash Grab)NFT 1", "HOSKY C(ash Grab)NFT 9", "HOSKY C(ash Grab)NFT"},
+		{"Plot (Red) 1", "Plot (Red) 9", "Plot (Red)"},
 	} {
 		if got := commonCollectionStem(row.first, row.last); got != row.want {
 			t.Errorf("commonCollectionStem(%q,%q)=%q want %q", row.first, row.last, got, row.want)
@@ -307,6 +327,59 @@ func TestCollectionTitlesForReportedCollections(t *testing.T) {
 		doc, err := db.Collection(ctx, row.policy)
 		if err != nil || String(doc, "title") != row.want {
 			t.Errorf("%s title=%q want %q (%v)", row.policy[:8], String(doc, "title"), row.want, err)
+		}
+	}
+}
+
+// A derived title never ends in an unbalanced or non-word rune and is a
+// word-bounded prefix of every stem in the sorted range.
+func TestCommonCollectionStemProperties(t *testing.T) {
+	pieces := []string{"Cats", "Kong", "Plot", "Ada", "Realm", "x:", "y:", "ID:", "#", "-", "1", "9", "27", "A", "b", " ", " ", "(", ")", "[", "]", "\"", "'", "–", "•", "!", "$", "№", ":", "_", "Web3", "é", "ñ"}
+	seed := uint64(88172645463325252)
+	next := func(n int) int {
+		seed ^= seed << 13
+		seed ^= seed >> 7
+		seed ^= seed << 17
+		return int(seed % uint64(n))
+	}
+	stem := func() string {
+		var b strings.Builder
+		for i, n := 0, 1+next(7); i < n; i++ {
+			b.WriteString(pieces[next(len(pieces))])
+		}
+		return strings.Join(strings.Fields(b.String()), " ")
+	}
+	for i := 0; i < 200000; i++ {
+		var stems []string
+		for j, n := 0, 2+next(3); j < n; j++ {
+			stems = append(stems, stem())
+		}
+		first, last := stems[0], stems[0]
+		for _, s := range stems {
+			first, last = min(first, s), max(last, s)
+		}
+		title := commonCollectionStem(first, last)
+		if title == "" {
+			continue
+		}
+		if first == last {
+			continue
+		}
+		end, _ := utf8.DecodeLastRuneInString(title)
+		if !stemWordRune(end) {
+			opener, ok := closingBracket[end]
+			if !ok || strings.Count(title, string(opener)) < strings.Count(title, string(end)) {
+				t.Fatalf("%q,%q -> %q ends in a non-word or unbalanced rune", first, last, title)
+			}
+		}
+		for _, s := range []string{first, last} {
+			if !strings.HasPrefix(s, title) {
+				t.Fatalf("%q,%q -> %q is not a prefix of %q", first, last, title, s)
+			}
+			rest, _ := utf8.DecodeRuneInString(s[len(title):])
+			if rest != utf8.RuneError && (unicode.IsLetter(rest) || unicode.IsMark(rest)) {
+				t.Fatalf("%q,%q -> %q cuts inside a word of %q", first, last, title, s)
+			}
 		}
 	}
 }
