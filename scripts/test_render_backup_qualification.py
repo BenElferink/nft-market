@@ -5,6 +5,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import re
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -220,7 +221,16 @@ class Qualification(unittest.TestCase):
         f=self.fixture();f.api.receipt_copies=2;self.assertFalse(f.execute())
 
     def test_manifest_bounds_match_backup(self):
-        for size, references, accepted in ((48*1024*1024, 150000, True), (48*1024*1024+1, 150000, False), (48*1024*1024, 150001, False)):
+        source = (Path(__file__).parent.parent/'backend/internal/backup/backup.go').read_text()
+        shift = re.search(r'^const MaxManifestBytes = (\d+) << (\d+)$', source, re.M)
+        limit = int(shift[1]) << int(shift[2])
+        count = int(re.search(r'^const maxReferences = (\d+)$', source, re.M)[1])
+        f=self.fixture();f.a['minimumSourceReferences']=count
+        self.assertIs(b.approved(f.a,f.clock()),f.a)
+        f.a['minimumSourceReferences']=count+1
+        with self.assertRaisesRegex(Exception,'output_scope'):
+            b.approved(f.a,f.clock())
+        for size, references, accepted in ((limit, count, True), (limit+1, count, False), (limit, count+1, False)):
             with self.subTest(size=size, references=references):
                 f=self.fixture()
                 f.api.receipt_change=lambda x:(x['manifest'].update(size=size),x['qualification'].update(sourceReferences=references,pins=references+2))

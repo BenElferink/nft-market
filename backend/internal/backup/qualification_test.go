@@ -281,10 +281,57 @@ func TestPostgreSQL18QualificationBackup(t *testing.T) {
 			if got, err := readManifest(ctx, objects, done.Manifest); err != nil || len(got.References) != 1501 {
 				t.Fatal("large manifest not read", err)
 			}
+			file, err := Reconstruct(ctx, objects, done.Manifest)
+			if err != nil {
+				t.Fatal("large manifest not reconstructed", err)
+			}
+			body, err := os.ReadFile(file.Name())
+			file.Close()
+			os.Remove(file.Name())
+			if err != nil || string(body) != "synthetic dump" {
+				t.Fatal("large manifest reconstructed differently", err)
+			}
 			again, err := Run(ctx, pool, objects, large)
 			if err != nil || !again.AlreadyComplete || again.Manifest != done.Manifest {
 				t.Fatal("large manifest not reused", err)
 			}
+		}
+	})
+	t.Run("encoded manifest above bound commits nothing", func(t *testing.T) {
+		tx, err := owner.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		current, err := references(ctx, tx)
+		if rollbackErr := tx.Rollback(ctx); err != nil || rollbackErr != nil {
+			t.Fatal(err, rollbackErr)
+		}
+		used := 0
+		for _, l := range current {
+			b, _ := json.Marshal(l)
+			used += len(b) + 1
+		}
+		// Fill to within one reference of the bound, so the references alone fit and
+		// only the chunk list carries the encoded manifest over it.
+		row, _ := json.Marshal(objectstore.Locator{Bucket: "fixture-media", Key: "fill/100001/" + strings.Repeat("<", 990), VersionID: strings.Repeat("<", 1000), SHA256: strings.Repeat("a", 64), Size: 4})
+		execSQL(`INSERT INTO application.media(object_bucket,id,content_type,object_key,object_version_id,content_hash,size_bytes) SELECT 'fixture-media','fill-'||g,'image/png','fill/'||(100000+g)||'/'||repeat('<',990),repeat('<',1000),encode(sha256(g::text::bytea),'hex'),4 FROM generate_series(1,$1::int) g`, (MaxManifestBytes-used)/(len(row)+1))
+		defer execSQL(`DELETE FROM application.media WHERE id LIKE 'fill-%'`)
+		attempt := opts
+		attempt.Prefix, attempt.QualificationID, attempt.chunkBytes = "final/", uuid.NewString(), 1
+		attempt.Dump = func(_ context.Context, _ *pgx.Conn, _ string, w io.Writer) error {
+			_, err := w.Write([]byte(strings.Repeat("x", 100)))
+			return err
+		}
+		if _, err := Run(ctx, pool, objects, attempt); err == nil || err.Error() != "backup manifest exceeds bound" {
+			t.Fatal("encoded manifest above bound accepted", err)
+		}
+		if _, stored := objects.data["final/qualification/"+attempt.QualificationID+"/manifest.json"]; stored {
+			t.Fatal("oversized manifest stored")
+		}
+		var state string
+		var pins int
+		if err := owner.QueryRow(ctx, `SELECT state,(SELECT count(*) FROM operations.backup_object_versions WHERE backup_id=$1) FROM operations.backup_runs WHERE id=$1`, attempt.QualificationID).Scan(&state, &pins); err != nil || state != "failed" || pins != 0 {
+			t.Fatal("oversized manifest retained proof", state, pins, err)
 		}
 	})
 	t.Run("oversized references fail before verification and upload", func(t *testing.T) {

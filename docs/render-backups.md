@@ -50,9 +50,13 @@ error line may name the server host, port, user and database.
 The manifest is bounded to 48 MiB and at most 150,000 source references (interim
 bounds, NFT-373); exceeding either limit also fails closed. The count, and
 references that alone exceed the byte bound, fail before the dump starts. An image
-from before NFT-462 cannot reuse, qualify or reconstruct a manifest above 16 MiB
-or 100,000 references: after an image rollback, restore with a current image. Reconstruction may temporarily require twice the
-archive size while the verified spool is copied into the new operator output.
+from before NFT-462 cannot write, reuse, qualify or reconstruct a manifest above
+16 MiB or 100,000 references. Once the source exceeds either limit, every backup
+on such an image fails (on the byte limit only after the whole dump has uploaded),
+so an image rollback stops new restore points: roll forward instead, and restore
+existing large manifests with a current image. Reconstruction may temporarily
+require twice the archive size while the verified spool is copied into the new
+operator output.
 
 ## Snapshot and receipt semantics
 
