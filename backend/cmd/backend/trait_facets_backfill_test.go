@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/url"
 	"os"
@@ -63,13 +64,13 @@ func TestInstallCollectionTraitFacetsCommand(t *testing.T) {
 }
 
 func TestTraitFacetsArguments(t *testing.T) {
-	for _, bad := range [][]string{{"extra"}, {"--dry-run", "--apply"}, {"--sleep", "-1s"}, {"--sleep", "2m"}, {"--batch-size", "5"}} {
+	for _, bad := range [][]string{{"extra"}, {"--dry-run", "--apply"}, {"--sleep", "-1s"}, {"--sleep", "2m"}, {"--batch-size", "5"}, {"--all"}, {"--refreshed-before", "yesterday"}, {"--refreshed-before", "2999-01-01T00:00:00Z"}} {
 		if _, err := parseTraitFacetsArguments(bad); err == nil {
 			t.Fatal("accepted", bad)
 		}
 	}
 	opt, err := parseTraitFacetsArguments(nil)
-	if err != nil || opt.Apply || opt.All || opt.Sleep != traitFacetsDefaultSleep {
+	if err != nil || opt.Apply || opt.RefreshedBefore != nil || opt.Sleep != traitFacetsDefaultSleep {
 		t.Fatal("dry run is not the default", opt, err)
 	}
 }
@@ -121,21 +122,91 @@ func TestTraitFacetsBackfill(t *testing.T) {
 		t.Fatal("rerun was not a no-op", again)
 	}
 
-	// An interrupted run resumes at what is pending; --all repairs sets an older
-	// broker left stale.
+	// An interrupted run resumes at what is pending; --refreshed-before repairs
+	// sets an older broker left stale, and itself resumes.
 	mustExec(t, db.Pool, `DELETE FROM collection_trait_facet_sets WHERE policy_id=$1`, last)
 	mustExec(t, db.Pool, `UPDATE assets SET body='{"traits":[{"trait":"T","value":"w"}]}'`)
 	if resumed := run("--apply"); resumed["refreshed"] != int64(1) || count(`SELECT count(*) FROM collection_trait_facets WHERE value='w'`) != 1 {
 		t.Fatal("resume", resumed)
 	}
-	if all := run("--apply", "--all"); all["refreshed"] != int64(3) || count(`SELECT count(*) FROM collection_trait_facets WHERE value='w'`) != 2 || count(`SELECT count(*) FROM collection_trait_facets`) != 2 {
-		t.Fatal("--all did not repair", all)
+	mustExec(t, db.Pool, `UPDATE collection_trait_facet_sets SET refreshed_at=now()-interval '2 hours'`)
+	cutoff := time.Now().Add(-time.Hour).UTC().Format(time.RFC3339)
+	if all := run("--apply", "--refreshed-before", cutoff); all["refreshed"] != int64(3) || count(`SELECT count(*) FROM collection_trait_facets WHERE value='w'`) != 2 || count(`SELECT count(*) FROM collection_trait_facets`) != 2 {
+		t.Fatal("cutoff did not repair", all)
+	}
+	if again := run("--apply", "--refreshed-before", cutoff); again["refreshed"] != int64(0) {
+		t.Fatal("cutoff did not resume", again)
+	}
+	if wrote, err := backfillTraitFacets(ctx, db.Pool, maintenance.Fence{}, first, nil); err != nil || wrote {
+		t.Fatal("current set was rewritten under the lock", wrote, err)
 	}
 
 	if _, err := runTraitFacetsBackfill(ctx, db.Pool, traitFacetsOptions{Apply: true}, io.Discard); err == nil {
 		t.Fatal("unfenced apply accepted")
 	}
-	if _, err := backfillTraitFacets(ctx, db.Pool, maintenance.Fence{Kind: "repair", Owner: "collection-trait-facets-backfill:stale", Token: 1}, first, true); err == nil {
+	if _, err := backfillTraitFacets(ctx, db.Pool, maintenance.Fence{Kind: "repair", Owner: "collection-trait-facets-backfill:stale", Token: 1}, first, nil); err == nil {
 		t.Fatal("stale owner accepted")
+	}
+}
+
+// One busy collection is reported and left; the others finish and the fence is
+// released, so a rerun needs no recovery.
+func TestTraitFacetsBackfillSkipsBusyCollection(t *testing.T) {
+	db := &store.DB{Pool: testdb.Open(t)}
+	ctx := context.Background()
+	policies := []string{strings.Repeat("a", 56), strings.Repeat("b", 56), strings.Repeat("c", 56)}
+	for _, p := range policies {
+		mustExec(t, db.Pool, `INSERT INTO collections(chain,policy_id,body) VALUES('cardano',$1,'{}')`, p)
+	}
+	timeout, attempts := mediaLockTimeout, mediaMaxAttempts
+	mediaLockTimeout, mediaMaxAttempts = "100ms", 2
+	t.Cleanup(func() { mediaLockTimeout, mediaMaxAttempts = timeout, attempts })
+	lock := func() pgx.Tx {
+		t.Helper()
+		tx, err := db.Pool.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { tx.Rollback(context.Background()) })
+		if _, err := tx.Exec(ctx, `SELECT policy_id FROM collections WHERE policy_id=$1 FOR UPDATE`, policies[1]); err != nil {
+			t.Fatal(err)
+		}
+		return tx
+	}
+	held := lock()
+	value, err := traitFacetsOperator(ctx, db, []string{"--apply", "--sleep", "0"}, io.Discard)
+	if !errors.Is(err, errTraitFacetsIncomplete) {
+		t.Fatal("busy collection did not fail the command", err)
+	}
+	if failed := value["failed"].([]string); len(failed) != 1 || failed[0] != policies[1] || value["refreshed"] != int64(2) {
+		t.Fatal("busy collection stopped the run", value)
+	}
+	if fence, err := maintenance.ReadFence(ctx, db.Pool); err != nil || fence.Kind != "" {
+		t.Fatal("incomplete run retained its fence", fence, err)
+	}
+	if err := held.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	// A briefly held lock is retried within the same run.
+	mediaMaxAttempts = 5
+	held = lock()
+	released := make(chan error, 1)
+	go func() {
+		time.Sleep(300 * time.Millisecond)
+		released <- held.Rollback(context.Background())
+	}()
+	value, err = traitFacetsOperator(ctx, db, []string{"--apply", "--sleep", "0"}, io.Discard)
+	if releaseErr := <-released; releaseErr != nil || err != nil || value["refreshed"] != int64(1) {
+		t.Fatal("brief lock was not retried", releaseErr, err, value)
+	}
+}
+
+func TestTraitFacetsBackfillWalksEveryPage(t *testing.T) {
+	db := &store.DB{Pool: testdb.Open(t)}
+	mustExec(t, db.Pool, `INSERT INTO collections(chain,policy_id,body) SELECT 'cardano',lpad(to_hex(i),56,'0'),'{}' FROM generate_series(1,$1::int) i`, traitFacetsPage+1)
+	value, err := traitFacetsOperator(context.Background(), db, []string{"--apply", "--sleep", "0"}, io.Discard)
+	if err != nil || value["refreshed"] != int64(traitFacetsPage+1) {
+		t.Fatal("backfill stopped after a page", err, value)
 	}
 }

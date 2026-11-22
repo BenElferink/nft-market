@@ -217,14 +217,17 @@ existing object:
   computed".
 
 The API and backup roles can read them and the broker can also write them. The
-authorizer has no access. These are the privileges `grants.sql` gives on every
-catalogue table, so reapplying it after a restore reproduces them.
+authorizer has no access. These are the privileges the catalogue-wide `GRANT`
+lines of `grants.sql` give, so those lines reproduce them after a restore without
+privileges. The whole file cannot be reapplied to a retired database, because it
+names the console schemas.
 
 Like the metadata datum index, this upgrade writes **no**
 `operations.forward_upgrades` receipt. Every released image refuses a receipt it
 does not know, so one would make rolling the code back impossible. Instead,
 `baseline.VerifyCollectionTraitFacets` checks the exact columns, owner, indexes
-and privileges when the API and the active broker start. Both refuse to start
+and privileges, and that no constraint, trigger, rule or child table was added,
+when the API and the active broker start. Both refuse to start
 without the tables. Standby and request-only brokers, the authorizer and backup
 do not check them.
 

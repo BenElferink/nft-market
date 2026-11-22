@@ -202,10 +202,11 @@ func runOperator(ctx context.Context, c config.Config, args []string) (result er
 	}
 	if args[0] == traitFacetsBackfill {
 		value, err := traitFacetsOperator(operation, db, args[1:], os.Stderr)
-		if err != nil {
-			return err
+		if value != nil {
+			// Also on an incomplete run: the result names what is left.
+			err = errors.Join(err, write(value))
 		}
-		return write(value)
+		return err
 	}
 	remote, err := broker.NewClient(os.Getenv("BROKER_ORIGIN"), renderCredentials(serviceauth.API))
 	if err != nil {

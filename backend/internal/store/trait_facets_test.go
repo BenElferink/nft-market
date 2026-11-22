@@ -486,3 +486,107 @@ func TestTraitFacetsRefreshPlanStaysLinear(t *testing.T) {
 	refresh(t, db, p)
 	requireFacetParity(t, db, p)
 }
+
+func TestTraitFacetsBoundAbusiveSets(t *testing.T) {
+	db, ctx, p := catalogDB(t), context.Background(), strings.Repeat("a", 56)
+	if err := EnsureCollection(ctx, db.Pool, p); err != nil {
+		t.Fatal(err)
+	}
+	// One megabyte per value: 15 fit the byte bound, 17 do not.
+	add := func(from, to int) {
+		facetExec(t, db, `INSERT INTO assets(chain,unit,policy_id,asset_name,quantity,body)
+		 SELECT 'cardano',$1::text||lpad(i::text,4,'0'),$1,lpad(i::text,4,'0'),'1',jsonb_build_object('traits',jsonb_build_array(jsonb_build_object('trait','T','value',i::text||repeat('x',1<<20))))
+		 FROM generate_series($2::int,$3::int) i`, p, from, to)
+	}
+	desk := func() []Document {
+		t.Helper()
+		page, err := db.BrowseDesk(ctx, p, BrowseOptions{View: "all", Limit: 1, Traits: []Document{}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return page["facets"].([]Document)
+	}
+	add(1, 15)
+	refresh(t, db, p)
+	if got := desk(); len(got) != 1 || len(got[0]["values"].([]string)) != 15 {
+		t.Fatal("set inside the bound was dropped")
+	}
+	add(16, 17)
+	refresh(t, db, p)
+	if got, rows := desk(), facetRows(t, db, storedPairsForTest, p); len(got) != 0 || len(rows) != 0 {
+		t.Fatal("set over the bound was kept")
+	}
+	facetExec(t, db, `DELETE FROM collection_trait_facet_sets WHERE policy_id=$1`, p)
+	if got := desk(); len(got) != 0 {
+		t.Fatal("unbackfilled fallback ignores the bound")
+	}
+}
+
+// A statement cached while the new tables were empty keeps its generic plan as
+// they grow, so the facet statements must never be prepared.
+func TestTraitFacetsStatementsAreNeverCached(t *testing.T) {
+	db, ctx, p := catalogDB(t), context.Background(), strings.Repeat("a", 56)
+	facetAsset(t, db, p, "01", "1", `[{"trait":"T","value":"v"}]`)
+	facetExec(t, db, `ANALYZE collection_trait_facets`)
+	conn, err := db.Pool.Acquire(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	released := false
+	defer func() {
+		if !released {
+			conn.Release()
+		}
+	}()
+	for range 8 {
+		if err := pgx.BeginFunc(ctx, conn, func(tx pgx.Tx) error { return RefreshCollection(ctx, tx, p) }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var cached int
+	if err := conn.QueryRow(ctx, `SELECT count(*) FROM pg_prepared_statements WHERE statement LIKE '%collection_trait'||'_facet%'`, pgx.QueryExecModeExec).Scan(&cached); err != nil || cached != 0 {
+		t.Fatal("refresh statement was cached", cached, err)
+	}
+	conn.Release()
+	released = true
+	for range 8 {
+		if _, err := db.BrowseDesk(ctx, p, BrowseOptions{View: "all", Limit: 1, Traits: []Document{}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, c := range db.Pool.AcquireAllIdle(ctx) {
+		err := c.QueryRow(ctx, `SELECT count(*) FROM pg_prepared_statements WHERE statement LIKE '%collection_trait'||'_facet%'`, pgx.QueryExecModeExec).Scan(&cached)
+		c.Release()
+		if err != nil || cached != 0 {
+			t.Fatal("desk statement was cached", cached, err)
+		}
+	}
+}
+
+// Without its OFFSET 0 the second branch reads every policy's listings.
+func TestTraitFacetsListingFallbackProbesByUnit(t *testing.T) {
+	db, ctx, p := catalogDB(t), context.Background(), strings.Repeat("a", 56)
+	facetExec(t, db, `INSERT INTO assets(chain,unit,policy_id,asset_name,quantity,body)
+	 SELECT 'cardano',$1::text||lpad(to_hex(i),8,'0'),$1,lpad(to_hex(i),8,'0'),'1','{}' FROM generate_series(1,2000) i`, p)
+	facetExec(t, db, `INSERT INTO listings(chain,id,collection_policy_id,unit,seller,price_num,body)
+	 SELECT 'cardano','other:'||i,repeat('b',56),repeat('b',56)||lpad(to_hex(i),8,'0'),'s',5,'{}' FROM generate_series(1,12000) i`)
+	facetExec(t, db, `ANALYZE assets`)
+	facetExec(t, db, `ANALYZE listings`)
+	var plan string
+	err := db.WithTx(ctx, func(tx pgx.Tx) error {
+		// A plain join could then only hash every policy's listings.
+		if _, err := tx.Exec(ctx, "SET LOCAL enable_nestloop=off"); err != nil {
+			return err
+		}
+		rows, err := tx.Query(ctx, "EXPLAIN "+collectionTraitPairsSQL, pgx.QueryExecModeExec, p)
+		if err != nil {
+			return err
+		}
+		lines, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		plan = strings.Join(lines, "\n")
+		return err
+	})
+	if err != nil || strings.Contains(plan, "Seq Scan on listings") {
+		t.Fatalf("listing fallback scans other policies %v\n%s", err, plan)
+	}
+}

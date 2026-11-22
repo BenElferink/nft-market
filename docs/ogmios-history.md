@@ -162,7 +162,8 @@ and cannot deadlock with it, and it logs `collection refresh` with `policy`,
 `delay_ms` and `aggregate_ms`. It recomputes the same media expression, so the
 end state equals per-block commits and owner-selected or uploaded media is never
 replaced. The catalog window completion and metadata-repair page still
-aggregate inline.
+aggregate inline, except trait facets: they hold the global history lock, so
+they enqueue this job for those.
 
 The market indexer keeps its existing concurrency, leases, bounded created/spent
 windows, durable child completion, venue decoders, settlement checks and atomic

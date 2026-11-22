@@ -25,7 +25,9 @@ as discovery lists. See [activity and feed contracts](activity-api.md).
 The collection desk's `view=all` response lists the trait filters of the whole
 collection, independent of the query and page. It reads them from
 `collection_trait_facets`, which every whole-collection refresh rewrites
-atomically; it does not aggregate them per request. A value comes from the
+atomically; it does not aggregate them per request. Refreshes that run under
+the global history lock (metadata repair and a policy window's final batch)
+enqueue the collection-refresh job for them instead. A value comes from the
 asset's `traits`. A plain listing's `traits` count only when the asset has none,
 or when a quantity-one listing has no catalogue row. `Collection`, `Name` and
 `Policy` are excluded, as are empty values. Non-string values keep their JSON
@@ -33,7 +35,14 @@ text form.
 
 Facets therefore lag asset changes by the collection-refresh delay. A market
 write alone does not refresh them, so a value that came only from a listing
-changes at the policy's next refresh.
+changes at the policy's next refresh. For example, a burned asset's value stays
+after the spend of the listing that carried it. In a quiet policy that next
+refresh can be days away or never come.
+
+A set over 250,000 pairs or 16 MiB of trait and value text is computed as empty.
+Both bounds are above a 164k-asset collection with a unique value on every
+asset. They exist because publisher metadata can otherwise expand to more text
+than the desk can serve.
 
 A collection whose set was never computed (before the backfill, or before a new
 policy's first refresh) is aggregated per request while its assets and listings

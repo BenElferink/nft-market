@@ -360,3 +360,29 @@ func TestHistoryCollectionRefreshMaintainsTraitFacets(t *testing.T) {
 		t.Fatal("burned asset still counted", got)
 	}
 }
+
+// Metadata repair aggregates under the global history lock, so it leaves facets
+// to the job it enqueues.
+func TestMetadataRepairDefersTraitFacets(t *testing.T) {
+	e, p, ctx := integrationEngine(t), strings.Repeat("a", 56), context.Background()
+	commitHistoryPull(t, e, []Block{{Slot: 100, Transactions: []store.Document{metadataTx(p, "01", "1", store.Document{"name": "one", "Hat": "Cap"})}}})
+	drainCollectionRefresh(t, e)
+	var before, after time.Time
+	const marker = `SELECT refreshed_at FROM collection_trait_facet_sets WHERE policy_id=$1`
+	if err := e.DB.Pool.QueryRow(ctx, marker, p).Scan(&before); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.DB.WithTx(ctx, func(tx pgx.Tx) error { return e.updateRepairedAssets(ctx, tx, []string{p + "01"}) }); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.DB.Pool.QueryRow(ctx, marker, p).Scan(&after); err != nil || !after.Equal(before) {
+		t.Fatal("repair aggregated facets under the history lock", err)
+	}
+	if pendingCollectionRefreshes(t, e)[p] != 1 {
+		t.Fatal("repair did not enqueue the refresh")
+	}
+	drainCollectionRefresh(t, e)
+	if err := e.DB.Pool.QueryRow(ctx, marker, p).Scan(&after); err != nil || !after.After(before) {
+		t.Fatal("job did not write the deferred facets", err)
+	}
+}

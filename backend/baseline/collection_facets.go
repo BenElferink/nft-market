@@ -19,15 +19,22 @@ const CollectionTraitFacetsUpgrade = "collection-trait-facets-v1"
 var collectionTraitFacetsSQL string
 
 // VerifyCollectionTraitFacets is read-only and works under each runtime role
-// that uses the tables: exact columns, owner, index, key and privileges. The
+// that uses the tables: columns, owner, indexes, key and privileges exactly,
+// and nothing attached that could alter a write or read. The
 // coalesce matters: bool_and skips NULL, which a missing index or ACL yields.
 func VerifyCollectionTraitFacets(ctx context.Context, q Querier) error {
 	var valid bool
-	err := q.QueryRow(ctx, `SELECT count(*)=2 AND bool_and(coalesce(c.relkind='r' AND NOT c.relrowsecurity
+	err := q.QueryRow(ctx, `SELECT count(*)=2 AND bool_and(coalesce(c.relkind='r' AND c.relpersistence='p' AND NOT c.relrowsecurity AND NOT c.relforcerowsecurity
  AND c.relowner=(SELECT datdba FROM pg_catalog.pg_database WHERE datname=current_database())
- AND e.columns=(SELECT string_agg(a.attname||' '||pg_catalog.format_type(a.atttypid,a.atttypmod)||CASE WHEN a.attnotnull THEN '' ELSE ' null' END,',' ORDER BY a.attnum)
+ AND e.columns=(SELECT string_agg(a.attname||' '||pg_catalog.format_type(a.atttypid,a.atttypmod)||CASE WHEN a.attnotnull THEN '' ELSE ' null' END
+   ||CASE WHEN a.atthasdef THEN ' default' ELSE '' END
+   ||CASE WHEN a.attcollation<>(SELECT t.typcollation FROM pg_catalog.pg_type t WHERE t.oid=a.atttypid) THEN ' collate' ELSE '' END,',' ORDER BY a.attnum)
   FROM pg_catalog.pg_attribute a WHERE a.attrelid=c.oid AND a.attnum>0 AND NOT a.attisdropped)
- AND e.index_def=(SELECT string_agg(pg_catalog.pg_get_indexdef(i.indexrelid),';') FROM pg_catalog.pg_index i WHERE i.indrelid=c.oid AND i.indisvalid AND i.indisready)
+ AND e.index_def=(SELECT string_agg(pg_catalog.pg_get_indexdef(i.indexrelid)||CASE WHEN i.indisvalid AND i.indisready THEN '' ELSE ' invalid' END,';') FROM pg_catalog.pg_index i WHERE i.indrelid=c.oid)
+ AND NOT EXISTS(SELECT FROM pg_catalog.pg_constraint k WHERE k.conrelid=c.oid AND k.contype NOT IN ('n','p'))
+ AND NOT EXISTS(SELECT FROM pg_catalog.pg_trigger t WHERE t.tgrelid=c.oid)
+ AND NOT EXISTS(SELECT FROM pg_catalog.pg_rewrite w WHERE w.ev_class=c.oid)
+ AND NOT EXISTS(SELECT FROM pg_catalog.pg_inherits h WHERE c.oid IN (h.inhparent,h.inhrelid))
  AND e.privileges=(SELECT string_agg(coalesce(r.rolname,'PUBLIC')||' '||a.privilege_type||CASE WHEN a.is_grantable THEN '*' ELSE '' END,',' ORDER BY coalesce(r.rolname,'PUBLIC') COLLATE "C",a.privilege_type COLLATE "C")
   FROM pg_catalog.aclexplode(c.relacl) a LEFT JOIN pg_catalog.pg_roles r ON r.oid=a.grantee WHERE a.grantee<>c.relowner)
  AND NOT EXISTS(SELECT FROM pg_catalog.pg_attribute a WHERE a.attrelid=c.oid AND a.attacl IS NOT NULL),false))

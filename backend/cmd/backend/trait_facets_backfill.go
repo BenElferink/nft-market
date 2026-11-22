@@ -11,6 +11,7 @@ import (
 	"github.com/benelferink/nft-market/backend/internal/maintenance"
 	"github.com/benelferink/nft-market/backend/internal/store"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -24,10 +25,17 @@ const (
 	traitFacetsDefaultSleep = 50 * time.Millisecond
 )
 
+// errTraitFacetsIncomplete makes the exit nonzero after the fence is released
+// and the result, which names the policies left, has been written.
+var errTraitFacetsIncomplete = errors.New(traitFacetsBackfill + " left collections pending; see failed, then rerun the same command")
+
 type traitFacetsOptions struct {
 	Apply bool
-	All   bool
-	Sleep time.Duration
+	// RefreshedBefore also selects sets computed before that instant, which is
+	// how sets left stale by a previous broker are repaired. Unlike a "redo
+	// everything" switch, rerunning the same command resumes.
+	RefreshedBefore *time.Time
+	Sleep           time.Duration
 }
 
 func parseTraitFacetsArguments(args []string) (traitFacetsOptions, error) {
@@ -36,23 +44,46 @@ func parseTraitFacetsArguments(args []string) (traitFacetsOptions, error) {
 	fs.SetOutput(io.Discard)
 	dry := fs.Bool("dry-run", false, "")
 	fs.BoolVar(&opt.Apply, "apply", false, "")
-	fs.BoolVar(&opt.All, "all", false, "")
+	before := fs.String("refreshed-before", "", "")
 	fs.DurationVar(&opt.Sleep, "sleep", traitFacetsDefaultSleep, "")
 	if err := fs.Parse(args); err != nil || fs.NArg() != 0 || *dry && opt.Apply || opt.Sleep < 0 || opt.Sleep > mediaMaxSleep {
-		return opt, errors.New(traitFacetsBackfill + " accepts [--dry-run|--apply] [--all] [--sleep 0..1m]")
+		return opt, errors.New(traitFacetsBackfill + " accepts [--dry-run|--apply] [--refreshed-before RFC3339] [--sleep 0..1m]")
+	}
+	if *before != "" {
+		at, err := time.Parse(time.RFC3339, *before)
+		if err != nil || at.After(time.Now()) {
+			return opt, errors.New(traitFacetsBackfill + " --refreshed-before requires a past RFC3339 instant")
+		}
+		opt.RefreshedBefore = &at
 	}
 	return opt, nil
 }
 
-// Without --all only collections that have no computed set are selected, which
-// makes a rerun resume where the last one stopped.
+// A collection is current when it has a set, no older than $1 if that is given.
+const traitFacetsCurrentSQL = `EXISTS(SELECT FROM catalogue.collection_trait_facet_sets s
+ WHERE s.chain=c.chain AND s.policy_id=c.policy_id AND ($1::timestamptz IS NULL OR s.refreshed_at>=$1::timestamptz))`
+
 const traitFacetsPendingSQL = `SELECT policy_id FROM catalogue.collections c
- WHERE chain='cardano' AND policy_id>$1
- AND ($2 OR NOT EXISTS(SELECT FROM catalogue.collection_trait_facet_sets s WHERE s.chain=c.chain AND s.policy_id=c.policy_id))
+ WHERE chain='cardano' AND policy_id>$2 AND NOT ` + traitFacetsCurrentSQL + `
  ORDER BY policy_id LIMIT $3`
 
+// skippableTraitFacetsError is a failure confined to one collection: it is busy,
+// or too expensive for the statement bound. Anything else (a lost fence, a full
+// disk, a canceled run) stops the run.
+func skippableTraitFacetsError(ctx context.Context, err error) bool {
+	var pg *pgconn.PgError
+	if ctx.Err() != nil || !errors.As(err, &pg) {
+		return false
+	}
+	switch pg.Code {
+	case "55P03", "40001", "40P01", "57014":
+		return true
+	}
+	return false
+}
+
 // backfillTraitFacets refreshes one collection and reports whether it wrote.
-func backfillTraitFacets(ctx context.Context, pool *pgxpool.Pool, fence maintenance.Fence, policy string, all bool) (bool, error) {
+func backfillTraitFacets(ctx context.Context, pool *pgxpool.Pool, fence maintenance.Fence, policy string, before *time.Time) (bool, error) {
 	tx, err := pool.Begin(ctx)
 	if err != nil {
 		return false, err
@@ -70,11 +101,9 @@ func backfillTraitFacets(ctx context.Context, pool *pgxpool.Pool, fence maintena
 	if _, err := tx.Exec(ctx, `SELECT policy_id FROM catalogue.collections WHERE chain='cardano' AND policy_id=$1 FOR UPDATE`, policy); err != nil {
 		return false, err
 	}
-	if !all {
-		var done bool
-		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM catalogue.collection_trait_facet_sets WHERE chain='cardano' AND policy_id=$1)`, policy).Scan(&done); err != nil || done {
-			return false, err
-		}
+	var done bool
+	if err := tx.QueryRow(ctx, `SELECT `+traitFacetsCurrentSQL+` FROM catalogue.collections c WHERE c.chain='cardano' AND c.policy_id=$2`, before, policy).Scan(&done); err != nil || done {
+		return false, err
 	}
 	if err := store.RefreshLockedTraitFacets(ctx, tx, policy); err != nil {
 		return false, err
@@ -85,11 +114,11 @@ func backfillTraitFacets(ctx context.Context, pool *pgxpool.Pool, fence maintena
 	return true, nil
 }
 
-func traitFacetsCounts(ctx context.Context, pool *pgxpool.Pool) (store.Document, error) {
+func traitFacetsCounts(ctx context.Context, pool *pgxpool.Pool, before *time.Time) (store.Document, error) {
 	var collections, pending int64
 	err := pgx.BeginTxFunc(ctx, pool, pgx.TxOptions{AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
-		return tx.QueryRow(ctx, `SELECT count(*),count(*) FILTER(WHERE NOT EXISTS(SELECT FROM catalogue.collection_trait_facet_sets s WHERE s.chain=c.chain AND s.policy_id=c.policy_id))
- FROM catalogue.collections c WHERE c.chain='cardano'`).Scan(&collections, &pending)
+		return tx.QueryRow(ctx, `SELECT count(*),count(*) FILTER(WHERE NOT `+traitFacetsCurrentSQL+`)
+ FROM catalogue.collections c WHERE c.chain='cardano'`, before).Scan(&collections, &pending)
 	})
 	if err != nil {
 		return nil, err
@@ -106,8 +135,8 @@ func runTraitFacetsBackfill(ctx context.Context, pool *pgxpool.Pool, o traitFace
 			return nil, errors.New(traitFacetsBackfill + " --apply requires a fenced repair operation")
 		}
 	}
-	result := store.Document{"operation": traitFacetsBackfill, "apply": o.Apply, "all": o.All, "tradingEnabled": false}
-	before, err := traitFacetsCounts(ctx, pool)
+	result := store.Document{"operation": traitFacetsBackfill, "apply": o.Apply, "refreshedBefore": o.RefreshedBefore, "tradingEnabled": false}
+	before, err := traitFacetsCounts(ctx, pool, o.RefreshedBefore)
 	if err != nil {
 		return nil, err
 	}
@@ -116,9 +145,10 @@ func runTraitFacetsBackfill(ctx context.Context, pool *pgxpool.Pool, o traitFace
 		return result, nil
 	}
 	var refreshed, skipped int64
+	failed := []string{}
 	cursor := ""
 	for {
-		rows, err := pool.Query(ctx, traitFacetsPendingSQL, cursor, o.All, traitFacetsPage)
+		rows, err := pool.Query(ctx, traitFacetsPendingSQL, o.RefreshedBefore, cursor, traitFacetsPage)
 		if err != nil {
 			return nil, err
 		}
@@ -129,7 +159,7 @@ func runTraitFacetsBackfill(ctx context.Context, pool *pgxpool.Pool, o traitFace
 		for _, policy := range policies {
 			var wrote bool
 			for attempt := 1; ; attempt++ {
-				wrote, err = backfillTraitFacets(ctx, pool, fence, policy, o.All)
+				wrote, err = backfillTraitFacets(ctx, pool, fence, policy, o.RefreshedBefore)
 				if err == nil || !retryableMediaError(err) || attempt >= mediaMaxAttempts {
 					break
 				}
@@ -137,12 +167,17 @@ func runTraitFacetsBackfill(ctx context.Context, pool *pgxpool.Pool, o traitFace
 					return nil, err
 				}
 			}
-			if err != nil {
+			switch {
+			case err != nil && skippableTraitFacetsError(ctx, err):
+				failed = append(failed, policy)
+				if progress != nil {
+					fmt.Fprintf(progress, "%s failed policy=%s: %v\n", traitFacetsBackfill, policy, err)
+				}
+			case err != nil:
 				return nil, fmt.Errorf("%s at policy %s: %w", traitFacetsBackfill, policy, err)
-			}
-			if wrote {
+			case wrote:
 				refreshed++
-			} else {
+			default:
 				skipped++
 			}
 			cursor = policy
@@ -157,11 +192,11 @@ func runTraitFacetsBackfill(ctx context.Context, pool *pgxpool.Pool, o traitFace
 			break
 		}
 	}
-	after, err := traitFacetsCounts(ctx, pool)
+	after, err := traitFacetsCounts(ctx, pool, o.RefreshedBefore)
 	if err != nil {
 		return nil, err
 	}
-	result["refreshed"], result["skipped"], result["after"] = refreshed, skipped, after
+	result["refreshed"], result["skipped"], result["failed"], result["after"] = refreshed, skipped, failed, after
 	return result, nil
 }
 
@@ -179,5 +214,11 @@ func traitFacetsOperator(ctx context.Context, db *store.DB, args []string, progr
 		value, err = runTraitFacetsBackfill(work, db.Pool, opt, progress)
 		return err
 	})
-	return value, err
+	if err != nil {
+		return nil, err
+	}
+	if failed, _ := value["failed"].([]string); len(failed) > 0 {
+		return value, errTraitFacetsIncomplete
+	}
+	return value, nil
 }

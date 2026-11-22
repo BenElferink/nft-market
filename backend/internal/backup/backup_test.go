@@ -155,6 +155,10 @@ func TestPostgreSQL18SnapshotBackupAndRestore(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
+	if _, e = owner.Exec(ctx, `WITH f AS (INSERT INTO catalogue.collection_trait_facets VALUES('cardano','policy','Trait','Value',3))
+	 INSERT INTO catalogue.collection_trait_facet_sets VALUES('cardano','policy',now())`); e != nil {
+		t.Fatal(e)
+	}
 	objects := &memoryObjects{}
 	var locked bool
 	if e = owner.QueryRow(ctx, `SELECT pg_try_advisory_lock($1)`, lockID).Scan(&locked); e != nil || !locked {
@@ -251,9 +255,9 @@ func TestPostgreSQL18SnapshotBackupAndRestore(t *testing.T) {
 		t.Fatal("restored retirement state differs", receipts, consolePresent, e)
 	}
 	// The restricted backup login could read, and so dump, the additive tables.
-	var facetTables int
-	if e = restored.QueryRow(ctx, `SELECT (SELECT count(*) FROM catalogue.collection_trait_facets)+(SELECT count(*) FROM catalogue.collection_trait_facet_sets)`).Scan(&facetTables); e != nil {
-		t.Fatal("restored facet tables missing", e)
+	var facetRow string
+	if e = restored.QueryRow(ctx, `SELECT f.trait||'='||f.value||'#'||f.count FROM catalogue.collection_trait_facets f JOIN catalogue.collection_trait_facet_sets s USING (chain,policy_id)`).Scan(&facetRow); e != nil || facetRow != "Trait=Value#3" {
+		t.Fatal("restored facet rows differ", facetRow, e)
 	}
 	const recoveryFunction = "operations.provider_ogmios_session_admit(text,text,text,text,text,smallint,bigint,integer,integer,integer)"
 	if e = owner.QueryRow(ctx, `SELECT prosrc FROM pg_proc WHERE oid=$1::regprocedure`, recoveryFunction).Scan(&sourceBody); e != nil {

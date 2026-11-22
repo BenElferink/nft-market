@@ -340,43 +340,60 @@ bytes (an old title may be empty), no unknown fields, no policy repeated with di
 
 ## Collection trait facets (NFT-445)
 
-`backend operator collection-trait-facets-backfill [--dry-run|--apply] [--all]
-[--sleep DURATION]` fills the
-[trait facet tables](render-database-baseline.md#collection-trait-facets-upgrade)
-for collections the collection-refresh job has not reached. The default is a dry
-run that only counts `collections` and `pending`.
+`backend operator collection-trait-facets-backfill [--dry-run|--apply]
+[--refreshed-before RFC3339] [--sleep DURATION]` fills the
+[trait facet tables](render-database-baseline.md#collection-trait-facets-upgrade).
+It selects collections that have no computed set and, with `--refreshed-before`,
+also those whose set is older than that instant. The default is a dry run that
+only counts `collections` and `pending`.
 
 `--apply` claims a `repair` fence, like the media backfill (same workload
-configuration and six-hour bound). For each pending collection it opens one
-transaction, rechecks the fence, takes the collection row lock the refresh job
-takes, and runs only the facet statement. It changes no collection row, so
-`updated_at` and the sitemap do not move. The default pause between collections
-is 50 ms. Re-enqueueing the refresh was not used: it repeats the whole
-aggregation, and thousands of jobs on the single policy worker would delay every
-live refresh behind them.
+configuration and six-hour bound). Do not run it alongside that backfill or the
+title refresh: only one can own the fence. For each selected collection it opens
+one transaction, rechecks the fence, takes the collection row lock the refresh
+job takes, and runs only the facet statement, bounded to 120 seconds. It changes
+no collection row, so `updated_at` and the sitemap do not move. The default pause
+between collections is 50 ms. Re-enqueueing the refresh was not used: it repeats
+the whole aggregation, and thousands of jobs on the single policy worker would
+delay every live refresh behind them.
 
-A rerun selects only what is still pending, so an interrupted run resumes after
-its retained fence is recovered (see above). `--all` recomputes every collection.
-Lock timeouts are retried five times; any other error stops the run and names the
-policy.
+A lock timeout or deadlock gets five attempts. A collection that still fails
+that way, or exceeds the statement bound, is listed in `failed` and left. The run
+finishes the others, releases its fence, prints the result and exits nonzero.
+Any other error stops the run, names the policy and retains the fence (recover
+it as above). In both cases **rerun the same command, with the same instant**: it
+selects only what is still pending, so it resumes.
 
-**Release order.**
+**Before starting.** Record the database's free storage (autoscaling is off) and,
+for a small collection, its current `view=all` `facets` for comparison in step
+5. Locally a stored pair took about 120 bytes including the index, and a set is
+bounded at 250,000 pairs. Watch
+`pg_total_relation_size('catalogue.collection_trait_facets')` during the run and
+stop it if free storage runs low.
+
+**Release order.** It needs per-service image deploys by digest. The GitHub
+delivery run cannot pause between the broker and the API: if that path is used,
+do step 1 before it runs, then do steps 3 and 5 after it.
 
 1. Publish the image. From it, run `operator install-collection-trait-facets-v1`
    as a fixed owner command, then run it again and expect `applied:false`. The
    running images ignore the new tables.
-2. Deploy the broker and wait until the previous instance is gone. From then on
-   every refresh maintains the facets. Backfilling earlier would leave sets that
-   the previous broker cannot update.
-3. Run the backfill dry run, then `--apply`. Expect `after.pending` to be 0.
+2. Deploy the broker, wait until the previous instance is gone, and only then
+   note the UTC time as T. During the overlap the previous broker can change a
+   collection whose set the new one already wrote.
+3. Run the backfill dry run with `--refreshed-before T`, then
+   `--apply --refreshed-before T`. Expect an empty `failed`. `after.pending` is
+   0, apart from collections created during the run, which their first refresh
+   computes.
 4. Deploy the API. Deploying it before step 3 is safe, but collections over
    25,000 rows show no filters until the backfill reaches them.
-5. Load `/collections/cardano/<policy>/desk?view=all` for a large and a small
-   collection and compare their filters.
+5. Load `/collections/cardano/<policy>/desk?view=all`. The small collection's
+   facets match the recorded ones, apart from changes since. A large one has
+   filters.
 
 **Rollback.** Roll back the API, the broker or both to the previous image. It
 needs no schema change: those images ignore the tables. A previous broker stops
-maintaining the facets, so whenever the broker moves forward again, or a current
-API keeps serving beside a previous broker, run the backfill with `--apply --all`
-once the current broker is the only one running. Do not drop the tables while a
-current API or active broker is deployed, because neither starts without them.
+maintaining the facets, so a current API beside it serves aging sets. When the
+broker moves forward again, repeat steps 2 and 3 with a new T. Do not drop the
+tables while a current API or active broker is deployed, because neither starts
+without them.

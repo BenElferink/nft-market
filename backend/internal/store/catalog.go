@@ -542,6 +542,16 @@ func RefreshCollection(ctx context.Context, tx pgx.Tx, policy string) error {
 // is locked by the caller for update in this same transaction. Callers without
 // that guarantee must use RefreshCollection instead.
 func RefreshLockedCollection(ctx context.Context, tx pgx.Tx, policy string) error {
+	if err := RefreshLockedCollectionWithoutFacets(ctx, tx, policy); err != nil {
+		return err
+	}
+	return RefreshLockedTraitFacets(ctx, tx, policy)
+}
+
+// RefreshLockedCollectionWithoutFacets is for callers that hold the global
+// history lock: unnesting every asset's traits costs several times the rest of
+// the aggregation. They must enqueue a collection refresh, which writes facets.
+func RefreshLockedCollectionWithoutFacets(ctx context.Context, tx pgx.Tx, policy string) error {
 	// C ordering makes the common prefix of the extrema common to every live
 	// nonempty stem. The collection row lock serializes refreshes, including burns.
 	var first, last string
@@ -577,9 +587,6 @@ func RefreshLockedCollection(ctx context.Context, tx pgx.Tx, policy string) erro
       ||CASE WHEN COALESCE((SELECT is_nft FROM mint),false) THEN jsonb_build_object('latestMintUnit',(SELECT unit FROM mint)) ELSE '{}'::jsonb END
     FROM stats,book,bids,volume,derived WHERE chain='cardano' AND policy_id=$1`, policy, commonCollectionStem(first, last))
 	if e != nil {
-		return e
-	}
-	if e = RefreshLockedTraitFacets(ctx, tx, policy); e != nil {
 		return e
 	}
 	return RefreshCollectionMediaUnits(ctx, tx, policy)

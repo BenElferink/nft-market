@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"sort"
+	"strconv"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -12,6 +13,16 @@ import (
 // rows. A larger one shows no trait filters for that interval: aggregating it
 // would spend the desk's whole timeout and fail the page.
 const liveTraitFacetLimit = 25000
+
+// Trait text is publisher-controlled and paths repeat per leaf, so a few
+// megabytes of chain metadata can expand to hundreds of megabytes of it. A set
+// over either bound is computed as empty: it could not be used as a filter
+// list, and serving it would exhaust the desk's timeout or the API's memory.
+// Both are above a 164k-asset collection with a unique value on every asset.
+const (
+	maxTraitFacetPairs = 250000
+	maxTraitFacetBytes = 16 << 20
+)
 
 // collectionTraitPairsSQL yields (trait, value, count) for exactly the rows
 // browseAssetRows shows for policy $1, where count is the number of units with
@@ -50,6 +61,11 @@ const collectionTraitPairsSQL = `SELECT trait,value,count(*) AS count FROM (
  ) listed
 ) pairs WHERE trait NOT IN ('Collection','Name','Policy') AND value<>'' GROUP BY trait,value`
 
+// boundedTraitPairsSQL is the set the desk may show, stored or live.
+var boundedTraitPairsSQL = `WITH pairs_all AS MATERIALIZED (` + collectionTraitPairsSQL + `)
+ SELECT trait,value,count FROM pairs_all WHERE (
+  SELECT count(*)<=` + strconv.Itoa(maxTraitFacetPairs) + ` AND COALESCE(sum(octet_length(trait)+octet_length(value)),0)<=` + strconv.Itoa(maxTraitFacetBytes) + ` FROM pairs_all)`
+
 // refreshTraitFacetsSQL writes only the difference, so an unchanged refresh of
 // a large collection does not rewrite its whole set. The FULL JOIN can only be
 // a hash or merge join: a nested loop would be quadratic while the new table
@@ -59,8 +75,9 @@ const collectionTraitPairsSQL = `SELECT trait,value,count(*) AS count FROM (
 //
 // The delete joins on ctid alone. ctid=ANY(ARRAY(...)) plans as a linear array
 // search per row, and a chain/policy predicate would let an underestimated
-// index scan drive a nested loop over changes; both are quadratic.
-const refreshTraitFacetsSQL = `WITH next AS (` + collectionTraitPairsSQL + `),
+// index scan drive a nested loop over changes; both are quadratic. It is also
+// never cached: see traitFacetsExecMode.
+var refreshTraitFacetsSQL = `WITH next AS (` + boundedTraitPairsSQL + `),
 have AS (SELECT ctid AS id,trait,value,count FROM collection_trait_facets WHERE chain='cardano' AND policy_id=$1),
 changes AS MATERIALIZED (
  SELECT have.id,next.trait,next.value,next.count FROM next
@@ -75,11 +92,17 @@ changes AS MATERIALIZED (
 INSERT INTO collection_trait_facet_sets(chain,policy_id,refreshed_at) VALUES('cardano',$1,clock_timestamp())
 ON CONFLICT(chain,policy_id) DO UPDATE SET refreshed_at=EXCLUDED.refreshed_at`
 
+// traitFacetsExecMode plans each facet statement for its policy and the tables'
+// present size. pgx otherwise caches it, PostgreSQL then keeps a generic plan,
+// and one made while the new tables were empty scans every policy's rows
+// (quadratically, for the delete) however large they grow.
+const traitFacetsExecMode = pgx.QueryExecModeExec
+
 // RefreshLockedTraitFacets replaces one policy's facet set atomically: readers
 // see the previous set or the new one. The caller holds the collection row lock
 // in tx, taken by an earlier statement so this one's snapshot follows the lock.
 func RefreshLockedTraitFacets(ctx context.Context, tx pgx.Tx, policy string) error {
-	_, err := tx.Exec(ctx, refreshTraitFacetsSQL, policy)
+	_, err := tx.Exec(ctx, refreshTraitFacetsSQL, traitFacetsExecMode, policy)
 	return err
 }
 
@@ -94,7 +117,7 @@ const storedTraitFacetsSQL = `SELECT f.trait,f.value FROM collection_trait_facet
 const traitFacetSizeSQL = `SELECT (SELECT count(*) FROM (SELECT fetched_at FROM assets WHERE chain='cardano' AND policy_id=$1 ORDER BY fetched_at DESC LIMIT $2) a)
  +(SELECT count(*) FROM (SELECT listed_at_ms FROM listings WHERE chain='cardano' AND collection_policy_id=$1 ORDER BY listed_at_ms DESC LIMIT $2) l)`
 
-const liveTraitFacetsSQL = `SELECT trait,value FROM (` + collectionTraitPairsSQL + `) live`
+var liveTraitFacetsSQL = `SELECT trait,value FROM (` + boundedTraitPairsSQL + `) live`
 
 // collectionTraitFacets returns whole-collection facets, sorted by bytes.
 func (db *DB) collectionTraitFacets(ctx context.Context, policy string) ([]Document, error) {
@@ -124,7 +147,7 @@ func (db *DB) collectionTraitFacets(ctx context.Context, policy string) ([]Docum
 
 // traitValues groups (trait, value) rows and reports whether any row came back.
 func (db *DB) traitValues(ctx context.Context, query, policy string) (map[string][]string, bool, error) {
-	rows, err := db.Pool.Query(ctx, query, policy)
+	rows, err := db.Pool.Query(ctx, query, traitFacetsExecMode, policy)
 	if err != nil {
 		return nil, false, err
 	}
