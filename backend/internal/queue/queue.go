@@ -11,6 +11,8 @@ import (
 	"fmt"
 	"github.com/benelferink/nft-market/backend/internal/store"
 	"github.com/jackc/pgx/v5"
+	"slices"
+	"strings"
 	"time"
 )
 
@@ -98,6 +100,9 @@ func (q Queue) Recover(ctx context.Context, name string) error {
 		if e != nil {
 			return e
 		}
+		// Indexer commits enqueue several keys in key order (one per policy); taking
+		// the idempotency index in another order here could deadlock with them.
+		slices.SortStableFunc(pending, func(a, b retry) int { return strings.Compare(a.key, b.key) })
 		for _, r := range pending {
 			_, e = tx.Exec(ctx, `INSERT INTO indexer_jobs(queue,payload,idempotency_key,recovery_attempt,waiting_datum_hash,waiting_datum_outref) VALUES($1,$2::jsonb,NULLIF($3,''),$4,$5,$6) ON CONFLICT(idempotency_key) WHERE idempotency_key IS NOT NULL AND finished_at IS NULL DO NOTHING`, name, r.payload, r.key, r.generation+1, r.hash, r.outref)
 			if e != nil {

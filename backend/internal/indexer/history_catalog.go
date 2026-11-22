@@ -90,7 +90,11 @@ func (e *Engine) historyPolicyWindow(ctx context.Context, j *queue.Job, w Work) 
 				return err
 			}
 		}
-		if err = store.RefreshCollection(ctx, tx, w.Policy); err != nil {
+		// The global history lock is held: facets go to the refresh job.
+		if err = store.RefreshLockedCollectionWithoutFacets(ctx, tx, w.Policy); err != nil {
+			return err
+		}
+		if err = e.scheduleCollectionRefresh(ctx, tx, w.Policy); err != nil {
 			return err
 		}
 		var complete bool

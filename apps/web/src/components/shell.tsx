@@ -13,12 +13,12 @@ export function Shell({ children }: { children: React.ReactNode }) {
     <>
       <a href="#main-content" className="skip-link">Skip to content</a>
       <SiteHeader />
-      <main id="main-content" tabIndex={-1} className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 outline-none">
+      <main id="main-content" tabIndex={-1} className="page-frame flex-1 py-6 outline-none">
         <TradingStatus />
         {children}
       </main>
-      <footer className="site-footer border-t border-border px-4 py-8">
-        <div className="mx-auto grid max-w-7xl gap-6 sm:grid-cols-[minmax(0,1fr)_auto]">
+      <footer className="site-footer border-t border-border">
+        <div className="page-frame grid gap-6 py-8 sm:grid-cols-[minmax(0,1fr)_auto]">
           <div>
           <div className="flex items-center gap-3">
             <Link href="/" prefetch className="nav-link inline-flex min-h-11 items-center" aria-label="Aggro PRO home">

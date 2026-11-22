@@ -406,7 +406,11 @@ func (e *Engine) updateRepairedAssets(ctx context.Context, tx pgx.Tx, units []st
 		}
 	}
 	for _, policy := range policies {
-		if err = store.RefreshLockedCollection(ctx, tx, policy); err != nil {
+		// The global history lock is held: facets go to the refresh job.
+		if err = store.RefreshLockedCollectionWithoutFacets(ctx, tx, policy); err != nil {
+			return err
+		}
+		if err = e.scheduleCollectionRefresh(ctx, tx, policy); err != nil {
 			return err
 		}
 	}

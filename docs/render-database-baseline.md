@@ -35,8 +35,9 @@ key and opaque object version identity.
    `baseline.BootstrapFromFiles(ctx, conn)`: actual database ownership is required;
    it validates all four `BASELINE_{API,BROKER,AUTHORIZER,BACKUP}_PASSWORD_FILE`
    variables, then provisions groups, runs `baseline.Install` (the immutable schema,
-   the provider recovery upgrade and the console retirement in one transaction on an
-   empty database; recovery only on an existing one) and provisions logins.
+   the provider recovery upgrade, the console retirement and the trait facet tables
+   in one transaction on an empty database; recovery only on an existing one) and
+   provisions logins.
    Files must be absolute, regular, and not group/other writable. Generic paths
    reject final symlinks. Only with `RUNTIME_PLATFORM=render`, the four exact
    `/etc/secrets/baseline-{api,broker,authorizer,backup}.password` paths
@@ -202,6 +203,45 @@ The owner needs ADMIN on the console roles (the dry run shows this). A database
 that grants the console login elsewhere is refused. The 49 functions that still
 name the console schemas in `SET search_path` are unaffected: missing schemas are
 skipped and runtime logins cannot create them.
+
+## Collection trait facets upgrade
+
+`upgrades/collection-trait-facets-v1.sql` adds two empty tables and changes no
+existing object:
+
+- `catalogue.collection_trait_facets(chain, policy_id, trait, value, count)`:
+  `count` is the number of the policy's units with that pair. Trait and value are
+  publisher text of any length, so the only index is `(chain, policy_id)`.
+- `catalogue.collection_trait_facet_sets(chain, policy_id, refreshed_at)`: a row
+  means the policy's set was computed. This separates "no traits" from "not yet
+  computed".
+
+The API and backup roles can read them and the broker can also write them. The
+authorizer has no access. These are the privileges the catalogue-wide `GRANT`
+lines of `grants.sql` give, so those lines reproduce them after a restore without
+privileges. The whole file cannot be reapplied to a retired database, because it
+names the console schemas.
+
+Like the metadata datum index, this upgrade writes **no**
+`operations.forward_upgrades` receipt. Every released image refuses a receipt it
+does not know, so one would make rolling the code back impossible. Instead,
+`baseline.VerifyCollectionTraitFacets` checks the exact columns, owner, indexes
+and privileges, and that no constraint, trigger, rule or child table was added,
+when the API and the active broker start. Both refuse to start
+without the tables. Standby and request-only brokers, the authorizer and backup
+do not check them.
+
+For an existing database, run the exact image command
+`/app/entrypoint operator install-collection-trait-facets-v1` with the same fixed
+owner inputs and bounds as the recovery upgrade. It takes no arguments, creates
+both tables in one short transaction without scanning or rewriting data, and is
+idempotent. A table that differs is refused with `post-state-mismatch`, never
+repaired. The output is `upgrade`, `applied`, `baseIdentity` and
+`tradingEnabled:false`. Filling the tables is a separate command outside the
+fixed-upgrade window; follow the
+[release and backfill runbook](operator-maintenance.md#collection-trait-facets-nft-445).
+After restoring a dump taken before this upgrade, run the same install and backfill
+before starting a current API or active broker.
 
 ## Role capabilities
 

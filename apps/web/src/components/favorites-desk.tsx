@@ -11,6 +11,7 @@ import { resolveChain } from "@aggro/types";
 import { buyIntent, collectionRoyalty } from "@aggro/tx";
 import { ListingCard } from "@/components/listing-card";
 import { PageIntro } from "@/components/page-intro";
+import { PageShell } from "@/components/page-shell";
 import { TxConfirmDrawer } from "@/components/tx-confirm-drawer";
 import { useWalletSession } from "@/components/wallet-session";
 import { useFavorites, type FavoriteAsset } from "@/lib/favorites";
@@ -75,7 +76,7 @@ export function FavoritesDesk() {
   }
 
   return (
-    <div className="space-y-4" data-testid="favorites-desk">
+    <PageShell data-testid="favorites-desk">
       <PageIntro title="Favorites" />
       {!session.isConnected ? (
         <EmptyState icon={<Wallet className="h-5 w-5" />} title="Connect to view favorites" action={
@@ -108,6 +109,6 @@ export function FavoritesDesk() {
         intent={intent}
         confirmLabel="Confirm buy"
       />
-    </div>
+    </PageShell>
   );
 }

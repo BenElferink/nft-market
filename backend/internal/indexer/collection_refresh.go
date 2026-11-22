@@ -23,8 +23,8 @@ const (
 var errInvalidCollectionRefresh = errors.New("invalid collection refresh work")
 
 // scheduleCollectionRefresh defers the whole-collection aggregation (counts,
-// title, standard, mint dates, floor, bid, volume) out of the commit that
-// changed the policy's assets. The caller holds the collection row lock, and the
+// title, standard, mint dates, floor, bid, volume, trait facets) out of the
+// commit that changed the policy's assets. The caller holds the collection row lock, and the
 // enqueue shares its transaction, so the request is durable exactly when the
 // asset changes are. Logo, banner and latestMintUnit are kept current
 // synchronously by store.RefreshLockedCollectionMedia on every path that calls this,

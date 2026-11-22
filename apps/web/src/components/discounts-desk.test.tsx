@@ -1,6 +1,6 @@
 import { BASE_FEE_TIERS } from "@/test/loyalty-fixtures";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import DiscountsPage from "@/app/discounts/page";
 import { MockWalletSession } from "./wallet-session";
 
@@ -18,12 +18,20 @@ beforeEach(() => { vi.clearAllMocks(); mocks.summary.mockResolvedValue(summary);
 afterEach(cleanup);
 
 describe("Discounts page", () => {
-  it("gates the entire breakdown and data request behind connection", () => {
+  it("shows the loyalty ladder to guests without requesting wallet data", async () => {
     render(view(null));
     expect(screen.getByRole("heading", { name: "Discounts", level: 1 })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Connect to see your discounts" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Connect to see your fees" })).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Your Aggro fees" })).not.toBeInTheDocument();
-    expect(screen.queryByText("5 ADA")).not.toBeInTheDocument();
+    expect(screen.queryByText("Your rate")).not.toBeInTheDocument();
+    const rows = within(screen.getByRole("table")).getAllByRole("row").slice(1);
+    const text = (row: HTMLElement) => [...row.querySelectorAll("th,td")].map(cell => cell.textContent?.replace(/\s+/g, " ").trim());
+    expect(rows.map(text)).toEqual([
+      ["0–99", "5 ADA", "25 ADA"], ["100–199", "4 ADA", "20 ADA"], ["200–299", "3 ADA", "15 ADA"], ["300+", "2 ADA", "10 ADA"],
+    ]);
+    expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
+    expect(screen.getByText(/before holder discounts/)).toBeInTheDocument();
+    await act(async () => {});
     expect(mocks.summary).not.toHaveBeenCalled();
   });
   it("requests only the connected wallet and resets earned progress on wallet change", async () => {

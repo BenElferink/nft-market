@@ -46,7 +46,7 @@ export function SiteHeader() {
       data-ready={ready ? "true" : "false"}
       className="site-header bg-[var(--glass)] backdrop-blur-2xl backdrop-saturate-150"
     >
-      <div className="header-inner mx-auto flex max-w-7xl items-center gap-2 px-4 py-3 lg:gap-4">
+      <div className="header-inner page-frame flex items-center gap-2 py-3 lg:gap-4">
         <Link href="/" prefetch className="nav-link shrink-0">
           <Wordmark />
         </Link>

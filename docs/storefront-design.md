@@ -170,6 +170,20 @@ Amount fields start with neutral guidance; editing or leaving an invalid field
 reveals a linked validation message. Eligibility and amount parsing still
 determine whether review is enabled.
 
+## Page layout
+
+- Header, main and footer share one content edge: `.page-frame` in
+  `globals.css` (`--page-gutter` 16 px, `--page-max` 80 rem). `scroll-padding-top`
+  clears the sticky header (`--header-height`).
+- A page root is `PageShell` (`components/page-shell.tsx`): `wide` by default,
+  `reading` (`max-w-3xl`, left-aligned, never centred) for forms and long text,
+  `space-y-6` between sections. Pages set no minimum height; the shell places
+  the footer.
+- `PageIntro` is the standard h1 (20/24 px) with an optional badge, one-line
+  description and a right-aligned `actions` slot that wraps below 640 px.
+- `apps/web/e2e/page-layout.spec.ts` checks every route at 320/768/1440. Routes
+  not yet on `PageShell` are `fixme` with the ticket that migrates them.
+
 ## Navigation and motion
 
 Canonical `NAV` and `PERSONAL_NAV` metadata define destinations and Lucide glyphs; header,

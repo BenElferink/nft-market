@@ -14,6 +14,7 @@ import (
 	"io"
 	"os"
 	"path"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"time"
@@ -28,8 +29,12 @@ import (
 
 const ChunkBytes int64 = 128 << 20
 const MaxDumpBytes int64 = 20 << 30
-const MaxManifestBytes = 16 << 20
-const maxReferences = 100000
+
+// Interim bounds until the manifest is split (NFT-373). The byte bound holds
+// maxReferences at 328 bytes each, the longest writer-generated locator with a
+// 32-character version ID; the job's 512 MiB and 45 minutes bound both.
+const MaxManifestBytes = 48 << 20
+const maxReferences = 150000
 const lockID int64 = 718300049
 
 var ErrBusy = errors.New("another backup is running")
@@ -207,6 +212,9 @@ func Run(ctx context.Context, pool *pgxpool.Pool, objects Objects, options Optio
 	if e != nil {
 		return result, e
 	}
+	if !referencesFit(manifest.References) {
+		return result, errors.New("backup source references exceed manifest bound")
+	}
 	if e = verifyReferences(ctx, manifest.References, options.VerifyReference); e != nil {
 		return result, e
 	}
@@ -237,6 +245,10 @@ func Run(ctx context.Context, pool *pgxpool.Pool, objects Objects, options Optio
 		return result, dumpFailure(ctx, nil, sink, bound, options.MaxBytes)
 	}
 	manifest.Chunks = sink.chunks
+	// The cron has no GOMEMLIMIT: return the chunk buffer before encoding a
+	// manifest that needs about as much memory again.
+	sink.buf = nil
+	debug.FreeOSMemory()
 	body, e := json.Marshal(manifest)
 	if e != nil || len(body) > MaxManifestBytes {
 		return result, errors.New("backup manifest exceeds bound")
@@ -346,6 +358,23 @@ func references(ctx context.Context, tx pgx.Tx) ([]objectstore.Locator, error) {
 		}
 	}
 	return out, rows.Err()
+}
+
+// referencesFit fails an impossible manifest before any upload. It counts only
+// the references, so it never rejects a manifest within the bound; the encoded
+// manifest is still checked before its own upload.
+func referencesFit(refs []objectstore.Locator) bool {
+	size := 0
+	for _, l := range refs {
+		b, err := json.Marshal(l)
+		if err != nil {
+			return false
+		}
+		if size += len(b) + 1; size > MaxManifestBytes {
+			return false
+		}
+	}
+	return true
 }
 
 var errByteBound = errors.New("backup byte bound exceeded")

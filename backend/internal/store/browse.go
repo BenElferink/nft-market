@@ -2,7 +2,6 @@ package store
 
 import (
 	"context"
-	"sort"
 	"time"
 )
 
@@ -107,28 +106,10 @@ func (db *DB) BrowseDesk(ctx context.Context, policy string, o BrowseOptions) (D
 	// Facets describe the whole collection, independently of the current query.
 	// Fetch them only for the initial desk, rather than on every scrolling batch.
 	if collection != nil && o.View == "all" {
-		pairs, e := db.Documents(ctx, browseAssetRows+`SELECT DISTINCT jsonb_build_object('trait',t->>'trait','value',t->>'value') AS body
-		 FROM rows CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(body->'traits')='array' THEN body->'traits' ELSE '[]'::jsonb END) t
-		 WHERE t->>'trait' NOT IN ('Collection','Name','Policy') AND COALESCE(t->>'value','')<>''
-		 ORDER BY body`, policy)
-		if e != nil {
-			return nil, e
+		facets, err = db.collectionTraitFacets(ctx, policy)
+		if err != nil {
+			return nil, err
 		}
-		byTrait := map[string]int{}
-		for _, pair := range pairs {
-			trait := String(pair, "trait")
-			index, ok := byTrait[trait]
-			if !ok {
-				index = len(facets)
-				byTrait[trait] = index
-				facets = append(facets, Document{"trait": trait, "values": []string{}})
-			}
-			facets[index]["values"] = append(facets[index]["values"].([]string), String(pair, "value"))
-		}
-		for _, facet := range facets {
-			sort.Strings(facet["values"].([]string))
-		}
-		sort.Slice(facets, func(i, j int) bool { return String(facets[i], "trait") < String(facets[j], "trait") })
 	}
 	image, unit := "", ""
 	if collection != nil {
