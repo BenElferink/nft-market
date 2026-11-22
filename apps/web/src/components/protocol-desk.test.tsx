@@ -48,7 +48,7 @@ const release: ContractRelease = {
     registry: { cbor: "", hash: "d".repeat(56), address: "addr1reg", language: "PlutusV3" },
   },
 };
-const view = (data = overview(), rel: ContractRelease | null = release) => render(<ProtocolDesk overview={data} release={rel} />);
+const view = (data = overview(), rel: ContractRelease | null = release) => render(<ProtocolDesk overview={data} release={rel} loadedAt={NOW} />);
 const stat = (id: string) => screen.getByTestId(id);
 const supportedActions = (card: HTMLElement) =>
   [...within(card).getByTestId("venue-actions").querySelectorAll<HTMLElement>("[data-supported='true']")].map(li => li.dataset.action);
