@@ -57,6 +57,27 @@ test("the observed age moves every second without a reload or hydration error", 
   expect(errors).toEqual([]);
 });
 
+test("the chain tip updates from a browser read a minute later, without a reload", async ({ page }) => {
+  await page.clock.install();
+  await openDesign(page, "/protocol");
+  const observed = page.getByTestId("tip-observed");
+  await expect(observed).toContainText("163,450,912");
+  await expect(page.getByTestId("tip-age")).toBeVisible();
+  let reads = 0;
+  await page.route(`${apiURL}/protocol`, async route => {
+    reads++;
+    const response = await route.fetch();
+    const body = await response.json();
+    body.chains[0].tip.observedSlot = "163451000";
+    await route.fulfill({ response, json: body });
+  });
+  await page.evaluate(() => { (window as unknown as { sameDocument: boolean }).sameDocument = true; });
+  await page.clock.fastForward(61_000);
+  await expect(observed).toContainText("163,451,000");
+  expect(reads).toBe(1);
+  expect(await page.evaluate(() => (window as unknown as { sameDocument?: boolean }).sameDocument)).toBe(true);
+});
+
 test("protocol page never scrolls horizontally from 320px to desktop", async ({ page, request }) => {
   await request.post(`${apiURL}/__fixture/release`, { data: { visible: true } });
   await openDesign(page, "/protocol");

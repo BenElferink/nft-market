@@ -204,6 +204,14 @@ minute; larger units round down and change as each one completes. The root
 layout seeds hydration with the server's time. Labels are not live regions, so
 screen readers do not announce each tick.
 
+The `/protocol` chain tip reads `GET /protocol` from the browser once a minute
+(`apps/web/src/lib/use-live-tip.ts`); venues, liquidity and fees keep their
+server-rendered values. Polling stops while the tab is hidden and catches up on
+return when a minute has passed. A failed read keeps the last values, shows
+"Update failed, retrying" and retries a minute later. Do not poll with
+`router.refresh()`: it reloads the whole shell and can replace a working page
+with its unavailable state.
+
 `AmbientField` draws scattered seeded hexadecimal fragments on one canvas behind
 content. These invented fragments are decoration, not wallet, transaction or
 chain data. A cached text atlas avoids per-frame text rasterization. Pointer

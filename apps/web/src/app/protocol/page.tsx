@@ -16,5 +16,5 @@ export async function generateMetadata() {
 export default async function ProtocolPage() {
   const data = await loadProtocolPage();
   if (!data) return <UnavailableState title="Protocol facts could not be loaded" />;
-  return <ProtocolDesk overview={data.overview} release={data.config.release} />;
+  return <ProtocolDesk overview={data.overview} release={data.config.release} loadedAt={data.loadedAt} />;
 }
