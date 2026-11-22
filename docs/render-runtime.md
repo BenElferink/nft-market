@@ -83,7 +83,9 @@ the verified target configuration. Active startup also verifies the additive
 metadata datum paging index before constructing any ingestion source. Install it
 with the temporary-owner `operator install-metadata-datum-index-v1` command as
 described in [history metadata operations](ogmios-history.md); standby and
-request-only serving do not require it. Never mark qualification flags true merely
+request-only serving do not require it. The API and active broker also verify the
+[trait facet tables](render-database-baseline.md#collection-trait-facets-upgrade)
+at startup; install those before deploying either. Never mark qualification flags true merely
 to start a service. Switching back to standby stops provider-dependent service
 and ingestion after the prior revision drains; it does not prove remote session
 retirement or undo previously committed projections.

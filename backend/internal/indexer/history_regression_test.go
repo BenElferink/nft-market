@@ -64,6 +64,14 @@ func TestIndependentHistoryIncompleteCatalogRetainsSignedResyncBusyState(t *test
 	if row["assetsComplete"] != false {
 		t.Fatalf("missing CIP-68 reference marked complete: %v", row)
 	}
+	// The window holds the global history lock, so facets are left to the job.
+	var computed int
+	if err := e.DB.Pool.QueryRow(ctx, `SELECT count(*) FROM collection_trait_facet_sets WHERE policy_id=$1`, p).Scan(&computed); err != nil || computed != 0 {
+		t.Fatal("policy window aggregated facets under the history lock", computed, err)
+	}
+	if pendingCollectionRefreshes(t, e)[p] != 1 {
+		t.Fatal("policy window did not enqueue the refresh")
+	}
 	if row["syncStatus"] != "processing" {
 		t.Fatalf("unfinished signed catalog resync cleared busy status: %s", store.JSON(row))
 	}

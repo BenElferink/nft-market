@@ -235,6 +235,9 @@ func TestConsoleRetirementFreshInstallEqualsRetiredUpgrade(t *testing.T) {
 	if applied, err := retire(c); err != nil || !applied {
 		t.Fatal(applied, err)
 	}
+	if applied, err := baseline.ApplyCollectionTraitFacets(context.Background(), c); err != nil || !applied {
+		t.Fatal(applied, err)
+	}
 	if got := catalogFacts(t, c, true); got != fresh {
 		t.Fatalf("catalogs differ:\n%s", factsDiff(fresh, got))
 	}
@@ -520,6 +523,9 @@ func TestConsoleRetirementNonSuperuserOwner(t *testing.T) {
 	if err := baseline.VerifyConsoleRetirement(context.Background(), owner); err != nil {
 		t.Fatal(err)
 	}
+	if applied, err := baseline.ApplyCollectionTraitFacets(context.Background(), owner); err != nil || !applied {
+		t.Fatal("non-superuser owner facet upgrade", applied, err)
+	}
 }
 
 // An older dump (base and recovery, console still present) restores only with the
@@ -579,6 +585,9 @@ func TestConsoleRetirementRestoresOlderDump(t *testing.T) {
 	run("pg_restore", "--exit-on-error", "--no-owner", "--dbname=aggro_retire_restore", dump)
 	if applied, err := retire(target); err != nil || !applied {
 		t.Fatal("retire restored dump", applied, err)
+	}
+	if applied, err := baseline.ApplyCollectionTraitFacets(context.Background(), target); err != nil || !applied {
+		t.Fatal("facet upgrade of restored dump", applied, err)
 	}
 	if got := dumpNormalized(catalogFacts(t, target, false)); got != dumpNormalized(fresh) {
 		t.Fatalf("restored catalog differs from fresh:\n%s", factsDiff(dumpNormalized(fresh), got))

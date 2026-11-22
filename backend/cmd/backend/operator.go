@@ -34,7 +34,7 @@ func sanitizeUpgradeError(err error) error {
 // only path that may use DATABASE_OWNER_URL_FILE.
 func fixedUpgrade(name string) bool {
 	switch name {
-	case "upgrade-provider-recovery-v1", "install-metadata-datum-index-v1", "upgrade-retire-console-v1", "check-retire-console-v1", "provision-retired-console-group-v1":
+	case "upgrade-provider-recovery-v1", "install-metadata-datum-index-v1", "install-collection-trait-facets-v1", "upgrade-retire-console-v1", "check-retire-console-v1", "provision-retired-console-group-v1":
 		return true
 	}
 	return false
@@ -57,7 +57,7 @@ func runOperator(ctx context.Context, c config.Config, args []string) (result er
 		return errors.New("owner URL file is reserved for the fixed upgrade command")
 	}
 	switch args[0] {
-	case "upgrade-provider-recovery-v1", "install-metadata-datum-index-v1", "upgrade-retire-console-v1", "check-retire-console-v1", "provision-retired-console-group-v1":
+	case "upgrade-provider-recovery-v1", "install-metadata-datum-index-v1", "install-collection-trait-facets-v1", "upgrade-retire-console-v1", "check-retire-console-v1", "provision-retired-console-group-v1":
 		if len(args) != 1 {
 			return errors.New("fixed owner upgrade accepts no arguments")
 		}
@@ -99,6 +99,10 @@ func runOperator(ctx context.Context, c config.Config, args []string) (result er
 		if _, err := parseTitleRefreshArguments(args[1:]); err != nil {
 			return err
 		}
+	case traitFacetsBackfill:
+		if _, err := parseTraitFacetsArguments(args[1:]); err != nil {
+			return err
+		}
 	case "datum-accept-unavailable":
 		if len(args) < 2 || len(args) > 3 || len(args) == 3 && args[2] != "--apply" {
 			return errors.New("datum-accept-unavailable requires MANIFEST.json [--apply]")
@@ -107,7 +111,7 @@ func runOperator(ctx context.Context, c config.Config, args []string) (result er
 		return errors.New("unsupported operator operation")
 	}
 	limit := 5 * time.Minute
-	if args[0] == "media-ref-backfill" || args[0] == "collection-title-refresh" {
+	if args[0] == "media-ref-backfill" || args[0] == "collection-title-refresh" || args[0] == traitFacetsBackfill {
 		// A bulk rewrite is batched and resumable; a rerun continues where an
 		// expired bound stopped.
 		limit = 6 * time.Hour
@@ -195,6 +199,14 @@ func runOperator(ctx context.Context, c config.Config, args []string) (result er
 			return err
 		}
 		return write(value)
+	}
+	if args[0] == traitFacetsBackfill {
+		value, err := traitFacetsOperator(operation, db, args[1:], os.Stderr)
+		if value != nil {
+			// Also on an incomplete run: the result names what is left.
+			err = errors.Join(err, write(value))
+		}
+		return err
 	}
 	remote, err := broker.NewClient(os.Getenv("BROKER_ORIGIN"), renderCredentials(serviceauth.API))
 	if err != nil {
@@ -298,6 +310,12 @@ func runFixedUpgrade(ctx context.Context, name string, conn *pgx.Conn) (store.Do
 			return nil, err
 		}
 		return store.Document{"index": "chain_history_datum_metadata_page", "applied": applied, "baseIdentity": baseline.Identity, "tradingEnabled": false}, nil
+	case "install-collection-trait-facets-v1":
+		applied, err := baseline.ApplyCollectionTraitFacets(ctx, conn)
+		if err != nil {
+			return nil, err
+		}
+		return store.Document{"upgrade": baseline.CollectionTraitFacetsUpgrade, "applied": applied, "baseIdentity": baseline.Identity, "tradingEnabled": false}, nil
 	case "upgrade-retire-console-v1", "check-retire-console-v1":
 		commit := name == "upgrade-retire-console-v1"
 		applied, err := baseline.ApplyConsoleRetirement(ctx, conn, commit)

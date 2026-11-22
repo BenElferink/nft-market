@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/benelferink/nft-market/backend/internal/store"
 	"github.com/jackc/pgx/v5"
@@ -287,5 +288,52 @@ func TestPoisonRecoveryEventuallyParksWithoutReportingSuccess(t *testing.T) {
 	var open int
 	if err := db.Pool.QueryRow(ctx, `SELECT count(*) FROM queue_failures WHERE resolved_at IS NULL AND parked_at IS NOT NULL`).Scan(&open); err != nil || open != 1 {
 		t.Fatalf("parked failure hidden: %d %v", open, err)
+	}
+}
+
+// Recovery retries several keys in one transaction, as an indexer commit
+// enqueues several. Both must take them in key order, whatever failed first.
+func TestRecoverTakesKeysInTheOrderEnqueuersDo(t *testing.T) {
+	db := integrationDB(t)
+	q := Queue{DB: db}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	for _, f := range []struct {
+		key string
+		age int
+	}{{"refresh:b", 50}, {"refresh:a", 49}} {
+		enqueue(t, q, f.key)
+		if _, err := db.Pool.Exec(ctx, `UPDATE indexer_jobs SET finished_at=now(),attempts=5 WHERE idempotency_key=$1`, f.key); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Pool.Exec(ctx, `INSERT INTO queue_failures(job_id,queue,payload,idempotency_key,failed_at)
+		 SELECT id,queue,payload,idempotency_key,now()-make_interval(mins=>$2) FROM indexer_jobs WHERE idempotency_key=$1`, f.key, f.age); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tx, err := db.Pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(context.Background())
+	if _, err := Enqueue(ctx, tx, "qa", map[string]any{"unit": "a"}, "refresh:a", 0); err != nil {
+		t.Fatal(err)
+	}
+	recovered := make(chan error, 1)
+	go func() { recovered <- q.Recover(ctx, "qa") }()
+	for waiting := false; !waiting; {
+		if err := db.Pool.QueryRow(ctx, `SELECT EXISTS(SELECT FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock')`).Scan(&waiting); err != nil {
+			t.Fatal("recovery did not reach the held key", err)
+		}
+		if !waiting {
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	_, err = Enqueue(ctx, tx, "qa", map[string]any{"unit": "b"}, "refresh:b", 0)
+	if err == nil {
+		err = tx.Commit(ctx)
+	}
+	if recoverErr := <-recovered; err != nil || recoverErr != nil {
+		t.Fatal("recovery deadlocked with an enqueue", err, recoverErr)
 	}
 }
