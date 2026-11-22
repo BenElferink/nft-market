@@ -99,7 +99,7 @@ func commonCollectionStem(first, last string) string {
 			cut--
 		}
 	}
-	prefix := trimStemTail(string(a[:cut]))
+	prefix := trimStemTail(string(a[:cut]), first, last)
 	letters := 0
 	for _, r := range prefix {
 		if unicode.IsLetter(r) {
@@ -120,12 +120,18 @@ func commonCollectionStem(first, last string) string {
 // trailing runes that are not letters, numbers or marks (except a closing
 // bracket that balances an opener inside the title), then a trailing edition
 // label such as "x:", "ID: #" or "(x:" and any "label:number" pair before it.
-func trimStemTail(s string) string {
+//
+// A label is dropped only when its value, read from both full extremes, is an
+// edition or coordinate (an optionally signed number, or "#..."), so
+// "Dragon Ball Z: Goku" and "Project X: Alpha" keep their last word. A single
+// lowercase letter is a label; an uppercase one only next to another
+// letter:number pair ("X:1 Y:2").
+func trimStemTail(s, first, last string) string {
 	for {
 		before := s
-		if m := stemLabel.FindStringSubmatchIndex(s); m != nil {
+		if m := stemLabel.FindStringSubmatchIndex(s); m != nil && len(first) >= m[5] && len(last) >= m[5] {
 			token := s[m[4]:m[5]]
-			if stemLabelWords[strings.ToLower(token)] || len(token) == 1 && token[0] >= 'a' && token[0] <= 'z' {
+			if stemLabelToken(token, s[:m[2]], first[m[5]+1:], last[m[5]+1:]) {
 				s = s[:m[2]]
 			}
 		}
@@ -134,6 +140,26 @@ func trimStemTail(s string) string {
 			return strings.Join(strings.Fields(s), " ")
 		}
 	}
+}
+
+var stemEditionValue = regexp.MustCompile(`^\s*([+-]\s*)?\p{Nd}|^\s*#`)
+var stemNextPair = regexp.MustCompile(`^\S*\s+[A-Za-z]\s*[:=]\s*[+-]?\p{Nd}`)
+var stemPrevPair = regexp.MustCompile(`[A-Za-z]\s*[:=]\s*[+-]?\p{Nd}\S*\s+$`)
+
+// stemLabelToken reports whether token (followed by values a and b in the two
+// extremes, preceded by before) is an edition label to drop.
+func stemLabelToken(token, before, a, b string) bool {
+	if !stemEditionValue.MatchString(a) || !stemEditionValue.MatchString(b) {
+		return false
+	}
+	r, size := utf8.DecodeRuneInString(token)
+	if size == len(token) { // one letter
+		if r >= 'a' && r <= 'z' {
+			return true
+		}
+		return unicode.IsUpper(r) && r < 0x80 && (stemPrevPair.MatchString(before) || stemNextPair.MatchString(a) && stemNextPair.MatchString(b))
+	}
+	return stemLabelWords[strings.ToLower(token)]
 }
 
 var closingBracket = map[rune]rune{')': '(', ']': '[', '}': '{', '>': '<'}
@@ -152,7 +178,7 @@ func trimNonWordTail(s string) string {
 }
 
 var stemLabel = regexp.MustCompile(`(^|[\s(\[{<])([^\s:=()\[\]{}<>]+)[:=][^\p{L}\p{N}]*\p{N}*[^\p{L}\p{N}]*$`)
-var stemLabelWords = map[string]bool{"x": true, "y": true, "z": true, "id": true, "no": true, "nr": true, "num": true, "lat": true, "lon": true, "lng": true, "row": true, "col": true}
+var stemLabelWords = map[string]bool{"id": true, "no": true, "nr": true, "num": true, "lat": true, "lon": true, "lng": true, "row": true, "col": true}
 
 func stemWordRune(r rune) bool {
 	return unicode.IsLetter(r) || unicode.IsNumber(r) || unicode.IsMark(r)

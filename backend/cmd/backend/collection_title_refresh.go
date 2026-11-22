@@ -25,7 +25,8 @@ import (
 // collections whose assets have not changed since the derivation was fixed
 // (NFT-440). It runs dry by default. Every proposed change is one JSONL line
 // {"policy","old","new"} on the manifest stream (stdout); --apply writes each
-// batch's lines before updating, and --inverse MANIFEST restores the old title
+// batch's lines after its updates, just before commit, only for rows that
+// updated; and --inverse MANIFEST restores the old title
 // wherever the title still equals the new one. Owner-set titles are never read
 // as changeable and never written.
 const (

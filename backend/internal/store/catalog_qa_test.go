@@ -262,6 +262,14 @@ func TestCollectionCommonWordsAreConservative(t *testing.T) {
 		{"Plot ID: #A1", "Plot ID: #B2", "Plot"},
 		{"HOSKY C(ash Grab)NFT 1", "HOSKY C(ash Grab)NFT 9", "HOSKY C(ash Grab)NFT"},
 		{"Plot (Red) 1", "Plot (Red) 9", "Plot (Red)"},
+		{"Dragon Ball Z: Goku", "Dragon Ball Z: Vegeta", "Dragon Ball Z"},
+		{"Mega Man X: Zero", "Mega Man X: Sigma", "Mega Man X"},
+		{"Project X: Alpha", "Project X: Beta", "Project X"},
+		{"Generation Y: Red", "Generation Y: Blue", "Generation Y"},
+		{"Team No: Alpha", "Team No: Beta", "Team No"},
+		{"Cardano ID: Alpha", "Cardano ID: Beta", "Cardano ID"},
+		{"Gen X: 12", "Gen X: 99", "Gen X"},
+		{"Grid X:1 Y:2", "Grid X:3 Y:9", "Grid"},
 	} {
 		if got := commonCollectionStem(row.first, row.last); got != row.want {
 			t.Errorf("commonCollectionStem(%q,%q)=%q want %q", row.first, row.last, got, row.want)
@@ -379,6 +387,21 @@ func TestCommonCollectionStemProperties(t *testing.T) {
 			rest, _ := utf8.DecodeRuneInString(s[len(title):])
 			if rest != utf8.RuneError && (unicode.IsLetter(rest) || unicode.IsMark(rest)) {
 				t.Fatalf("%q,%q -> %q cuts inside a word of %q", first, last, title, s)
+			}
+		}
+	}
+}
+
+// A word-valued "Title L: Word" never loses its label L.
+func TestWordValuedLabelIsKept(t *testing.T) {
+	for _, label := range []string{"X", "Y", "Z", "x", "y", "ID", "id", "No", "Nr", "Num", "Lat", "Lon", "Lng", "Row", "Col", "I", "Q"} {
+		for _, words := range [][2]string{{"Alpha", "Beta"}, {"Goku", "Vegeta"}, {"Red", "Blue"}} {
+			first, last := "Title "+label+": "+words[0], "Title "+label+": "+words[1]
+			if first > last {
+				first, last = last, first
+			}
+			if got, want := commonCollectionStem(first, last), "Title "+label; got != want {
+				t.Errorf("commonCollectionStem(%q,%q)=%q want %q", first, last, got, want)
 			}
 		}
 	}
