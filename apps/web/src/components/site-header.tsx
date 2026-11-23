@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useRef, useState } from "react";
 import {
+  Info,
   Menu,
   Search,
   SlidersHorizontal,
@@ -14,7 +15,8 @@ import { Wordmark } from "@/components/wordmark";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { WalletButton } from "@/components/wallet-button";
 import { CartLink } from "@/lib/cart";
-import { HEADER_NAV, MENU_NAV_AFTER_ACTIVITY, MENU_NAV_BEFORE_ACTIVITY } from "@/lib/nav";
+import { ABOUT_LINKS, HEADER_NAV, MENU_NAV_AFTER_ACTIVITY, MENU_NAV_BEFORE_ACTIVITY } from "@/lib/nav";
+import { ChainCoverage, XLink } from "@/components/site-about";
 import { GlobalSearch } from "@/components/global-search";
 import { ActivityToggle } from "@/components/activity-drawer";
 import { useClientReady } from "@/lib/use-client-ready";
@@ -144,6 +146,25 @@ export function SiteHeader() {
               {item.label}
             </NavDrawerLink>)}
           </nav>
+          <section aria-labelledby="about-heading" data-testid="menu-about" className="space-y-3 border-t border-border pt-4">
+            <h2 id="about-heading" className="flex items-center gap-2 text-xs font-semibold uppercase tracking-widest text-muted">
+              <Info className="size-3.5" aria-hidden="true" />
+              About
+            </h2>
+            {ABOUT_LINKS.length > 0 ? (
+              <nav aria-label="About links" className="flex flex-col gap-1">
+                {ABOUT_LINKS.map((item) => (
+                  <NavDrawerLink key={item.href} href={item.href} active={navActive(pathname, item.href)} onClick={() => setOpen(false)}>
+                    {item.label}
+                  </NavDrawerLink>
+                ))}
+              </nav>
+            ) : null}
+            <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-xs text-muted">
+              <XLink />
+              <ChainCoverage />
+            </div>
+          </section>
         </div>
       </Drawer>
       <Drawer

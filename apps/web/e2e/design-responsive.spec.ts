@@ -92,6 +92,15 @@ test.describe("responsive chrome", () => {
     await expect(menu.getByRole("heading", { name: "Appearance" })).toBeVisible();
     await expect(menu.getByRole("radiogroup", { name: "Color mode" })).toBeVisible();
     await expect(menu.getByRole("button", { name: /interactive ambience/i })).toBeVisible();
+    // About sits last and stays reachable: the drawer body scrolls and the X link is in the tab order.
+    const about = menu.getByTestId("menu-about");
+    const xLink = about.getByRole("link", { name: "Aggro on X (@aggro_pro)", exact: true });
+    await xLink.scrollIntoViewIfNeeded();
+    await expect(xLink).toBeVisible();
+    await expect(xLink).toHaveAttribute("href", "https://x.com/aggro_pro");
+    await expect(about).toContainText("Midnight");
+    await xLink.focus();
+    await expect(xLink).toBeFocused();
     const headerBox = await header.boundingBox();
     expect(headerBox?.width).toBeLessThanOrEqual(320);
     expect(headerBox?.height).toBeLessThan(72);

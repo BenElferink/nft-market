@@ -196,6 +196,13 @@ The compact header keeps search, cart, wallet and Menu accessible. Inline naviga
 and search appear at the large breakpoint; the theme control appears inline at the
 extra-large breakpoint. Menu places Appearance above navigation, reuses the
 header's active underline, and puts ambience help in a hover/focus/tap tooltip.
+Menu ends with an About block (X link and chain coverage) so nothing lives only in the
+footer; it sits last on every page (WCAG 3.2.6 Consistent Help), scrolls with the drawer
+body and sits inside its focus trap. The footer and the block share `SOCIAL_X` and
+`CHAIN_COVERAGE` in `apps/web/src/lib/nav.ts` through `XLink` and `ChainCoverage`
+(`site-about.tsx`). `ABOUT_LINKS` reserves the place for Terms, Privacy and Help: the
+block renders those links only when the list has entries, so no empty slot or placeholder
+ships. Protocol stays last in the navigation lists.
 Inline Copy and Re-sync utilities use 32px desktop controls, expanding to 44px
 for coarse pointers. Primary actions retain 44px targets. Compact
 search opens a focused dialog. Search results support Up/Down, Enter and Escape;
