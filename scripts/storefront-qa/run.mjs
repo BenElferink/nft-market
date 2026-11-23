@@ -56,10 +56,19 @@ async function close() {
       app.close().catch(() => {}),
       new Promise((resolve) => setTimeout(resolve, 3000)),
     ]);
-  await rm(root, { recursive: true, force: true });
+  // The in-process app runs with cwd inside the temp tree: leave it first.
+  process.chdir(sourceRoot);
+  // Next's dev workers may still be writing .next while the tree is removed
+  // (ENOTEMPTY), so retry, and never let a failed cleanup look like success.
+  try {
+    await rm(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
+  } catch (error) {
+    console.error(`QA snapshot ${root} could not be removed:`, error);
+    process.exitCode = 1;
+  }
 }
 for (const signal of ["SIGTERM", "SIGINT"])
-  process.once(signal, () => void close().finally(() => process.exit(0)));
+  process.once(signal, () => void close().finally(() => process.exit(process.exitCode ?? 0)));
 try {
   await cp(sourceRoot, root, {
     recursive: true,
@@ -177,6 +186,10 @@ try {
       );
     });
   }
+  // Next 16's next.config.ts loader sets no module filename, so the config's
+  // relative imports (./env-guard.mjs) resolve against process.cwd(). Run the
+  // in-process server from the copied app directory, whatever the launch cwd.
+  process.chdir(web);
   app = next({
     dev,
     webpack: true,
