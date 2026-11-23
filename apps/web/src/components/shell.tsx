@@ -1,11 +1,9 @@
-import { Badge } from "@/components/badge";
 import Link from "next/link";
 import { SITE_BLURB } from "@aggro/types";
 import { SiteHeader } from "@/components/site-header";
 import { Wordmark, SiteActions } from "@/components/wordmark";
 import { FOOTER_NAV } from "@/lib/nav";
-import { ChainMark, XGlyph } from "@/components/brand-marks";
-import { IconLink } from "@/components/ui/button";
+import { ChainCoverage, XLink } from "@/components/site-about";
 import { TradingStatus } from "@/components/trading-status";
 
 export function Shell({ children }: { children: React.ReactNode }) {
@@ -24,9 +22,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
             <Link href="/" prefetch className="nav-link inline-flex min-h-11 items-center" aria-label="Aggro PRO home">
               <Wordmark />
             </Link>
-            <IconLink href="https://x.com/aggro_pro" label="Aggro on X (@aggro_pro)" title="Follow @aggro_pro on X" target="_blank" rel="noopener noreferrer">
-              <XGlyph className="size-4" />
-            </IconLink>
+            <XLink />
           </div>
           <p className="mt-2 text-sm font-medium">One feed. <SiteActions /></p>
           <p className="mt-2 max-w-sm text-xs leading-relaxed text-muted">{SITE_BLURB}</p>
@@ -45,8 +41,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
             ))}
           </nav>
           <div className="flex flex-wrap items-center gap-x-6 gap-y-2 border-t border-border pt-4 text-xs text-muted sm:col-span-2">
-            <span className="inline-flex items-center gap-2"><ChainMark chain="cardano" className="size-4" />Cardano</span>
-            <span className="inline-flex items-center gap-2"><ChainMark chain="midnight" className="size-4" />Midnight <Badge size="s">Coming soon</Badge></span>
+            <ChainCoverage />
             <span className="sm:ml-auto">Your wallet. Your assets.</span>
           </div>
         </div>

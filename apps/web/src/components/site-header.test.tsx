@@ -79,6 +79,26 @@ describe("SiteHeader", () => {
     expect(drawer.getByRole("radiogroup", { name: "Color mode" })).toHaveClass("rounded-[var(--radius-control)]");
   });
 
+  it("carries the footer's X link and chain coverage in a trailing About block", () => {
+    renderHeader();
+    fireEvent.click(screen.getByRole("button", { name: "Menu" }));
+    const drawer = within(screen.getByTestId("site-menu"));
+    const about = drawer.getByRole("region", { name: "About" });
+    const x = within(about).getByRole("link", { name: "Aggro on X (@aggro_pro)" });
+    expect(x).toHaveAttribute("href", "https://x.com/aggro_pro");
+    expect(x).toHaveAttribute("target", "_blank");
+    expect(x).toHaveAttribute("rel", "noopener noreferrer");
+    expect(about).toHaveTextContent("Cardano");
+    expect(about).toHaveTextContent("Midnight");
+    expect(about).toHaveTextContent("Coming soon");
+    // Reserved for Terms, Privacy and Help: no empty nav or placeholder links until they exist.
+    expect(within(about).queryByRole("navigation")).not.toBeInTheDocument();
+    expect(within(about).getAllByRole("link")).toHaveLength(1);
+    const nav = drawer.getByRole("navigation", { name: "Menu navigation" });
+    expect(nav.compareDocumentPosition(about) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(within(nav).queryByRole("link", { name: /Aggro on X/ })).not.toBeInTheDocument();
+  });
+
   it("marks the active Market destination", () => {
     renderHeader();
     expect(screen.getByRole("link", { name: "Market" })).toHaveAttribute("aria-current", "page");

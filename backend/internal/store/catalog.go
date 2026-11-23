@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"github.com/jackc/pgx/v5"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -252,15 +253,43 @@ func RefreshCollectionMediaUnits(ctx context.Context, q Querier, policy string) 
 	if e != nil {
 		return e
 	}
-	patch := Document{"mediaUnitsFor": logo + "\n" + banner}
-	for key, value := range map[string]string{"logoUnit": logo, "bannerUnit": banner} {
-		unit, e := collectionMediaUnit(ctx, q, policy, value)
-		if e != nil {
+	return setCollectionMediaUnits(ctx, q, policy, logo, banner, latestMint{})
+}
+
+// latestMint is the row the latest-mint rule chose; the zero value means unknown.
+type latestMint struct {
+	image, unit string
+	nft         bool
+}
+
+// setCollectionMediaUnits writes the units of the given logo and banner, using
+// one policy scan per distinct value that mint cannot answer. An NFT mint row
+// carrying either form of the value is exactly collectionMediaUnit's answer:
+// that lookup filters the same candidates further and orders them identically.
+// A fungible mint row, or other artwork, can still match an older NFT.
+func setCollectionMediaUnits(ctx context.Context, q Querier, policy, logo, banner string, mint latestMint) error {
+	unitFor := func(value string) (string, error) {
+		if mint.nft && slices.Contains(ipfsMediaForms(value), mint.image) {
+			return mint.unit, nil
+		}
+		return collectionMediaUnit(ctx, q, policy, value)
+	}
+	logoUnit, e := unitFor(logo)
+	if e != nil {
+		return e
+	}
+	bannerUnit := logoUnit
+	if banner != logo {
+		if bannerUnit, e = unitFor(banner); e != nil {
 			return e
 		}
-		if unit != "" {
-			patch[key] = unit
-		}
+	}
+	patch := Document{"mediaUnitsFor": logo + "\n" + banner}
+	if logoUnit != "" {
+		patch["logoUnit"] = logoUnit
+	}
+	if bannerUnit != "" {
+		patch["bannerUnit"] = bannerUnit
 	}
 	// A non-object body cannot take keys (an array would grow by one element, a
 	// scalar raises); it is left alone and the periodic pass skips it.
@@ -602,7 +631,11 @@ func RefreshLockedCollectionWithoutFacets(ctx context.Context, tx pgx.Tx, policy
 // be locked by the caller. As in RefreshLockedCollection, the previous logo and
 // banner are retained when no imaged asset remains.
 func RefreshLockedCollectionMedia(ctx context.Context, tx pgx.Tx, policy string, markIncomplete bool) error {
-	_, err := tx.Exec(ctx, `WITH mint AS(SELECT image,unit,(`+nftSQL+`) AS is_nft FROM assets WHERE `+latestMintRowSQL+` `+latestMintOrderSQL+` LIMIT 1),
+	var logo, banner string
+	var mint latestMint
+	// is_nft is computed above the LIMIT, once, rather than for every policy row.
+	err := tx.QueryRow(ctx, `WITH mint AS(SELECT image,unit,(`+nftSQL+`) AS is_nft FROM(
+ SELECT image,unit,quantity,asset_name FROM assets WHERE `+latestMintRowSQL+` `+latestMintOrderSQL+` LIMIT 1) latest),
 media AS(
  SELECT CASE WHEN media_owner_set OR logo LIKE '%/media/%' OR banner LIKE '%/media/%' THEN logo ELSE COALESCE((SELECT image FROM mint),logo) END AS logo,
  CASE WHEN media_owner_set OR logo LIKE '%/media/%' OR banner LIKE '%/media/%' THEN banner ELSE COALESCE((SELECT image FROM mint),banner) END AS banner
@@ -611,12 +644,16 @@ media AS(
 UPDATE collections SET assets_complete=CASE WHEN $2::boolean THEN false ELSE assets_complete END,logo=media.logo,banner=media.banner,
  body=(body-'latestMintUnit')||CASE WHEN $2::boolean THEN '{"assetsComplete":false}'::jsonb ELSE '{}'::jsonb END||jsonb_build_object('logo',media.logo,'banner',media.banner,'latestMintImage',COALESCE((SELECT image FROM mint),''))
  ||CASE WHEN COALESCE((SELECT is_nft FROM mint),false) THEN jsonb_build_object('latestMintUnit',(SELECT unit FROM mint)) ELSE '{}'::jsonb END
-FROM media WHERE chain='cardano' AND policy_id=$1`, policy, markIncomplete)
+FROM media WHERE chain='cardano' AND policy_id=$1
+RETURNING COALESCE(collections.logo,''),COALESCE(collections.banner,''),COALESCE((SELECT image FROM mint),''),COALESCE((SELECT unit FROM mint),''),COALESCE((SELECT is_nft FROM mint),false)`, policy, markIncomplete).Scan(&logo, &banner, &mint.image, &mint.unit, &mint.nft)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
 	if err != nil {
 		return err
 	}
 	// Keep logoUnit/bannerUnit in step with the logo and banner just written.
-	return RefreshCollectionMediaUnits(ctx, tx, policy)
+	return setCollectionMediaUnits(ctx, tx, policy, logo, banner, mint)
 }
 
 // Market writes do not change asset metadata, NFT identities, mint bounds or

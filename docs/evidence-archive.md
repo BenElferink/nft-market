@@ -33,6 +33,18 @@ shared, while immutable SQL observations retain each source/dependency context.
 Re-observing the same context at a later wall time does not create another copy.
 Source observations and normalized output dependencies remain part of SQL backup.
 
+Capture with a transaction ID links the record to the records of that
+transaction: those captured with it as origin, and datums with an observation in
+it. Components point at each other and at those datums; a datum is only ever a
+child. Discovery captures each component inside its history fence, so the cost
+of `captureDependenciesSQL` must follow the transaction, not the archive. It
+resolves the two sets separately: by `(network, transaction)`, and by primary key
+from the observation index inside a `MATERIALIZED` CTE that filters network and
+kind afterwards. Keep that shape. An `OR` of the two conditions reads every datum
+record on each call, and merging the filters into the lookup can do the same
+under stale or missing statistics
+(`TestArchiveDependenciesReadOnlyTheirTransaction`).
+
 A worker claims at most 64 records and at most 16 MiB of original bytes. It
 individually gzip-compresses records, deterministically names the pack using both
 bytes and metadata, and conditionally creates it. Each record is at most

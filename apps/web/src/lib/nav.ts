@@ -23,3 +23,21 @@ export const MENU_NAV_AFTER_ACTIVITY = [byHref("/favorites"), byHref("/discounts
 
 /** Footer DOM order (also its visual order): Market, Collections, Favorites, Fee benefits, Protocol. */
 export const FOOTER_NAV = [...MENU_NAV_BEFORE_ACTIVITY, ...MENU_NAV_AFTER_ACTIVITY] as const;
+
+/** Brand and coverage facts shown in both the footer and the menu's About block. */
+export const SOCIAL_X = {
+  href: "https://x.com/aggro_pro",
+  label: "Aggro on X (@aggro_pro)",
+  title: "Follow @aggro_pro on X",
+} as const;
+
+export const CHAIN_COVERAGE = [
+  { chain: "cardano", label: "Cardano", soon: false },
+  { chain: "midnight", label: "Midnight", soon: true },
+] as const;
+
+/**
+ * Reserved for Terms, Privacy and Help. The menu's About block renders this list
+ * only when it has entries, so adding a link here is the whole change: no empty slot ships today.
+ */
+export const ABOUT_LINKS: readonly { href: string; label: string }[] = [];

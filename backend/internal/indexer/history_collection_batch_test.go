@@ -39,6 +39,10 @@ func (tx *historyCollectionCountingTx) Query(ctx context.Context, sql string, ar
 }
 func (tx *historyCollectionCountingTx) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
 	tx.queries++
+	// The artwork statement returns the row it chose.
+	if strings.Contains(sql, "assets_complete=CASE WHEN $2") && len(args) == 2 && args[1] == true {
+		tx.invalidations++
+	}
 	return tx.Tx.QueryRow(ctx, sql, args...)
 }
 
