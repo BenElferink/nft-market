@@ -141,7 +141,10 @@ later in that commit, and once more at the end of the pull.
 
 The artwork statement sets logo, banner, `latestMintImage` and `latestMintUnit`
 together from the same latest-mint row, so those fields are exact when the
-commit lands. Whole-collection aggregation (`asset_count`, `nft_count`,
+commit lands. The statement returns that row, so `logoUnit` and `bannerUnit`
+reuse it when it is an NFT carrying either stored form of the artwork; only other
+IPFS artwork costs a further policy lookup, one per distinct value.
+Whole-collection aggregation (`asset_count`, `nft_count`,
 `on_chain_asset_count`, title, `metadata_standard`, mint dates and trait facets) is
 not part of the discovery commit: it takes seconds for a large policy and would extend the
 global history lock. The commit instead enqueues a `collection-refresh` job on
@@ -274,7 +277,11 @@ cached as successful. Exhausted admission remains a visible provider failure.
 Recurring kicks reuse any active discovery
 job. Cursor commits and successor scheduling share the same advisory lock,
 so previously duplicated discovery chains drain through fenced processing
-instead of creating another successor for every root.
+instead of creating another successor for every root. The "already active"
+probes for discovery and metadata repair run under that lock, so they walk only
+the queue's unfinished jobs, in `indexer_jobs_ready` order (`ORDER BY run_at,id
+OFFSET 0` inside `EXISTS`). Without both clauses their cost grows with finished
+discovery jobs or with every queue's backlog.
 
 Catalog supply and metadata come from the same ledger prefix. Resync batches use
 unit keys, including dense single-slot mints, and do not consult current Koios or
@@ -399,7 +406,7 @@ Ogmios logs both), `stop_reason`, `blocks`, `bytes`, `minted_units`,
 `stability_ms` (native only), `decode_ms`, `commit_ms`, `ack_ms` and
 `total_ms`, plus `media_queries`, the number of latest-mint artwork statements
 the multi-block commit ran. It counts only those evaluations: single-block pulls
-report 0 even though `RefreshCollection` runs the media expression, and the
+report 0 even though `RefreshLockedCollectionMedia` runs the media expression, and the
 final aggregate is not counted. Stop reasons: `unit_bound` (48 minted units on Ogmios, 250 on native), `byte_bound`,
 `block_bound` (5000), `response_bound` (10000), `stream_budget` (the 6 s native
 or 90 s Ogmios time budget), `tip` (stable-tip cutoff), `provider_yield`
@@ -409,6 +416,14 @@ DEBUG and not kept as the last pull), `target`
 and never the raw error text. Compare `total_ms` against `stream_ms` to see
 fixed per-pull overhead; the last pull is also in the worker snapshot
 ([capacity snapshots](continuous-worker.md#private-capacity-snapshots)).
+
+`commit_ms` includes any wait for the history lock as well as the hold. Where
+PostgreSQL has `log_lock_waits` on (off by default; it logs waits longer than
+`deadlock_timeout`, one second by default), tell them apart by joining its
+`Process holding the lock` lines to pull lines by time; pull lines carry no
+backend PID. A slow statement's `duration:` line alone names the waiter, because
+it is written when the wait ends.
+
 Each batch authenticates the frozen
 target and its own exact resume point on one Ogmios connection, validates complete
 ancestry, and commits metadata plus its separate checkpoint under the queue lease.

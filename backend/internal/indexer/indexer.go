@@ -944,6 +944,16 @@ func (e *Engine) discover(ctx context.Context, j *queue.Job) (resultErr error) {
 	return nil
 }
 
+// liveDiscoverJobsSQL keeps the liveness probes, which run under the history
+// lock, on the live part of the discovery queue. The order is the order of
+// indexer_jobs_ready, which makes it the cheapest first row for EXISTS whatever
+// the statistics say; OFFSET 0 keeps the kind condition from being pushed down
+// to console_jobs_history_key. Both are needed: the planner overestimates this
+// queue's live jobs and otherwise reads finished history or every live job.
+const liveDiscoverJobsSQL = `(SELECT id,payload FROM indexer_jobs WHERE queue='chain-indexer-discover' AND finished_at IS NULL ORDER BY run_at,id OFFSET 0) live`
+
+const discoverLiveSQL = `SELECT EXISTS(SELECT FROM ` + liveDiscoverJobsSQL + ` WHERE payload->>'kind'='chain-discover' AND id::text<>$1)`
+
 // Cursor commits and kicks share this lock, so a recurring root cannot create
 // another perpetual discovery chain alongside a continuation. Existing fanout
 // drains normally: only the last live discovery job schedules a successor.
@@ -957,7 +967,7 @@ func (e *Engine) enqueueDiscover(ctx context.Context, tx pgx.Tx, key, current st
 		return e.enqueueMetadataRepair(ctx, tx, current)
 	}
 	var active bool
-	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM indexer_jobs WHERE queue='chain-indexer-discover' AND payload->>'kind'='chain-discover' AND finished_at IS NULL AND id::text<>$1)`, current).Scan(&active); err != nil {
+	if err := tx.QueryRow(ctx, discoverLiveSQL, current).Scan(&active); err != nil {
 		return err
 	}
 	if active {
