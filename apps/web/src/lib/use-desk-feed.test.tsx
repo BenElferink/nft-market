@@ -47,6 +47,18 @@ describe("useDeskFeed", () => {
     await waitFor(() => expect(fetchPage).toHaveBeenCalledTimes(2));
   });
 
+  it("takes a new server seed after the first one was empty", async () => {
+    const fetchPage = vi.fn(async () => ({ items: [] as Row[], hasMore: false }));
+    const { result, rerender } = renderHook((props: { seed: Row[] }) => useDeskFeed<Row>({
+      infinite: true, queryKey: "default", seedKey: "default", seed: props.seed, seedHasMore: props.seed.length > 0, local: [],
+      fetchPage, getKey: key, label: "Results",
+    }), { initialProps: { seed: [] as Row[] } });
+    await waitFor(() => expect(result.current.ended).toBe("exhausted"));
+    rerender({ seed: rows(0, 48) });
+    await waitFor(() => expect(result.current.count).toBe(48));
+    expect(fetchPage).not.toHaveBeenCalled();
+  });
+
   it("advances the cursor over rows that select drops", async () => {
     const { result } = setup({ select: items => items.filter(row => row.id !== "r1"), seedHasMore: true });
     await waitFor(() => expect(result.current.count).toBe(47));

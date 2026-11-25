@@ -176,6 +176,7 @@ export function CollectionDesk({
   });
   // The depth chart reads the offers in memory: the server's first page until the feed has loaded.
   const collectionOffers = useMemo(() => {
+    if (offerFeed.errorKind === "initial") return [];
     if (!offerFeed.loaded) return ownOffers(offers);
     const loaded: Offer[] = [];
     for (let index = 0; index < offerFeed.count; index++) {
@@ -184,8 +185,8 @@ export function CollectionDesk({
     }
     return loaded;
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the store reports changes through these counters
-  }, [offerFeed.loaded, offerFeed.count, offerFeed.residentPages, offerFeed.key, offers, ownOffers]);
-  const offersPartial = offerFeed.hasMore || offerFeed.atCheckpoint || offerFeed.residentPages < offerFeed.pageCount || offerFeed.ended === "ceiling";
+  }, [offerFeed.loaded, offerFeed.errorKind, offerFeed.count, offerFeed.residentPages, offerFeed.key, offers, ownOffers]);
+  const offersPartial = (!offerFeed.loaded && (infinite?.hasMoreOffers ?? false)) || offerFeed.hasMore || offerFeed.atCheckpoint || offerFeed.residentPages < offerFeed.pageCount || offerFeed.ended === "ceiling";
   const pendingIntent: TxIntent | null = pending
     ? pending.kind === "buy"
       ? buyIntent([pending.listing], collectionRoyalty(pending.listing, [collection]))

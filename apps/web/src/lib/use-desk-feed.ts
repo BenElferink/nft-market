@@ -34,18 +34,20 @@ export function useDeskFeed<T>({ infinite, queryKey, seedKey, seed, seedHasMore,
   label: string;
   estimatedItemHeight?: number;
 }) {
-  // The seed answers the first mount only; coming back to the default filters needs a fresh read.
-  const seedRef = useRef<{ items: T[]; hasMore: boolean } | null>(infinite && queryKey === seedKey ? { items: seed, hasMore: seedHasMore } : null);
   const edge = (item: T | undefined) => (item === undefined ? "" : getKey(item));
-  const feedKey = infinite ? queryKey : `local:${queryKey}:${local.length}:${edge(local[0])}:${edge(local[local.length - 1])}`;
+  // A new server read (for example after a desk Retry) is a new seed and starts a new feed.
+  const seedSig = `${seed.length}:${edge(seed[0])}:${edge(seed[seed.length - 1])}:${seedHasMore}`;
+  const feedKey = infinite ? `${queryKey}#${seedSig}` : `local:${queryKey}:${local.length}:${edge(local[0])}:${edge(local[local.length - 1])}`;
+  // Each seed answers one first read; coming back to the default filters needs a fresh read.
+  const seededFor = useRef<string | null>(null);
   const loadPage = useCallback(async (cursor: string | undefined, signal: AbortSignal): Promise<CursorPage<T>> => {
     if (!infinite) return { items: local, nextCursor: null };
     const offset = offsetFromCursor(cursor);
-    const seeded = offset === 0 ? seedRef.current : null;
-    seedRef.current = null;
-    const page = seeded ?? await fetchPage(offset, DESK_PAGE_SIZE, signal);
+    const fresh = seededFor.current !== seedSig;
+    seededFor.current = seedSig;
+    const page = fresh && offset === 0 && queryKey === seedKey ? { items: seed, hasMore: seedHasMore } : await fetchPage(offset, DESK_PAGE_SIZE, signal);
     // The cursor counts the rows the desk returned, including any `select` drops them.
     return { items: select ? select(page.items) : page.items, nextCursor: page.hasMore && page.items.length > 0 ? String(offset + page.items.length) : null };
-  }, [infinite, local, fetchPage, select]);
+  }, [infinite, local, fetchPage, select, seedSig, seed, seedHasMore, queryKey, seedKey]);
   return useFeedPages({ queryKey: feedKey, loadPage, getKey, label, estimatedItemHeight });
 }
