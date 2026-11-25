@@ -166,7 +166,7 @@ function activityCard(row) {
 }
 const activityKinds = ["list", "sale", "update-price", "unlist", "bid", "accept", "reject", "cancel"];
 const historyAt = Date.now();
-const historyActivity = Array.from({ length: 245 }, (_, index) => {
+const buildHistory = length => Array.from({ length }, (_, index) => {
   const source = activityCard(activity[index % activity.length]);
   const collectionOffer = index % 8 === 4;
   const listing = catalog.listings[index % catalog.listings.length];
@@ -179,12 +179,15 @@ const historyActivity = Array.from({ length: 245 }, (_, index) => {
     amountLovelace: "123456789", previousAmountLovelace: index % 8 === 2 ? "234567891" : undefined,
     venue: ["aggro", "jpg-v2", "jpg-v3", "tokhun"][index % 4], image: index === 7 ? "" : source.image };
 });
+const historyActivity = buildHistory(245);
+// 30 pages of 48 and then some, for window-feed budgets.
+const longActivity = buildHistory(1_500);
 function activityPage(query) {
   const chain = query.get("chain");
   const venue = query.get("venue");
   const limit = Number(query.get("limit") ?? 36);
   if ((chain && !["cardano", "midnight"].includes(chain)) || (venue && !["aggro", "jpg-v2", "jpg-v3", "tokhun", "wayup", "crashr", "jamonbread", "cnftio", "genesishouse", "flipr", "tokenriot"].includes(venue)) || !Number.isInteger(limit) || limit < 1 || limit > 100) throw new Error("Invalid activity filter.");
-  const rows = (activityMode === "empty" ? [] : activityMode === "history" ? historyActivity : activity.map(activityCard))
+  const rows = (activityMode === "empty" ? [] : activityMode === "history" ? historyActivity : activityMode === "long" ? longActivity : activity.map(activityCard))
     .filter(row => (!chain || (row.chain ?? "cardano") === chain) && sameVenue(row.venue, venue))
     .sort((a, b) => b.at - a.at || a.id.localeCompare(b.id));
   let cursor;
@@ -317,7 +320,7 @@ const server = createServer(async (req, res) => {
     }
     if (path === "/__fixture/activity" && req.method === "POST") {
       const input = await body(req);
-      activityMode = ["history", "empty"].includes(input.mode) ? input.mode : "captured";
+      activityMode = ["history", "long", "empty"].includes(input.mode) ? input.mode : "captured";
       return send(res, 200, { mode: activityMode });
     }
     if (path === "/__fixture/media" && req.method === "POST") {
