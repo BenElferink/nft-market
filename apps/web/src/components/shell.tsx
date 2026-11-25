@@ -2,7 +2,7 @@ import Link from "next/link";
 import { SITE_BLURB } from "@aggro/types";
 import { SiteHeader } from "@/components/site-header";
 import { Wordmark, SiteActions } from "@/components/wordmark";
-import { FOOTER_NAV } from "@/lib/nav";
+import { ABOUT_LINKS, FOOTER_NAV } from "@/lib/nav";
 import { ChainCoverage, XLink } from "@/components/site-about";
 import { TradingStatus } from "@/components/trading-status";
 
@@ -42,7 +42,14 @@ export function Shell({ children }: { children: React.ReactNode }) {
           </nav>
           <div className="flex flex-wrap items-center gap-x-6 gap-y-2 border-t border-border pt-4 text-xs text-muted sm:col-span-2">
             <ChainCoverage />
-            <span className="sm:ml-auto">Your wallet. Your assets.</span>
+            <nav aria-label="Legal" className="flex flex-wrap items-center gap-x-4 sm:ml-auto">
+              {ABOUT_LINKS.map((item) => (
+                <Link key={item.href} href={item.href} className="nav-link inline-flex min-h-11 items-center hover:text-foreground">
+                  {item.label}
+                </Link>
+              ))}
+            </nav>
+            <span>Your wallet. Your assets.</span>
           </div>
         </div>
       </footer>
