@@ -58,7 +58,7 @@ export function CollectionMarket({
       offers={desk?.offers ?? []}
       events={events ?? []}
       latestMintImage={desk?.latestMintImage || collection.latestMintImage}
-      infinite={{ hasMoreAssets: desk?.hasMore ?? false, hasMoreOffers: desk?.hasMoreOffers ?? false, facets: desk?.facets ?? [] }}
+      infinite={{ hasMoreAssets: desk?.hasMoreAssets ?? false, hasMoreOffers: desk?.hasMoreOffers ?? false, facets: desk?.facets ?? [] }}
       deskState={deskStatus === "ready" ? undefined : { status: deskStatus, retry: retryDesk }}
       activityState={eventsStatus === "ready" ? undefined : { status: eventsStatus, retry: retryEvents }}
     />

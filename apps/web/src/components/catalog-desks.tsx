@@ -2,18 +2,13 @@
 
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import type { ChainId, CollectionRecord, Listing, Venue } from "@aggro/types";
-import { matchesChain, matchesVenue } from "@aggro/types";
-import type { ActivityEvent } from "@/lib/catalog-types";
 import { CollectionCard } from "@/components/collection-card";
 import { ListingCard } from "@/components/listing-card";
-import { ActivityFeed } from "@/components/activity-feed";
 import { ChainFilter, ChainFilterScope, useChainFilter } from "@/components/chain-filter";
 import { useWalletSession } from "@/components/wallet-session";
-import { useFeedChainFilter, useFeedRangeClear } from "@/components/home-feed-filters";
 import { VenueFilter } from "@/components/venue-filter";
 import { DeskTools, SearchField, SortDirToggle, ToolSelect } from "@/components/desk-tools";
 import { FilterButton, FilterDrawer, FilterDrawerSection } from "@/components/filter-drawer";
-import { VirtualGrid } from "@/components/virtual-grid";
 import { publicAPI } from "@/lib/public-api";
 import { useDeskFeed } from "@/lib/use-desk-feed";
 import { useFeedTopOnChange } from "@/lib/use-feed-top";
@@ -31,111 +26,9 @@ import {
   filterCollections,
   sortAssets,
   sortCollections,
-  sortListingsByRecent,
   traitFacets,
   type AssetSort,
 } from "@/lib/catalog-sort";
-
-export function ListingExplorer({
-  listings,
-  showMigrate,
-  tools = true,
-  height,
-  columns = { min: 2, mid: 3, max: 4 },
-  title,
-}: {
-  listings: Listing[];
-  showMigrate?: boolean;
-  tools?: boolean;
-  height?: string;
-  columns?: { min: number; mid: number; max: number };
-  title?: string;
-}) {
-  const [query, setQuery] = useState("");
-  const [chain, setChain] = useFeedChainFilter();
-  const [venue, setVenue] = useState<Venue | undefined>();
-  const clearShared = useFeedRangeClear();
-  const [filtersOpen, setFiltersOpen] = useState(false);
-  const deferred = useDeferredValue(query);
-  const activeFilters = [chain !== undefined, venue !== undefined].filter(Boolean).length;
-  const visible = useMemo(() => {
-    const needle = deferred.trim().toLowerCase();
-    const filtered = listings.filter((listing) => {
-      if (isAggroFeeReceiptUnit(listing.asset.unit)) return false;
-      if (!matchesChain(listing.chain, chain)) return false;
-      if (!matchesVenue(listing.venue, venue)) return false;
-      if (!needle) return true;
-      return (
-        listing.name.toLowerCase().includes(needle) ||
-        listing.venue.toLowerCase().includes(needle) ||
-        listing.collectionPolicyId.includes(needle)
-      );
-    });
-    return sortListingsByRecent(filtered);
-  }, [listings, deferred, chain, venue]);
-
-  const filterDrawer = (
-    <FilterDrawer
-      open={filtersOpen}
-      onClose={() => setFiltersOpen(false)}
-      testId="listing-filters-drawer"
-      clearDisabled={activeFilters === 0}
-      onClear={() => {
-        clearShared();
-        setVenue(undefined);
-      }}
-    >
-      <ChainFilter value={chain} onChange={setChain} stacked />
-      <VenueFilter value={venue} onChange={setVenue} stacked className="w-full" />
-    </FilterDrawer>
-  );
-
-  return (
-    <ChainFilterScope chain={chain} setChain={setChain}>
-      <div className="space-y-4">
-        {tools ? (
-          <DeskTools
-            query={query}
-            onQuery={setQuery}
-            placeholder="Search listings"
-            actions={
-              <FilterButton
-                onClick={() => setFiltersOpen(true)}
-                activeCount={activeFilters}
-                testId="listing-filters-open"
-              />
-            }
-          />
-        ) : (
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-            {title ? (
-              <h2 className="text-xl font-semibold tracking-tight">{title}</h2>
-            ) : (
-              <div />
-            )}
-            <FilterButton
-              onClick={() => setFiltersOpen(true)}
-              activeCount={activeFilters}
-              testId="listing-filters-open"
-            />
-          </div>
-        )}
-        {filterDrawer}
-        <VirtualGrid
-          items={visible}
-          getKey={(listing) => listing.projectionId ?? listing.id}
-          estimateRowHeight={360}
-          columns={columns}
-          height={height}
-          empty={<p className="text-sm text-muted">No listings match.</p>}
-          render={(listing) => (
-            <ListingCard listing={listing} showMigrate={showMigrate} />
-          )}
-        />
-      </div>
-    </ChainFilterScope>
-  );
-}
 
 const collectionKey = (collection: CollectionRecord) => collection.policyId;
 const withoutReceiptPolicies = (items: CollectionRecord[]) => items.filter(item => !isAggroFeeReceiptPolicy(item.policyId));
@@ -475,27 +368,6 @@ export function AssetExplorer({
           empty={<p className="text-sm text-muted">No assets match.</p>}
         />
       </div>
-    </div>
-  );
-}
-
-export function ActivityExplorer({
-  events,
-}: {
-  events: ActivityEvent[];
-}) {
-  const [query, setQuery] = useState("");
-  const deferred = useDeferredValue(query);
-  const visible = useMemo(() => {
-    const needle = deferred.trim().toLowerCase();
-    if (!needle) return events;
-    return events.filter((event) => event.label.toLowerCase().includes(needle) || event.kind.includes(needle));
-  }, [events, deferred]);
-
-  return (
-    <div className="flex min-h-0 flex-col gap-4">
-      <DeskTools query={query} onQuery={setQuery} placeholder="Search activity" />
-      <ActivityFeed events={visible} fill />
     </div>
   );
 }

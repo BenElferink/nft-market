@@ -1,8 +1,8 @@
 "use client";
 
-import { useCallback, useRef } from "react";
+import { useCallback, useMemo, useRef } from "react";
 import { useFeedPages } from "./use-feed-pages";
-import type { CursorPage } from "./use-cursor-results";
+import type { CursorPage } from "./feed-page";
 import { DESK_PAGE_SIZE } from "./desk-page";
 
 /** The desk API pages by offset; the feed pages by an opaque cursor, so the offset travels as the cursor. */
@@ -57,7 +57,8 @@ export function useDeskFeed<T>({ infinite, queryKey, seedKey, seed, seedHasMore,
   // keeps its key (and its restorable position) when the server's first page changes.
   const feedKey = infinite ? (queryKey === seedKey ? `${queryKey}#${seedSig}` : queryKey) : `local:${queryKey}:${local.length}:${localSignature === undefined ? `${edge(local[0])}:${edge(local[local.length - 1])}` : feedSignature(localSignature)}`;
   // Each seed answers one first read; coming back to the default filters needs a fresh read.
-  const seededFor = useRef<string | null>(null);
+  // A feed that mounted on the server's page has used it already.
+  const seededFor = useRef<string | null>(infinite && queryKey === seedKey && seed.length > 0 ? seedSig : null);
   const loadPage = useCallback(async (cursor: string | undefined, signal: AbortSignal): Promise<CursorPage<T>> => {
     if (!infinite || !fetchPage) return { items: local, nextCursor: null };
     const offset = offsetFromCursor(cursor);
@@ -67,5 +68,14 @@ export function useDeskFeed<T>({ infinite, queryKey, seedKey, seed, seedHasMore,
     // The cursor counts the rows the desk returned, including any `select` drops them.
     return { items: select ? select(page.items) : page.items, nextCursor: page.hasMore && page.items.length > 0 ? String(offset + page.items.length) : null };
   }, [infinite, local, fetchPage, select, seedSig, seed, seedHasMore, queryKey, seedKey]);
-  return useFeedPages({ queryKey: feedKey, loadPage, getKey, label, estimatedItemHeight });
+  // The rows already in hand render on the server and on the first client pass: the server's page for the
+  // default filters, or the whole local list. Anything else reads its first page on mount.
+  const initialPage = useMemo<CursorPage<T> | null>(() => {
+    if (!infinite) return local.length > 0 ? { items: local, nextCursor: null } : null;
+    if (queryKey !== seedKey) return null;
+    const items = select ? select(seed) : seed;
+    return seed.length > 0 ? { items, nextCursor: seedHasMore ? String(seed.length) : null } : null;
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- only the first render's page is used (see useFeedPages)
+  }, []);
+  return useFeedPages({ queryKey: feedKey, loadPage, getKey, label, estimatedItemHeight, initialPage });
 }

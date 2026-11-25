@@ -2,7 +2,7 @@ import "server-only";
 import { cache } from "react";
 import { connection } from "next/server";
 import { APIError, createAPIClient, type ActivityEvent, type Catalog, type operations } from "@aggro/api";
-import type { ChainId, CollectionRecord } from "@aggro/types";
+import type { ChainId, CollectionRecord, Venue } from "@aggro/types";
 import { collectionNeedsMintImage } from "@aggro/types";
 
 const base = process.env.NEXT_PUBLIC_API_URL ?? "https://api.aggro.pro";
@@ -23,6 +23,11 @@ export const loadShellCatalog = cache(async (): Promise<Catalog> => {
 });
 export const loadGlobalActivity = cache(async (): Promise<ActivityEvent[]> => {
   await connection(); try { return await feedAPI.activity(); } catch { return []; }
+});
+/** The first page of the homepage activity feed, for the server render; null when it could not be read (the client loads it). */
+export const loadActivityFirstPage = cache(async (chain: ChainId | undefined, venue: Venue | undefined, limit: number) => {
+  await connection();
+  try { return await feedAPI.activityPage({ query: { chain, venue, limit } }); } catch { return null; }
 });
 export const loadRecentListings = cache(async (limit = 240) => {
   await connection(); return (await feedAPI.listings()).slice(0, limit);

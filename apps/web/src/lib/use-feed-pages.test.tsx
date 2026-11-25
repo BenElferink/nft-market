@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { StrictMode, type ReactNode } from "react";
 import { createFeedPageStore, useFeedPages, type FeedPageStoreOptions } from "./use-feed-pages";
-import type { CursorPage } from "./use-cursor-results";
+import type { CursorPage } from "./feed-page";
 
 type Item = { id: string };
 const getKey = (item: Item) => item.id;
@@ -292,6 +292,28 @@ describe("feed page store", () => {
     expect(store.getState().loaded).toBe(true);
   });
 
+  it("starts loaded on an initial page, with no first request, and continues from its cursor", async () => {
+    const loadPage = feedOf(100);
+    const store = createFeedPageStore<Item>({ queryKey: "all", getKey, loadPage, initialPage: { items: [{ id: "s0" }, { id: "s1" }], nextCursor: "p1" } });
+    expect(store.getState().loaded).toBe(true);
+    expect([0, 1].map(store.getItem)).toEqual([{ id: "s0" }, { id: "s1" }]);
+    store.start();
+    await flush();
+    expect(loadPage).not.toHaveBeenCalled();
+    store.loadMore();
+    await flush();
+    expect(loadPage.mock.calls.map(([cursor]) => cursor)).toEqual(["p1"]);
+    expect(store.getState().count).toBe(2 + PAGE);
+  });
+
+  it("prefers a restorable snapshot to the initial page", async () => {
+    const first = setup();
+    await flush();
+    const snapshot = first.store.snapshot()!;
+    const store = createFeedPageStore<Item>({ queryKey: "all", getKey, loadPage: feedOf(100), snapshot, initialPage: { items: [{ id: "s0" }], nextCursor: null } });
+    expect(store.getItemKey(0)).toBe("i0");
+  });
+
   it("does not snapshot before the first page", () => {
     const store = createFeedPageStore<Item>({ queryKey: "all", getKey, loadPage: feedOf(1) });
     expect(store.snapshot()).toBeNull();
@@ -316,6 +338,22 @@ describe("useFeedPages", () => {
     expect(result.current.count).toBe(1);
     expect(result.current.getItem(0)).toEqual({ id: "fresh" });
     expect(result.current.ended).toBe("exhausted");
+  });
+
+  it("renders the initial page on the first pass and reads again after leaving its key", async () => {
+    vi.useRealTimers();
+    const loadPage = feedOf(100);
+    const initialPage = { items: [{ id: "s0" }, { id: "s1" }], nextCursor: "p1" };
+    const { result, rerender } = renderHook(({ queryKey }) => useFeedPages<Item>({ queryKey, loadPage, getKey, initialPage }), { initialProps: { queryKey: "all" } });
+    expect(result.current.loaded).toBe(true);
+    expect(result.current.getItem(0)).toEqual({ id: "s0" });
+    expect(loadPage).not.toHaveBeenCalled();
+    rerender({ queryKey: "aggro" });
+    expect(result.current.loaded).toBe(false);
+    await waitFor(() => expect(result.current.getItem(0)).toEqual({ id: "i0" }));
+    rerender({ queryKey: "all" });
+    expect(result.current.loaded).toBe(false);
+    await waitFor(() => expect(result.current.getItem(0)).toEqual({ id: "i0" }));
   });
 
   it("survives Strict Mode effect replay and aborts on unmount", async () => {

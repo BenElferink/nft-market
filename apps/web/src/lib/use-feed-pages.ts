@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
-import type { CursorPage } from "./use-cursor-results";
+import type { CursorPage } from "./feed-page";
 
 /**
  * Windowed cursor page store for storefront feeds (archived NFT-449).
@@ -40,6 +40,11 @@ export type FeedPageStoreOptions<T> = {
   /** Placeholder row height for items whose page has no measurement (default 120). */
   estimatedItemHeight?: number;
   snapshot?: FeedSnapshot | null;
+  /**
+   * The first page, already in hand (the server's read). The store starts loaded with it, so the first rows
+   * render on the server and the first request is skipped. A restorable snapshot wins over it.
+   */
+  initialPage?: CursorPage<unknown> | null;
 };
 
 export type FeedSnapshot = {
@@ -254,6 +259,7 @@ export function createFeedPageStore<T>(options: FeedPageStoreOptions<T>) {
   const valid = (snapshot: FeedSnapshot | null | undefined): snapshot is FeedSnapshot =>
     !!snapshot && snapshot.version === 1 && snapshot.queryKey === options.queryKey && snapshot.pages.length > 0;
   if (valid(options.snapshot)) applySnapshot(options.snapshot);
+  else if (options.initialPage) apply("initial", 0, undefined, options.initialPage as CursorPage<T>);
 
   return {
     queryKey: options.queryKey,
@@ -356,12 +362,17 @@ export function createFeedPageStore<T>(options: FeedPageStoreOptions<T>) {
 export type FeedPageStore<T> = ReturnType<typeof createFeedPageStore<T>>;
 
 /** React binding: one store per filter scope; changing `queryKey` aborts the old one. */
-export function useFeedPages<T>({ queryKey, loadPage, getKey, label, windowPages, pagesPerCheckpoint, minLoadIntervalMs, maxItems, estimatedItemHeight, snapshot }: FeedPageStoreOptions<T>) {
-  const [first] = useState({ loadPage, getKey, snapshot });
+export function useFeedPages<T>({ queryKey, loadPage, getKey, label, windowPages, pagesPerCheckpoint, minLoadIntervalMs, maxItems, estimatedItemHeight, snapshot, initialPage }: FeedPageStoreOptions<T>) {
+  const [first] = useState({ loadPage, getKey, snapshot, initialPage, initialKey: queryKey });
+  // The first page answers the key the feed mounted with, once: a feed that moves to another scope and
+  // comes back reads again rather than showing a page that has aged.
+  const [left, setLeft] = useState(false);
+  if (!left && queryKey !== first.initialKey) setLeft(true);
+  const seeded = left ? null : first.initialPage;
   const store = useMemo(() => createFeedPageStore<T>({
     queryKey, label, windowPages, pagesPerCheckpoint, minLoadIntervalMs, maxItems, estimatedItemHeight,
-    loadPage: first.loadPage, getKey: first.getKey, snapshot: first.snapshot,
-  }), [queryKey, label, windowPages, pagesPerCheckpoint, minLoadIntervalMs, maxItems, estimatedItemHeight, first]);
+    loadPage: first.loadPage, getKey: first.getKey, snapshot: first.snapshot, initialPage: seeded,
+  }), [queryKey, label, windowPages, pagesPerCheckpoint, minLoadIntervalMs, maxItems, estimatedItemHeight, first, seeded]);
   useEffect(() => { store.setLoaders({ loadPage, getKey }); }, [store, loadPage, getKey]);
   useEffect(() => { store.start(); return () => store.destroy(); }, [store]);
   const state = useSyncExternalStore(store.subscribe, store.getState, store.getState);

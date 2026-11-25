@@ -1,14 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import {
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-  type ReactNode,
-  type RefObject,
-} from "react";
+import { useMemo, useRef, useState, type ReactNode } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import type { Venue } from "@aggro/types";
 import { matchesChain, matchesVenue } from "@aggro/types";
@@ -22,11 +15,9 @@ import { ActivityKindBadge } from "@/components/activity-kind-badge";
 import { EventAgo } from "@/components/time-ago";
 import { VenueBadge } from "@/components/venue-badge";
 import type { ActivityEvent } from "@/lib/catalog-types";
-import { remainingViewportHeight } from "@/lib/viewport-fill-height";
 
 const PAGE = 36;
 const ROW = 76;
-const MIN_HEIGHT = 240;
 
 function ActivityThumb({ image, unit }: { image?: string; unit?: string }) {
   const asset = image && isAssetUnit(unit) && classifyMedia(image) === "image" && !/^data:/i.test(image) && !image.startsWith("/") ? apiMediaUrl(unit, "thumb256") : undefined;
@@ -91,69 +82,26 @@ export function ActivityRow({
   );
 }
 
-function useFeedHeight(
-  frameRef: RefObject<HTMLElement | null>,
-  opts: {
-    fill?: boolean;
-    matchRef?: RefObject<HTMLElement | null>;
-    inset: number;
-  },
-): number {
-  const [height, setHeight] = useState(MIN_HEIGHT);
-
-  useLayoutEffect(() => {
-    const update = () => {
-      const match = opts.matchRef?.current;
-      if (match) {
-        setHeight(
-          Math.max(MIN_HEIGHT, Math.round(match.offsetHeight) + opts.inset * 2),
-        );
-        return;
-      }
-      if (opts.fill && frameRef.current) {
-        setHeight(remainingViewportHeight(frameRef.current));
-      }
-    };
-    update();
-    const ro = new ResizeObserver(update);
-    if (opts.matchRef?.current) ro.observe(opts.matchRef.current);
-    if (frameRef.current) ro.observe(frameRef.current);
-    if (opts.fill) ro.observe(document.body);
-    window.addEventListener("resize", update);
-    return () => {
-      ro.disconnect();
-      window.removeEventListener("resize", update);
-    };
-  }, [frameRef, opts.fill, opts.matchRef, opts.inset]);
-
-  return height;
-}
-
+/**
+ * Activity as a list. In page content it flows with the page and grows by a page at a time; inside a drawer
+ * (`fillParent`), the one place an inner scroller is allowed, it fills the drawer and virtualizes its rows.
+ */
 export function ActivityFeed({
   events,
-  fill = false,
-  matchRef,
-  inset = 24,
   toolbar,
-  heightPx,
   fillParent = false,
   showMedia = true,
   showChain = true,
   showVenue = true,
 }: {
   events: ActivityEvent[];
-  fill?: boolean;
-  matchRef?: RefObject<HTMLElement | null>;
-  inset?: number;
   toolbar?: ReactNode;
-  heightPx?: number;
+  /** Fill a drawer's body and scroll inside it. */
   fillParent?: boolean;
   showMedia?: boolean;
   showChain?: boolean;
   showVenue?: boolean;
 }) {
-  const frameRef = useRef<HTMLDivElement>(null);
-  const scrollerRef = useRef<HTMLDivElement>(null);
   const [chain, setChain] = useFeedChainFilter();
   const [venue, setVenue] = useState<Venue | undefined>();
   const visible = useMemo(
@@ -165,12 +113,6 @@ export function ActivityFeed({
       }),
     [events, chain, venue, showChain, showVenue],
   );
-  const measured = useFeedHeight(frameRef, {
-    fill: fill && !fillParent,
-    matchRef: fillParent ? undefined : matchRef,
-    inset,
-  });
-  const height = fillParent ? undefined : (heightPx ?? measured);
   const [shown, setShown] = useState(() => Math.min(PAGE, events.length));
   const scope = `${String(chain)}:${String(venue)}:${visible.length}`;
   const [seenScope, setSeenScope] = useState(scope);
@@ -178,30 +120,14 @@ export function ActivityFeed({
     setSeenScope(scope);
     setShown(Math.min(PAGE, visible.length));
   }
-
   const slice = visible.slice(0, shown);
-  // Activity rows are a long live list; TanStack Virtual is the scroller we chose.
-  // eslint-disable-next-line react-hooks/incompatible-library -- @tanstack/react-virtual
-  const virtualizer = useVirtualizer({
-    count: slice.length,
-    getScrollElement: () => scrollerRef.current,
-    estimateSize: () => ROW,
-    overscan: 10,
-  });
-  const lastIndex = virtualizer.getVirtualItems().at(-1)?.index ?? 0;
-  const nextShown =
-    lastIndex >= shown - 8 && shown < visible.length
-      ? Math.min(visible.length, shown + PAGE)
-      : shown;
-  if (nextShown !== shown) setShown(nextShown);
+  const more = () => setShown((count) => Math.min(visible.length, count + PAGE));
 
   return (
     <ChainFilterScope chain={chain} setChain={setChain}>
       <div
-        ref={frameRef}
         data-testid="activity-feed"
         className={`flex flex-col overflow-hidden ${fillParent ? "min-h-0 flex-1" : "glass-strong"}`}
-        style={height == null ? undefined : { height }}
       >
         {toolbar || showChain || showVenue ? (
           <div className="flex flex-wrap items-center gap-2 border-b border-border px-3 py-2">
@@ -214,43 +140,69 @@ export function ActivityFeed({
             ) : null}
           </div>
         ) : null}
-        <div
-          ref={scrollerRef}
-          data-testid="activity-feed-scroller"
-          className="min-h-0 flex-1 overflow-y-auto"
-        >
-          {slice.length === 0 ? (
-            <p className="px-4 py-6 text-sm text-muted">No activity match.</p>
-          ) : virtualizer.getVirtualItems().length === 0 ? (
-            slice.slice(0, 16).map((event) => (
+        {slice.length === 0 ? (
+          <p className="px-4 py-6 text-sm text-muted">No activity match.</p>
+        ) : fillParent ? (
+          <DrawerRows rows={slice} total={visible.length} showMedia={showMedia} onNearEnd={more} />
+        ) : (
+          <>
+            {slice.map((event) => (
               <div key={event.id} className="border-b border-border">
                 <ActivityRow event={event} showMedia={showMedia} />
               </div>
-            ))
-          ) : (
-            <div
-              className="relative w-full"
-              style={{ height: virtualizer.getTotalSize() }}
-            >
-              {virtualizer.getVirtualItems().map((row) => {
-                const event = slice[row.index];
-                if (!event) return null;
-                return (
-                  <div
-                    key={row.key}
-                    data-index={row.index}
-                    ref={virtualizer.measureElement}
-                    className="absolute top-0 left-0 w-full border-b border-border"
-                    style={{ transform: `translateY(${row.start}px)` }}
-                  >
-                    <ActivityRow event={event} showMedia={showMedia} />
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </div>
+            ))}
+            {shown < visible.length ? (
+              <button type="button" data-testid="activity-show-more" className="btn-ghost m-3 self-center px-4 py-2" onClick={more}>
+                Show more activity
+              </button>
+            ) : null}
+          </>
+        )}
       </div>
     </ChainFilterScope>
+  );
+}
+
+/** A drawer's body: the rows scroll inside the drawer, so only the visible ones are mounted. */
+function DrawerRows({ rows, total, showMedia, onNearEnd }: { rows: ActivityEvent[]; total: number; showMedia: boolean; onNearEnd: () => void }) {
+  const scrollerRef = useRef<HTMLDivElement>(null);
+  // eslint-disable-next-line react-hooks/incompatible-library -- @tanstack/react-virtual
+  const virtualizer = useVirtualizer({
+    count: rows.length,
+    getScrollElement: () => scrollerRef.current,
+    estimateSize: () => ROW,
+    overscan: 10,
+  });
+  const items = virtualizer.getVirtualItems();
+  const lastIndex = items.at(-1)?.index ?? 0;
+  if (lastIndex >= rows.length - 8 && rows.length < total) onNearEnd();
+  return (
+    <div ref={scrollerRef} data-testid="activity-feed-scroller" className="min-h-0 flex-1 overflow-y-auto">
+      {items.length === 0 ? (
+        rows.slice(0, 16).map((event) => (
+          <div key={event.id} className="border-b border-border">
+            <ActivityRow event={event} showMedia={showMedia} />
+          </div>
+        ))
+      ) : (
+        <div className="relative w-full" style={{ height: virtualizer.getTotalSize() }}>
+          {items.map((row) => {
+            const event = rows[row.index];
+            if (!event) return null;
+            return (
+              <div
+                key={row.key}
+                data-index={row.index}
+                ref={virtualizer.measureElement}
+                className="absolute top-0 left-0 w-full border-b border-border"
+                style={{ transform: `translateY(${row.start}px)` }}
+              >
+                <ActivityRow event={event} showMedia={showMedia} />
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
   );
 }

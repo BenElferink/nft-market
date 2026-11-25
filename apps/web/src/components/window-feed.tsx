@@ -87,7 +87,7 @@ export function WindowFeed<T>({
   const rowHeights = useRef(new Map<number, number>());
   const layoutRef = useRef<{ rows: { index: number; start: number; size: number }[]; cols: number }>({ rows: [], cols });
   const seed = useRef<number | null>(null);
-  const [seeded, setSeeded] = useState(false);
+  const [seeded, setSeeded] = useState(0);
   const [focusedRow, setFocusedRow] = useState<number | null>(null);
 
   const estimateRow = (row: number) => {
@@ -115,11 +115,20 @@ export function WindowFeed<T>({
       if (height <= 0) return estimateRowHeight;
       if (element.getAttribute("data-resident") === "1") {
         rowHeights.current.set(Number(element.getAttribute("data-index")), height);
-        if (seed.current === null) { seed.current = height; setSeeded(true); }
+        if (seed.current === null) { seed.current = height; setSeeded(version => version + 1); }
       }
       return height;
     },
   });
+
+  // A row measured at another column count says nothing about this one: the estimate is taken again.
+  // (Rows rendered by the server are measured at the narrowest layout before the real one is known.)
+  const measuredCols = useRef(cols);
+  useIsomorphicLayoutEffect(() => {
+    if (measuredCols.current === cols) return;
+    measuredCols.current = cols;
+    seed.current = null;
+  }, [cols]);
 
   // Re-measure once the first real row seeds the estimate, and after a column change.
   useIsomorphicLayoutEffect(() => {
@@ -144,7 +153,9 @@ export function WindowFeed<T>({
   }, [firstRow, lastRow, lastVisible, rows, cols, feed.count, feed.loadingMore, feed.refetching, feed.error]);
 
   // ---- Back/Forward restoration -------------------------------------------------
-  const pendingScroll = useRef<{ y: number; anchor?: FeedAnchor } | null>(null);
+  // `rows` is how many rows the restored list has once it has rendered: a feed that starts on the server's
+  // page is already loaded when the saved list replaces it, so the position waits for the full length.
+  const pendingScroll = useRef<{ y: number; anchor?: FeedAnchor; rows: number } | null>(null);
   const attempted = useRef(new Set<string>());
   const lastScrollY = useRef(0);
   useIsomorphicLayoutEffect(() => {
@@ -158,7 +169,7 @@ export function WindowFeed<T>({
     const saved = traversal ? loadFeedState(restoreKey) : null;
     if (!traversal) clearFeedState(restoreKey);
     if (saved && feedRef.current.restore(saved.snapshot)) {
-      pendingScroll.current = { y: saved.scrollY, anchor: saved.anchor };
+      pendingScroll.current = { y: saved.scrollY, anchor: saved.anchor, rows: Math.ceil(saved.snapshot.pages.reduce((total, page) => total + page.keys.length, 0) / cols) };
       // Rows above the anchor are estimates: reuse the estimate the saved layout used.
       if (saved.rowEstimate) seed.current = saved.rowEstimate;
       lastScrollY.current = saved.scrollY;
@@ -171,7 +182,7 @@ export function WindowFeed<T>({
   }, []);
   useIsomorphicLayoutEffect(() => {
     const target = pendingScroll.current;
-    if (target === null || rows === 0) return;
+    if (target === null || rows === 0 || rows < target.rows) return;
     pendingScroll.current = null;
     let y = target.y;
     // Row heights above the anchor are estimates until visited, so align the item that was in view

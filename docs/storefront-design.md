@@ -47,7 +47,9 @@ replaced in place. Initial and append errors offer Retry, and append failures
 preserve loaded history. Filter changes cancel stale requests. See
 [activity API](activity-api.md) for pagination, suppression, structured fields
 and deployment order. The activity drawer keeps
-its existing presentation.
+its existing presentation. The server reads the first page for the address's
+filters, so the first rows are in the HTML for guests and crawlers
+(see Window feeds).
 
 The collection page's asset grid and offers list use the same window feed, in
 pages of 48 (`lib/use-desk-feed.ts`): the grid keeps its 2/3/4 columns, the offers
@@ -57,7 +59,8 @@ the top of the list. The desk still pages by offset, so the feed carries the
 offset as its cursor until the keyset contract (#267) replaces it. The
 first page reuses the server's read while the filters are the defaults; a failed
 first or later page shows an error with Retry rather than an empty list. The
-depth chart plots at most 60 markers however many offers are loaded.
+depth chart plots at most 60 markers however many offers are loaded and keeps
+only the best bid's price label on its axis when the lowest and highest would overlap.
 
 Hero, ranking cards and activity cards share the common glass recipe:
 translucent white (60%) in light mode and charcoal violet (50%) in dark mode,
@@ -190,6 +193,51 @@ the transaction flow's authoritative ownership checks.
 Amount fields start with neutral guidance; editing or leaving an invalid field
 reveals a linked validation message. Eligibility and amount parsing still
 determine whether review is enabled.
+
+## Window feeds
+
+Every page-level list (homepage activity, a collection's assets and offers,
+all collections, a wallet's holdings, favorites) is a window feed. The page is
+the only scroller: the wheel, End key, find-in-page and the footer behave as on
+any other page.
+
+- **Pattern.** `components/window-feed.tsx` virtualizes rows against the window
+  (`useWindowVirtualizer`) over a page store (`lib/use-feed-pages.ts`).
+  `lib/use-desk-feed.ts` adapts the desk's offset paging to it. The list is
+  `role="feed"` with `article` items and a "Skip past list" link. New lists use
+  these; do not add another virtualizer or list scroller.
+- **Server render.** A feed starts loaded when it is given its first page
+  (`initialPage`), so the first rows render on the server and the first request
+  is skipped. The homepage reads the activity page for the address's `chain` and
+  `venue`; collection pages and `/collections` pass the page they already read;
+  a local list (wallet, favorites) starts with its rows. The page answers the key
+  the feed mounted with, once: a restored position, another filter or a new
+  server read (Retry) loads its own first page. A feed's key carries the server
+  read's signature only while it is the default query, so a filtered list keeps
+  its place when the server's page changes.
+- **Checkpoint.** Auto-loading stops after 5 pages (the first page does not
+  count; 240 rows at 48 a page) at a "Load more" button, and the footer sits
+  directly below it. One request is in flight at a time, 400 ms apart. At most
+  20 pages stay in memory; the feed ends at 10,000 rows with "narrow the
+  filters". The default is `pagesPerCheckpoint` in `FEED_DEFAULTS`.
+- **Footer.** The footer stays and is reachable at every checkpoint and at the
+  end. Nothing lives only in the footer: the Menu ends with an About block that
+  carries what the footer holds, with a reserved slot for Terms, Privacy and Help.
+- **Performance budget (per list page, per user).** DOM of at most 1,800
+  elements (homepage 2,000), flat to within 10% from page 1 to page 50. At most
+  36 mounted cards at 1440 px and 16 at 390 px. At most 960 retained items, with
+  a 10,000-item ceiling per visit. JS heap growth of at most 10 MB. One request
+  in flight, auto-loads at least 400 ms apart. A server cursor page takes at
+  most 300 ms at p95.
+- **Drawers are the only inner scrollers.** A drawer body, the activity list
+  inside it and the 12-result search popup may own a scroll box. Page content
+  may not: no fixed-height or `overflow-y-auto` box, and no `useVirtualizer`
+  (which needs a scroll element). The asset page's activity list flows with the
+  page and grows by a page at a time. `apps/web/eslint.config.mjs` enforces this
+  (`no-restricted-imports`, `no-restricted-syntax`); the few allowed files are
+  listed there with the reason.
+- **Retired.** `VirtualGrid`, `VirtualList`, `use-infinite-results` and
+  `use-cursor-results` are gone; `lib/feed-page.ts` holds the shared page type.
 
 ## Page layout
 

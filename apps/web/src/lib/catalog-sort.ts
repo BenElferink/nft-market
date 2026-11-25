@@ -95,15 +95,6 @@ export function listingWithinDays(listing: Listing, days: number, now = Date.now
   return at >= now - days * 86_400_000;
 }
 
-/** Newest asks first. Listings without `listedAt` sort last. */
-export function sortListingsByRecent(listings: readonly Listing[]): Listing[] {
-  return [...listings].sort((left, right) => {
-    const cmp = listingRecency(right) - listingRecency(left);
-    if (cmp !== 0) return cmp;
-    return left.name.localeCompare(right.name);
-  });
-}
-
 export function sortAssets(
   listings: readonly Listing[],
   sort: AssetSort = "price",

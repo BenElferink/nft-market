@@ -6,8 +6,8 @@ import type { CollectionRecord, Sale } from "@aggro/types";
 import HomePage from "./page";
 import { HomeMarket } from "@/components/home-market";
 
-const io = vi.hoisted(() => ({ home: vi.fn(), collections: vi.fn(), mintImages: vi.fn() }));
-vi.mock("@/lib/catalog-loaders", () => ({ loadShellCatalog: io.home, loadCollections: io.collections, loadLatestMintImages: io.mintImages }));
+const io = vi.hoisted(() => ({ home: vi.fn(), collections: vi.fn(), mintImages: vi.fn(), activity: vi.fn() }));
+vi.mock("@/lib/catalog-loaders", () => ({ loadShellCatalog: io.home, loadActivityFirstPage: io.activity, loadCollections: io.collections, loadLatestMintImages: io.mintImages }));
 vi.mock("@/components/home-market", () => ({ HomeMarket: vi.fn(() => <div data-testid="market" />) }));
 vi.mock("@/components/home-page-feeds", () => ({ HomePageFeeds: ({ children }: { children: ReactNode }) => <>{children}</> }));
 vi.mock("@/components/home-activity-grid", () => ({ HomeActivityGrid: () => <div data-testid="activity-grid" /> }));
@@ -20,6 +20,7 @@ beforeEach(() => {
   io.home.mockResolvedValue(empty);
   io.collections.mockResolvedValue([collection]);
   io.mintImages.mockResolvedValue({});
+  io.activity.mockResolvedValue(null);
 });
 afterEach(cleanup);
 async function load(extra: Partial<Catalog> = {}) {

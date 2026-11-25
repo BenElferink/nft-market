@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { useCallback } from "react";
+import { renderToString } from "react-dom/server";
 import { WindowFeed } from "./window-feed";
 import { useFeedPages } from "@/lib/use-feed-pages";
 import { resetScrollRestoreForTests } from "@/lib/scroll-restore";
-import type { CursorPage } from "@/lib/use-cursor-results";
+import type { CursorPage } from "@/lib/feed-page";
 
 type Item = { id: string };
 const PAGE = 8;
@@ -26,7 +27,20 @@ const flush = () => act(async () => { await new Promise(resolve => setTimeout(re
 beforeEach(() => { sessionStorage.clear(); resetScrollRestoreForTests(); });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
+function Seeded() {
+  const loadPage = useCallback(async () => page(1, 3), []);
+  const feed = useFeedPages<Item>({ queryKey: "seeded", loadPage, getKey: item => item.id, label: "Activity", initialPage: page(0, 3) });
+  return <WindowFeed feed={feed} label="Seeded feed" restoreKey="/seeded" renderItem={item => <a href={`#${item.id}`}>{item.id}</a>} />;
+}
+
 describe("WindowFeed", () => {
+  it("renders the first rows on the server, before any script runs", () => {
+    const html = renderToString(<Seeded />);
+    expect(html).toContain('role="feed"');
+    expect(html).toContain('href="#i0"');
+    expect(html).not.toContain("Loading activity");
+  });
+
   it("shows loading skeletons, then a labelled feed of articles with positions", async () => {
     render(<Harness />);
     expect(screen.getByRole("status", { name: "Loading activity" })).toBeInTheDocument();

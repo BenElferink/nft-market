@@ -82,4 +82,16 @@ describe("OfferDepthChart", () => {
     expect(chart).toHaveClass("glass");
     expect(chart).toHaveTextContent("No collection offers to chart.");
   });
+
+  it("labels both ends of the price axis when they fit", () => {
+    render(<OfferDepthChart offers={[offer({ id: "a", amountLovelace: "10000000" }), offer({ id: "b", amountLovelace: "900000000" })]} />);
+    const labels = [...screen.getByTestId("offer-depth-chart").querySelectorAll("[data-axis-label]")].map(node => node.getAttribute("data-axis-label"));
+    expect(labels).toEqual(["low", "high"]);
+  });
+
+  it("keeps only the best bid's label when the price levels sit too close to label separately", () => {
+    render(<OfferDepthChart floorLovelace="1000000000" offers={[offer({ id: "a", amountLovelace: "10000000" }), offer({ id: "b", amountLovelace: "10500000" })]} />);
+    const labels = [...screen.getByTestId("offer-depth-chart").querySelectorAll("[data-axis-label]")];
+    expect(labels.map(node => node.getAttribute("data-axis-label"))).toEqual(["high"]);
+  });
 });
