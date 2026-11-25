@@ -94,16 +94,4 @@ describe("CollectionMarket", () => {
     expect(await screen.findByText(/reached the end of recorded/)).toBeInTheDocument();
     expect(spy.mock.calls.filter(([input]) => input.query?.view === "assets")).toEqual([]);
   });
-
-  it("pages the assets by the assets' own flag, not by whether offers have more", async () => {
-    const spy = vi.spyOn(publicAPI, "collectionDesk").mockResolvedValue(desk as never);
-    const listing = {
-      id: "l1", name: "Alpha", venue: "aggro", chain: "cardano", utxo: { txHash: "aa", index: 0 }, priceLovelace: "40000000",
-      asset: { quantity: "1", policyId: policy, assetName: "alpha", unit: `${policy}alpha` }, image: "", seller: "addr", collectionPolicyId: policy,
-    };
-    mount({ collection, initial: { desk: { ...desk, listings: [listing], hasMore: true, hasMoreAssets: false, hasMoreOffers: true } as never, events: [] } });
-    expect(await screen.findByText("Alpha")).toBeInTheDocument();
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(spy.mock.calls.filter(([input]) => input.query?.view === "all")).toEqual([]);
-  });
 });

@@ -12,6 +12,8 @@ const live = createAPIClient(base, { deadlineMs: 12_000 });
 const feedAPI = live;
 const collectionAPI = live;
 const mintAPI = createAPIClient(base, { deadlineMs: 5000 });
+// The first activity rows are an enhancement of the page: wait briefly, then let the browser read them.
+const activityAPI = createAPIClient(base, { deadlineMs: 2000 });
 export const EMPTY_CATALOG: Catalog = { listings: [], offers: [], collections: [], sales: [] };
 
 /** `connection` prevents API reads during builds. React cache shares reads with
@@ -27,7 +29,7 @@ export const loadGlobalActivity = cache(async (): Promise<ActivityEvent[]> => {
 /** The first page of the homepage activity feed, for the server render; null when it could not be read (the client loads it). */
 export const loadActivityFirstPage = cache(async (chain: ChainId | undefined, venue: Venue | undefined, limit: number) => {
   await connection();
-  try { return await feedAPI.activityPage({ query: { chain, venue, limit } }); } catch { return null; }
+  try { return await activityAPI.activityPage({ query: { chain, venue, limit } }); } catch { return null; }
 });
 export const loadRecentListings = cache(async (limit = 240) => {
   await connection(); return (await feedAPI.listings()).slice(0, limit);

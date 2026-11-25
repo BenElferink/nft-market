@@ -38,6 +38,17 @@ describe("redesigned homepage data", () => {
     expect(io.mintImages).toHaveBeenCalledExactlyOnceWith([]);
     expect(screen.getByTestId("activity-grid")).toBeInTheDocument();
   });
+  it("reads the first activity page for the chain and venue in the address", async () => {
+    io.home.mockResolvedValue(empty);
+    render(await HomePage({ searchParams: Promise.resolve({ chain: "cardano", venue: "aggro", extra: "x" }) }));
+    expect(io.activity).toHaveBeenCalledExactlyOnceWith("cardano", "aggro", 48);
+    io.activity.mockClear();
+    render(await HomePage({ searchParams: Promise.resolve({ chain: "nope", venue: ["jpg-v3", "aggro"] }) }));
+    expect(io.activity).toHaveBeenCalledExactlyOnceWith(undefined, "jpg-v3", 48);
+    io.activity.mockClear();
+    render(await HomePage());
+    expect(io.activity).toHaveBeenCalledExactlyOnceWith(undefined, undefined, 48);
+  });
   it("loads artwork only for actual ranked candidates", async () => {
     const ranked = { ...collection, policyId: "bb", title: "Ranked collection" };
     const windows = { 1: [{ collection: ranked, salesCount: 2, volumeLovelace: "1000000" }], 7: [], 30: [], 90: [] };

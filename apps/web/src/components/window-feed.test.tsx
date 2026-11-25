@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { useCallback } from "react";
 import { renderToString } from "react-dom/server";
+import { hydrateRoot } from "react-dom/client";
 import { WindowFeed } from "./window-feed";
 import { useFeedPages } from "@/lib/use-feed-pages";
 import { resetScrollRestoreForTests } from "@/lib/scroll-restore";
@@ -97,7 +98,84 @@ describe("WindowFeed", () => {
   });
 });
 
+describe("WindowFeed hydration", () => {
+  it("hydrates the server's rows without a mismatch when the browser has already scrolled", async () => {
+    const html = renderToString(<Seeded />);
+    expect(html).toContain('href="#i0"');
+    const host = document.createElement("div");
+    host.innerHTML = html;
+    document.body.append(host);
+    Object.defineProperty(window, "scrollY", { configurable: true, value: 3000 });
+    const errors: unknown[] = [];
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    let root!: ReturnType<typeof hydrateRoot>;
+    await act(async () => { root = hydrateRoot(host, <Seeded />, { onRecoverableError: error => errors.push(error) }); });
+    expect(errors).toEqual([]);
+    expect(logged).not.toHaveBeenCalled();
+    expect(within(host).getByRole("feed", { name: "Seeded feed" })).toBeInTheDocument();
+    await act(async () => { root.unmount(); });
+    host.remove();
+    Reflect.deleteProperty(window, "scrollY");
+  });
+});
+
 describe("WindowFeed restoration", () => {
+  it("leaves the saved position alone when a mount is replaced before it has settled", async () => {
+    const snapshot = { version: 1 as const, queryKey: "t", pages: [{ cursor: null, keys: ["i0", "i1"] }], nextCursor: null, endReason: "exhausted" as const, autoLoaded: 0 };
+    const saved = JSON.stringify({ version: 1, key: "/test", scrollY: 900, snapshot, savedAt: Date.now() });
+    sessionStorage.setItem("aggro:feed:/test", saved);
+    function Boundary() {
+      const loadPage = useCallback(async () => page(0, 1), []);
+      const feed = useFeedPages<Item>({ queryKey: "t", loadPage, getKey: item => item.id, label: "Activity", initialPage: page(0, 1) });
+      return <WindowFeed feed={feed} label="Test feed" restoreKey="/test" renderItem={item => <a href={`#${item.id}`}>{item.id}</a>} />;
+    }
+    const first = render(<Boundary />);
+    first.unmount();
+    expect(sessionStorage.getItem("aggro:feed:/test")).toBe(saved);
+  });
+
+  it("restores when the router mounts the page inside its popstate handler, before the traversal is recorded", async () => {
+    const keys = Array.from({ length: 2 * PAGE }, (_, i) => `i${i}`);
+    const snapshot = { version: 1 as const, queryKey: "t", pages: [0, 1].map(n => ({ cursor: n === 0 ? null : `p${n}`, keys: keys.slice(n * PAGE, (n + 1) * PAGE) })), nextCursor: null, endReason: "exhausted" as const, autoLoaded: 1 };
+    sessionStorage.setItem("aggro:feed:/test", JSON.stringify({ version: 1, key: "/test", scrollY: 1200, snapshot, savedAt: Date.now() }));
+    const scrollTo = vi.spyOn(window, "scrollTo").mockImplementation(() => {});
+    function Back() {
+      const loadPage = useCallback(async (cursor: string | undefined) => page(cursor ? Number(cursor.slice(1)) : 0, 2), []);
+      const feed = useFeedPages<Item>({ queryKey: "t", loadPage, getKey: item => item.id, label: "Activity", initialPage: page(0, 2) });
+      return <WindowFeed feed={feed} label="Test feed" restoreKey="/test" renderItem={item => <a href={`#${item.id}`}>{item.id}</a>} />;
+    }
+    render(<Back />);
+    // The traversal is only recorded after the page has mounted.
+    window.dispatchEvent(new PopStateEvent("popstate"));
+    await flush();
+    expect(screen.getByTestId("window-feed")).toHaveAttribute("data-total", String(2 * PAGE));
+    expect(scrollTo).toHaveBeenCalledWith(0, 1200);
+  });
+
+  it("restores the saved position on a desktop-width layout, where the column count is not the first render's", async () => {
+    const realMatchMedia = window.matchMedia;
+    window.matchMedia = ((query: string) => ({ matches: query.includes("1024") || query.includes("640"), media: query, onchange: null, addListener: () => {}, removeListener: () => {}, addEventListener: () => {}, removeEventListener: () => {}, dispatchEvent: () => false })) as typeof window.matchMedia;
+    const keys = Array.from({ length: 3 * PAGE }, (_, i) => `i${i}`);
+    const snapshot = { version: 1 as const, queryKey: "t", pages: [0, 1, 2].map(n => ({ cursor: n === 0 ? null : `p${n}`, keys: keys.slice(n * PAGE, (n + 1) * PAGE) })), nextCursor: null, endReason: "exhausted" as const, autoLoaded: 2 };
+    sessionStorage.setItem("aggro:feed:/test", JSON.stringify({ version: 1, key: "/test", scrollY: 3000, snapshot, savedAt: Date.now() }));
+    window.dispatchEvent(new PopStateEvent("popstate"));
+    const scrollTo = vi.spyOn(window, "scrollTo").mockImplementation(() => {});
+    function Back() {
+      const loadPage = useCallback(async (cursor: string | undefined) => page(cursor ? Number(cursor.slice(1)) : 0, 3), []);
+      const feed = useFeedPages<Item>({ queryKey: "t", loadPage, getKey: item => item.id, label: "Activity", initialPage: page(0, 3) });
+      return <WindowFeed feed={feed} label="Test feed" restoreKey="/test" renderItem={item => <a href={`#${item.id}`}>{item.id}</a>} />;
+    }
+    try {
+      render(<Back />);
+      await flush();
+      expect(screen.getByTestId("window-feed")).toHaveAttribute("data-total", String(3 * PAGE));
+      expect(scrollTo).toHaveBeenCalledWith(0, 3000);
+    } finally {
+      window.matchMedia = realMatchMedia;
+    }
+  });
+
+
   it("retries restoration when the filter key changes while the traversal window is open", async () => {
     const snapshot = { version: 1 as const, queryKey: "b", pages: [{ cursor: null, keys: ["i0", "i1"] }], nextCursor: null, endReason: "exhausted" as const, autoLoaded: 0 };
     sessionStorage.setItem("aggro:feed:/b", JSON.stringify({ version: 1, key: "/b", scrollY: 0, snapshot, savedAt: Date.now() }));

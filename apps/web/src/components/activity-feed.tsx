@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import type { Venue } from "@aggro/types";
 import { matchesChain, matchesVenue } from "@aggro/types";
@@ -121,7 +121,8 @@ export function ActivityFeed({
     setShown(Math.min(PAGE, visible.length));
   }
   const slice = visible.slice(0, shown);
-  const more = () => setShown((count) => Math.min(visible.length, count + PAGE));
+  const total = visible.length;
+  const more = useCallback(() => setShown((count) => Math.min(total, count + PAGE)), [total]);
 
   return (
     <ChainFilterScope chain={chain} setChain={setChain}>
@@ -175,7 +176,9 @@ function DrawerRows({ rows, total, showMedia, onNearEnd }: { rows: ActivityEvent
   });
   const items = virtualizer.getVirtualItems();
   const lastIndex = items.at(-1)?.index ?? 0;
-  if (lastIndex >= rows.length - 8 && rows.length < total) onNearEnd();
+  useEffect(() => {
+    if (lastIndex >= rows.length - 8 && rows.length < total) onNearEnd();
+  }, [lastIndex, rows.length, total, onNearEnd]);
   return (
     <div ref={scrollerRef} data-testid="activity-feed-scroller" className="min-h-0 flex-1 overflow-y-auto">
       {items.length === 0 ? (
