@@ -142,7 +142,7 @@ bypassing backoff. Private conservative helpers are not granted to runtime roles
 shutdown closes the transport before release. An unconfirmed local close or lost
 release is recorded for automatic Ogmios recovery. A generic/UTxORPC release that
 fails while its transport is already closed is retried in the background for
-about four minutes by the same process (SQL release needs only the exact owner
+about three minutes by the same process (SQL release needs only the exact owner
 and token), because nothing else reconciles that row. Generic/UTxORPC sessions and
 the Adder relay keep their conservative confirmed-termination boundary. The
 schema-owner-only `provider_session_confirm_terminated` helper remains available

@@ -292,8 +292,13 @@ func (c *Client) AcquireProviderSession(ctx context.Context, name string) (*Admi
 			if name == "utxorpc" {
 				if _, err := c.AcquireAdmission(waitctx, name); err != nil {
 					cleanup, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-					c.Admission.ProviderSession(cleanup, "release", r)
+					_, releaseErr := c.Admission.ProviderSession(cleanup, "release", r)
 					cancel()
+					if releaseErr != nil && name != "ogmios" {
+						// No transport exists yet, but a lost release would still block
+						// the port for good: retry like a closed lease would.
+						go (&AdmissionLease{client: c, request: r}).retryRelease(releaseRetryDelays)
+					}
 					return nil, err
 				}
 			}
@@ -535,22 +540,22 @@ func (l *AdmissionLease) Close() error {
 			// The transport is already closed, and SQL release needs only the
 			// exact owner and token, so keep retrying from this live process.
 			if l.request.Port.Provider != "ogmios" {
-				go l.retryRelease()
+				go l.retryRelease(releaseRetryDelays)
 			}
 		}
 	})
 	return l.closeErr
 }
 
-// releaseRetryDelays bounds the background release retries (about 4 minutes in
+// releaseRetryDelays bounds the background release retries (about three minutes in
 // all). It is a variable only so tests can shorten it.
 var releaseRetryDelays = []time.Duration{time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second, 15 * time.Second, 30 * time.Second, 30 * time.Second, 30 * time.Second, 30 * time.Second, 30 * time.Second}
 
 // retryRelease repeats the SQL release of a lease whose transport is already
 // closed. A decision of "not allowed" means the row no longer names this owner
 // and token (released, replaced or confirmed by an operator): nothing is left to do.
-func (l *AdmissionLease) retryRelease() {
-	for _, delay := range releaseRetryDelays {
+func (l *AdmissionLease) retryRelease(delays []time.Duration) {
+	for _, delay := range delays {
 		time.Sleep(delay)
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		_, err := l.client.Admission.ProviderSession(ctx, "release", l.request)
@@ -559,7 +564,8 @@ func (l *AdmissionLease) retryRelease() {
 			return
 		}
 	}
-	slog.Warn("provider session release abandoned", "provider", l.request.Port.Provider)
+	// The port identity is an opaque digest: it names the blocked row, not the endpoint.
+	slog.Warn("provider session release abandoned", "provider", l.request.Port.Provider, "network", l.request.Port.Network, "port", l.request.Port.ID)
 }
 
 func (c *Client) admissionCooldown(ctx context.Context, name string, d time.Duration) error {
