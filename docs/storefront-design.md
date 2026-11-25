@@ -204,6 +204,13 @@ determine whether review is enabled.
   description and a right-aligned `actions` slot that wraps below 640 px.
 - `apps/web/e2e/page-layout.spec.ts` checks every route at 320/768/1440. Routes
   not yet on `PageShell` are `fixme` with the ticket that migrates them.
+- Unknown ids are real 404s. There is no root `loading.tsx`: a loading boundary
+  flushes a 200 before a streamed `notFound()` can change the status. Each page
+  has its own `loading.tsx` (`PageLoading`), and the collection, asset and wallet
+  segments resolve their id in a `layout.tsx` above it, where `notFound()` still
+  sets the status. An unknown or malformed id (the API answers 400 for a bad
+  one) is Not found with a link to `/collections`; an unreachable API is the
+  retryable error state, never Not found.
 
 ## Navigation and motion
 

@@ -1,4 +1,4 @@
-export default function Loading() {
+export function PageLoading() {
   return (
     <div className="animate-enter space-y-4" role="status" aria-busy="true" aria-label="Loading page">
       <div className="media-skeleton h-6 w-40 rounded-lg" />

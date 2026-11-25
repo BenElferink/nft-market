@@ -23,6 +23,13 @@ describe("NavProgress", () => {
     await waitFor(() => expect(screen.getByRole("progressbar")).toBeInTheDocument());
   });
 
+  it("shows the bar for keyboard activation, which fires click without mousedown", async () => {
+    document.body.innerHTML = '<a href="/collections/cardano/abc">Collection</a>';
+    render(<NavProgress />);
+    fireEvent.click(document.querySelector("a")!, { button: 0 });
+    await waitFor(() => expect(screen.getByRole("progressbar")).toBeInTheDocument());
+  });
+
   it("ignores modified clicks and same-route links", async () => {
     document.body.innerHTML = '<a href="/">Market</a><a href="/collections">Collections</a>';
     render(<NavProgress />);
