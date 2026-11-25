@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/url"
@@ -529,10 +530,38 @@ func (l *AdmissionLease) Close() error {
 		if e != nil {
 			l.closeErr = ErrAdmissionUnavailable
 			_ = l.outcome("release_failed")
+			// Generic/UTxO RPC owners have no automatic recovery: an unreleased
+			// expired row blocks the port until an operator confirms termination.
+			// The transport is already closed, and SQL release needs only the
+			// exact owner and token, so keep retrying from this live process.
+			if l.request.Port.Provider != "ogmios" {
+				go l.retryRelease()
+			}
 		}
 	})
 	return l.closeErr
 }
+
+// releaseRetryDelays bounds the background release retries (about 4 minutes in
+// all). It is a variable only so tests can shorten it.
+var releaseRetryDelays = []time.Duration{time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second, 15 * time.Second, 30 * time.Second, 30 * time.Second, 30 * time.Second, 30 * time.Second, 30 * time.Second}
+
+// retryRelease repeats the SQL release of a lease whose transport is already
+// closed. A decision of "not allowed" means the row no longer names this owner
+// and token (released, replaced or confirmed by an operator): nothing is left to do.
+func (l *AdmissionLease) retryRelease() {
+	for _, delay := range releaseRetryDelays {
+		time.Sleep(delay)
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		_, err := l.client.Admission.ProviderSession(ctx, "release", l.request)
+		cancel()
+		if err == nil {
+			return
+		}
+	}
+	slog.Warn("provider session release abandoned", "provider", l.request.Port.Provider)
+}
+
 func (c *Client) admissionCooldown(ctx context.Context, name string, d time.Duration) error {
 	if c.Admission == nil {
 		return nil

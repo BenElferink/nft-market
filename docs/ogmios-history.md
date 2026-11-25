@@ -413,7 +413,11 @@ or 90 s Ogmios time budget), `tip` (stable-tip cutoff), `provider_yield`
 (source ended after buffering blocks), `yield` (no new block; logged at
 DEBUG and not kept as the last pull), `target`
 (metadata repair; not logged) and `error`. Failures add a fixed `error_class`
-and never the raw error text. Compare `total_ms` against `stream_ms` to see
+and never the raw error text: `context`, `rollback`, `evidence`, `unavailable`,
+`throttled` (bridge resource-exhausted), `admission` (a capacity or session
+wait ran out), `admission_unavailable` (shared admission SQL failed),
+`lease_lost` and `other`. A failed native open also adds `error_phase`: `proof`,
+`spawn`, `request_rate`, `bridge_verify`, `session` or `bridge_open`. Compare `total_ms` against `stream_ms` to see
 fixed per-pull overhead; the last pull is also in the worker snapshot
 ([capacity snapshots](continuous-worker.md#private-capacity-snapshots)).
 
