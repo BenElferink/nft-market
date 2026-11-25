@@ -1,6 +1,6 @@
 import { cache } from "react";
 import { APIError } from "@aggro/api";
-import { loadCollectionActivity, loadCollectionByPolicy, loadCollectionDesk } from "./catalog-loaders";
+import { loadCollectionByPolicy, loadCollectionDesk } from "./catalog-loaders";
 import type { ChainId } from "@aggro/types";
 
 import { DESK_PAGE_SIZE } from "./desk-page";
@@ -36,6 +36,3 @@ export const loadCollectionHead = cache(async (policy: string, chain: ChainId) =
 export const loadCollectionDeskPart = cache((policy: string, chain: ChainId) =>
   settle(() => loadCollectionDesk(policy, chain, { view: "all", sort: "price", dir: "asc", limit: COLLECTION_PAGE_SIZE })));
 
-/** Collection activity. Never rejects. */
-export const loadCollectionActivityPart = cache((policy: string, chain: ChainId) =>
-  settle(() => loadCollectionActivity(policy, chain)));

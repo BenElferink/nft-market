@@ -116,8 +116,8 @@ layout's `sizes`; activity rows use `thumb256`; the asset detail view uses
 the API. The variants are used only for image media with a unit. On the asset
 detail view, HTML, audio and video files with a unit load from the files route (see
 below) unless the file is the catalogue's top-level image field. Owner `/media/{id}` uploads, `data:` URIs, model and other
-files, and anything without a unit keep their existing paths. Collection art derived
-from the latest mint is the one non-asset-view use of the variants (see below). Asset OG and Twitter
+files, and anything without a unit keep their existing paths. Collection art (see
+below) is the one non-asset-view use of the variants. Asset OG and Twitter
 metadata point at the absolute `thumb512` URL. Elements never set `crossorigin`
 (foreign-origin requests are rejected with 403).
 
@@ -319,8 +319,12 @@ when there is none). When it is a valid asset unit and the collection is not
 owner-locked, the storefront loads the logo from `thumb512` and the banner from
 `large` through `/ipfs/asset` (`collectionArt` in `apps/web/src/lib/collection-art.ts`),
 and collection OG/Twitter metadata uses the absolute `thumb512` URL. Owner uploads
-(`/media/{id}`, or `mediaOwnerSet`) never use the route. Without a unit, or with an
-invalid one, the stored image URL path is unchanged. A failed image shows the stock
+(`/media/{id}`, or `mediaOwnerSet`) never use the latest-mint unit. Without it, a
+stored IPFS logo or banner with a valid in-policy `logoUnit` / `bannerUnit` (see
+[collection art units](#collection-art-units)) loads from that unit's `thumb512` /
+`large`, owner-locked art included, because a raw CID can be an unresized original or
+hang until the gateway's upstream timeout. Any other value keeps its stored image URL
+path. A failed image shows the stock
 `/art/logo.svg` or `/art/banner.svg`, with no Pinata fallback; if the unit's asset was
 burned, a copy of the collection body that lags (home rollups, caches) can show stock
 art until it refreshes.

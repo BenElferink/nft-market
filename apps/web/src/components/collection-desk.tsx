@@ -100,6 +100,7 @@ export function CollectionDesk({
   discovery,
   deskState,
   activityState,
+  onActivityOpen,
 }: {
   collection: CollectionRecord;
   listings: Listing[];
@@ -112,6 +113,8 @@ export function CollectionDesk({
   deskState?: PanelState;
   /** Set while activity is loading or has failed. */
   activityState?: PanelState;
+  /** Called as the activity drawer opens, so its feed is read only when someone looks. */
+  onActivityOpen?: () => void;
 }) {
   const session = useWalletSession();
   const identity = sessionIdentity(session);
@@ -310,7 +313,10 @@ export function CollectionDesk({
             data-active={activityOpen}
             aria-expanded={activityOpen}
             aria-haspopup="dialog"
-            onClick={() => setActivityOpen((open) => !open)}
+            onClick={() => {
+              if (!activityOpen) onActivityOpen?.();
+              setActivityOpen((open) => !open);
+            }}
           >
             <Activity aria-hidden="true" className="h-4 w-4" />Activity
           </button>

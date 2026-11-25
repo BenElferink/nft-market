@@ -1,7 +1,7 @@
 import "server-only";
 import { cache } from "react";
 import { connection } from "next/server";
-import { APIError, createAPIClient, type ActivityEvent, type Catalog, type operations } from "@aggro/api";
+import { APIError, createAPIClient, type Catalog, type operations } from "@aggro/api";
 import type { ChainId, CollectionRecord, Venue } from "@aggro/types";
 import { collectionNeedsMintImage } from "@aggro/types";
 
@@ -22,9 +22,6 @@ export const loadShellCatalog = cache(async (): Promise<Catalog> => {
   await connection();
   try { return await feedAPI.home(); }
   catch { return { ...EMPTY_CATALOG, loadError: "Home catalog could not be loaded." }; }
-});
-export const loadGlobalActivity = cache(async (): Promise<ActivityEvent[]> => {
-  await connection(); try { return await feedAPI.activity(); } catch { return []; }
 });
 /** The first page of the homepage activity feed, for the server render; null when it could not be read (the client loads it). */
 export const loadActivityFirstPage = cache(async (chain: ChainId | undefined, venue: Venue | undefined, limit: number) => {
@@ -66,9 +63,6 @@ export async function loadLatestMintImages(collections: CollectionRecord[]): Pro
 export const loadCollectionDesk = cache(async (policy: string, chain: ChainId = "cardano", page: operations["collectionDesk"]["parameters"]["query"] = {}) => {
   await connection(); if (chain !== "cardano") return { collection: null, listings: [], offers: [], sales: [], latestMintImage: "", hasMore: false };
   return collectionAPI.collectionDesk({ path: { chain, policy }, query: page });
-});
-export const loadCollectionActivity = cache(async (policy: string, chain: ChainId = "cardano") => {
-  await connection(); if (chain !== "cardano") return []; return collectionAPI.activity({ query: { policy } });
 });
 export const loadAssetPage = cache(async (unit: string, chain: ChainId = "cardano") => {
   await connection();

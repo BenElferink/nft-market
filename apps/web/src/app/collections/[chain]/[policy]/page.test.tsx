@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({ head: vi.fn() }));
 vi.mock("next/navigation", () => ({ notFound: () => { throw new Error("NEXT_NOT_FOUND"); } }));
 vi.mock("@/lib/collection-desk-loader", () => ({
-  loadCollectionHead: mocks.head, loadCollectionDeskPart: vi.fn(), loadCollectionActivityPart: vi.fn(),
+  loadCollectionHead: mocks.head, loadCollectionDeskPart: vi.fn(),
 }));
 vi.mock("@/components/collection-market", () => ({ CollectionMarket: () => null }));
 vi.mock("@/lib/site", () => ({ pageMetadata: (value: unknown) => value }));
