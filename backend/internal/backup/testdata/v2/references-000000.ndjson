@@ -1,0 +1,5 @@
+{"bucket":"aggro-evidence-fixture","key":"evidence/manifests/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee.json","versionId":"3HL4kqtJlcpXroDTDmJ+rmSpXd3dIbrHY+MTRCxf3vjVBH40Nr8X8gdRQBpUMLUo","sha256":"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee","size":262144}
+{"bucket":"aggro-media-fixture","key":"media/\u003ca\u003e\u0026b","versionId":"v/1+2","sha256":"1111111111111111111111111111111111111111111111111111111111111111","size":1}
+{"bucket":"aggro-media-fixture","key":"media/ctl\u0001","versionId":"v","sha256":"2222222222222222222222222222222222222222222222222222222222222222","size":2}
+{"bucket":"aggro-media-fixture","key":"media/sep\u2028\u2029","versionId":"v","sha256":"3333333333333333333333333333333333333333333333333333333333333333","size":3}
+{"bucket":"aggro-media-fixture","key":"media/été","versionId":"é","sha256":"4444444444444444444444444444444444444444444444444444444444444444","size":4}
