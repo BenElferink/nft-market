@@ -82,3 +82,21 @@ describe("WindowFeed", () => {
     expect(screen.queryByRole("feed")).not.toBeInTheDocument();
   });
 });
+
+describe("WindowFeed restoration", () => {
+  it("retries restoration when the filter key changes while the traversal window is open", async () => {
+    const snapshot = { version: 1 as const, queryKey: "b", pages: [{ cursor: null, keys: ["i0", "i1"] }], nextCursor: null, endReason: "exhausted" as const, autoLoaded: 0 };
+    sessionStorage.setItem("aggro:feed:/b", JSON.stringify({ version: 1, key: "/b", scrollY: 0, snapshot, savedAt: Date.now() }));
+    window.dispatchEvent(new PopStateEvent("popstate"));
+    function Swap({ k }: { k: string }) {
+      const loadPage = useCallback(async () => new Promise<CursorPage<Item>>(() => {}), []);
+      const feed = useFeedPages<Item>({ queryKey: k, loadPage, getKey: item => item.id });
+      return <WindowFeed feed={feed} label="Test feed" restoreKey={`/${k}`} renderItem={item => <span>{item.id}</span>} />;
+    }
+    const view = render(<Swap k="a" />);
+    expect(screen.queryByRole("feed")).not.toBeInTheDocument();
+    view.rerender(<Swap k="b" />);
+    await flush();
+    expect(screen.getByRole("feed")).toBeInTheDocument();
+  });
+});

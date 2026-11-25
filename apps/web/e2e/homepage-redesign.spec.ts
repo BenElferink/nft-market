@@ -46,12 +46,12 @@ test("all event cards remain historical and pagination reaches beyond 200", asyn
   const cards = host.getByTestId("activity-card");
   await expect.poll(() => feedTotal(page)).toBe(48);
   for (const label of ["Listed", "Sold", "Price updated", "Unlisted", "Offer placed", "Offer accepted", "Offer rejected", "Offer cancelled"]) {
-    await expect(host.getByTestId("activity-card-kind").filter({ hasText: new RegExp(`^${label}$`) }).first()).toBeAttached();
+    await expect(host.getByTestId("activity-card-kind").filter({ hasText: new RegExp(`^${label}$`) }).first()).toBeVisible();
   }
   await expect(cards.nth(2)).toContainText("123.456789");
   await expect(cards.nth(2)).toContainText("234.567891");
   await expect(cards.nth(4)).toHaveAttribute("href", collectionPath(POLICY_HERO));
-  await expect(cards.nth(7).locator("img")).toBeAttached();
+  await expect(cards.nth(7).locator("img")).toBeVisible();
   await expect(host.getByRole("button", { name: /^buy$|add to cart/i })).toHaveCount(0);
   await loadTo(page, 245);
   await toBottom(page);
@@ -59,6 +59,10 @@ test("all event cards remain historical and pagination reaches beyond 200", asyn
   // Names are unique even where timestamps tie, so continuation must neither skip nor repeat.
   await expect.poll(() => new Set(ids).size).toBe(245);
   expect(ids).toHaveLength(245);
+  expect(ids).toContain("history-0243");
+  // No rendered card repeats an event.
+  const shown = await cards.evaluateAll(elements => elements.map(element => element.getAttribute("data-event-id")));
+  expect(new Set(shown).size).toBe(shown.length);
 });
 
 test("initial and append errors offer keyboard retry without losing loaded history", async ({ page }) => {

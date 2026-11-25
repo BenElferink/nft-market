@@ -1,7 +1,7 @@
 "use client";
 
 import { createContext, useCallback, useContext, useState, type ReactNode } from "react";
-import type { ChainId } from "@aggro/types";
+import { CHAIN_ORDER, type ChainId } from "@aggro/types";
 import { ChainFilter, ChainFilterScope, useChainFilterState } from "@/components/chain-filter";
 import { choiceKeyboard } from "@/components/ui/choice-keyboard";
 import { TIME_RANGES } from "@/components/filter-drawer";
@@ -24,7 +24,7 @@ export function HomeFeedFiltersProvider({ children }: { children: ReactNode }) {
   const [walletChain, pickChain] = useChainFilterState();
   // An explicit chain in the URL (`chain=all` included) wins over the wallet's chain.
   const fromURL = useURLSearch().get("chain");
-  const chain: ChainId | undefined = fromURL === "all" ? undefined : fromURL === "cardano" || fromURL === "midnight" ? fromURL : walletChain;
+  const chain: ChainId | undefined = fromURL === "all" ? undefined : CHAIN_ORDER.find(known => known === fromURL) ?? walletChain;
   const setChain = useCallback((next?: ChainId) => {
     pickChain(next);
     replaceURLParam("chain", next ?? "all");

@@ -371,6 +371,12 @@ test("homepage activity uses normal page scrolling at short and tall sizes", asy
     await expect(grid).toHaveCSS("overflow-y", "visible");
     expect(await grid.evaluate(el => el.clientHeight)).toBeGreaterThan(viewport.height);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(viewport.width);
+    expect(await grid.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+    // Absolutely positioned rows must not overlap once measured.
+    await expect.poll(() => grid.locator(":scope > [data-index]").evaluateAll(rows => {
+      const boxes = rows.map(row => row.getBoundingClientRect()).sort((a, b) => a.top - b.top);
+      return boxes.slice(1).some((box, index) => box.top < boxes[index].bottom - 1);
+    }), { timeout: 1000 }).toBe(false);
     await host.getByTestId("activity-card").first().focus();
     await page.keyboard.press("End");
     await expect.poll(() => page.evaluate(() => scrollY)).toBeGreaterThan(0);

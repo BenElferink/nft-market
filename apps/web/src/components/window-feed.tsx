@@ -131,7 +131,7 @@ export function WindowFeed<T>({
   const virtualRows = virtualizer.getVirtualItems();
   const firstRow = virtualRows[0]?.index ?? -1;
   const lastRow = virtualRows.at(-1)?.index ?? -1;
-  const lastVisible = virtualRows.reduce((last, row) => (row.start - margin < (typeof window === "undefined" ? 0 : window.scrollY + window.innerHeight) ? row.index : last), -1);
+  const lastVisible = virtualRows.reduce((last, row) => (row.start < (typeof window === "undefined" ? 0 : window.scrollY + window.innerHeight) ? row.index : last), -1);
 
   useIsomorphicLayoutEffect(() => { layoutRef.current = { rows: virtualRows, cols }; });
 
@@ -145,12 +145,13 @@ export function WindowFeed<T>({
 
   // ---- Back/Forward restoration -------------------------------------------------
   const pendingScroll = useRef<{ y: number; anchor?: FeedAnchor } | null>(null);
-  const initialised = useRef(false);
+  const attempted = useRef(new Set<string>());
   const lastScrollY = useRef(0);
   useIsomorphicLayoutEffect(() => {
-    if (initialised.current) return;
-    initialised.current = true;
-    if ("scrollRestoration" in history) history.scrollRestoration = "manual";
+    // Tried once per key: a wallet that settles after mount changes the chain filter, and with it the
+    // key, while the traversal window is still open, so the new key gets its own attempt.
+    if (attempted.current.has(restoreKey)) return;
+    attempted.current.add(restoreKey);
     const traversal = consumeHistoryTraversal();
     const saved = traversal ? loadFeedState(restoreKey) : null;
     if (!traversal) clearFeedState(restoreKey);
@@ -160,9 +161,12 @@ export function WindowFeed<T>({
       if (saved.rowEstimate) seed.current = saved.rowEstimate;
       lastScrollY.current = saved.scrollY;
     }
-    // Strict Mode replays effects; keep manual restoration for the page's lifetime.
   }, [restoreKey]);
-  useEffect(() => () => { if ("scrollRestoration" in history) history.scrollRestoration = "auto"; }, []);
+  // The feed positions the page itself; the browser's own restoration would compete with it.
+  useEffect(() => {
+    if ("scrollRestoration" in history) history.scrollRestoration = "manual";
+    return () => { if ("scrollRestoration" in history) history.scrollRestoration = "auto"; };
+  }, []);
   useIsomorphicLayoutEffect(() => {
     const target = pendingScroll.current;
     if (target === null || rows === 0) return;
