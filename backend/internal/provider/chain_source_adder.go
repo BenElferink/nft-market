@@ -46,6 +46,9 @@ const (
 type OpenPhaseError struct {
 	Phase string
 	Err   error
+	// SessionWait is how long the shared session slot was awaited; set only
+	// on the session phase.
+	SessionWait time.Duration
 }
 
 func (e OpenPhaseError) Error() string { return e.Err.Error() }
@@ -59,6 +62,18 @@ func OpenPhase(err error) string {
 	}
 	return ""
 }
+
+// OpenSessionWait returns the slot wait recorded on a failed open, or 0.
+func OpenSessionWait(err error) time.Duration {
+	var p OpenPhaseError
+	if errors.As(err, &p) {
+		return p.SessionWait
+	}
+	return 0
+}
+
+// adderProcessBudget bounds the bridge child from its spawn.
+const adderProcessBudget = 7 * time.Second
 
 func inPhase(phase string, err error) error {
 	if err == nil {
@@ -98,6 +113,7 @@ type adderStream struct {
 	client       *Client
 	initial      Checkpoint
 	lease        *AdmissionLease
+	sessionWait  time.Duration
 	cancel       context.CancelFunc
 	done         chan struct{}
 	encoder      *json.Encoder
@@ -204,31 +220,54 @@ func (a *AdderSource) openStream(ctx context.Context, cp Checkpoint, prove bool)
 			return nil, inPhase(OpenPhaseProof, err)
 		}
 	}
-	processCtx, cancel := context.WithTimeout(ctx, 7*time.Second)
+	// The shared session slot comes first: the child's seven-second process
+	// budget (its own six-second stop and seven-second force-exit are timed from
+	// spawn) must not be spent waiting for the slot, the request rate or verify.
+	sessionStart := time.Now()
+	lease, err := c.AcquireProviderSession(ctx, "utxorpc")
+	sessionWait := time.Since(sessionStart)
+	if err != nil {
+		return nil, OpenPhaseError{Phase: OpenPhaseSession, Err: err, SessionWait: sessionWait}
+	}
+	base := ctx
+	deadline := time.Now().Add(adderProcessBudget)
+	if lease != nil {
+		base = lease.Context()
+		if d := lease.Deadline(); !d.IsZero() && d.Before(deadline) {
+			deadline = d
+		}
+	}
+	processCtx, cancel := context.WithDeadline(base, deadline)
 	cmd := exec.CommandContext(processCtx, c.Config.AdderBridgePath)
 	cmd.WaitDelay = time.Second
 	// Do not inherit application secrets. Credentials travel only in the private
 	// protocol pipe, never command-line arguments, environment or log output.
 	cmd.Env = []string{"LANG=C"}
+	// Before the child exists there is nothing to wait for: release the slot.
+	abort := func(err error) (ChainStream, error) {
+		cancel()
+		_ = lease.Close()
+		return nil, err
+	}
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
-		cancel()
-		return nil, ErrChainSourceUnavailable
+		return abort(ErrChainSourceUnavailable)
 	}
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
-		cancel()
-		return nil, ErrChainSourceUnavailable
+		return abort(ErrChainSourceUnavailable)
 	}
 	cmd.Stderr = io.Discard
 	if err = cmd.Start(); err != nil {
-		cancel()
-		return nil, inPhase(OpenPhaseSpawn, ErrChainSourceUnavailable)
+		return abort(inPhase(OpenPhaseSpawn, ErrChainSourceUnavailable))
 	}
-	s := &adderStream{client: c, initial: cp, cancel: cancel, done: make(chan struct{}), encoder: json.NewEncoder(stdin), scanner: bufio.NewScanner(stdout), delivered: map[Point]int64{}}
+	s := &adderStream{client: c, initial: cp, lease: lease, sessionWait: sessionWait, cancel: cancel, done: make(chan struct{}), encoder: json.NewEncoder(stdin), scanner: bufio.NewScanner(stdout), delivered: map[Point]int64{}}
 	s.deadline, _ = processCtx.Deadline()
 	s.scanner.Buffer(make([]byte, 4096), 12_000_000)
 	go func() { _ = cmd.Wait(); close(s.done) }()
+	// Bound before any upstream I/O. Close kills and waits for the child before
+	// the SQL slot is released.
+	lease.OnExpireChecked(func() error { s.closePhysical(); return nil })
 	failed := true
 	defer func() {
 		if failed {
@@ -243,14 +282,6 @@ func (a *AdderSource) openStream(ctx context.Context, cp Checkpoint, prove bool)
 	release()
 	if err != nil {
 		return nil, inPhase(OpenPhaseBridgeVerify, err)
-	}
-	s.lease, err = c.AcquireProviderSession(ctx, "utxorpc")
-	if err != nil {
-		return nil, inPhase(OpenPhaseSession, err)
-	}
-	s.lease.OnExpireChecked(func() error { s.closePhysical(); return nil })
-	if deadline := s.lease.Deadline(); !deadline.IsZero() && deadline.Before(s.deadline) {
-		s.deadline = deadline
 	}
 	if _, err = s.exchange(ctx, bridgeCommand{Op: "open", Point: cp.Point}); err != nil {
 		return nil, inPhase(OpenPhaseBridgeOpen, err)
@@ -435,6 +466,9 @@ func decodeNativeFrameWithAncestor(f bridgeFrame, network string, lookup func(st
 	e.Block = &OriginalBlock{BlockType: wrapped.Type, Height: int64(b.BlockNumber()), Point: Point{Slot: int64(b.SlotNumber()), Hash: b.Hash().String()}, Ancestor: b.PrevHash().String(), Original: payload}
 	return e, nil
 }
+
+// SessionWait is how long the open waited for the shared session slot.
+func (s *adderStream) SessionWait() time.Duration { return s.sessionWait }
 
 func (s *adderStream) closePhysical() { s.physicalOnce.Do(func() { s.cancel(); <-s.done }) }
 

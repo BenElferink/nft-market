@@ -297,7 +297,9 @@ func (c *Client) AcquireProviderSession(ctx context.Context, name string) (*Admi
 					if releaseErr != nil && name != "ogmios" {
 						// No transport exists yet, but a lost release would still block
 						// the port for good: retry like a closed lease would.
-						go (&AdmissionLease{client: c, request: r}).retryRelease(releaseRetryDelays)
+						retry := &AdmissionLease{client: c, request: r}
+						retry.logReleaseFailed(releaseErr)
+						go retry.retryRelease(releaseRetryDelays)
 					}
 					return nil, err
 				}
@@ -540,6 +542,7 @@ func (l *AdmissionLease) Close() error {
 			// The transport is already closed, and SQL release needs only the
 			// exact owner and token, so keep retrying from this live process.
 			if l.request.Port.Provider != "ogmios" {
+				l.logReleaseFailed(e)
 				go l.retryRelease(releaseRetryDelays)
 			}
 		}
@@ -555,17 +558,41 @@ var releaseRetryDelays = []time.Duration{time.Second, 2 * time.Second, 4 * time.
 // closed. A decision of "not allowed" means the row no longer names this owner
 // and token (released, replaced or confirmed by an operator): nothing is left to do.
 func (l *AdmissionLease) retryRelease(delays []time.Duration) {
-	for _, delay := range delays {
+	for i, delay := range delays {
 		time.Sleep(delay)
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		_, err := l.client.Admission.ProviderSession(ctx, "release", l.request)
 		cancel()
 		if err == nil {
+			// Attempt 1 was the failed release that started these retries.
+			slog.Info("provider session release succeeded after retry", l.releaseLogFields(i+2)...)
 			return
 		}
 	}
-	// The port identity is an opaque digest: it names the blocked row, not the endpoint.
-	slog.Warn("provider session release abandoned", "provider", l.request.Port.Provider, "network", l.request.Port.Network, "port", l.request.Port.ID)
+	slog.Error("provider session release abandoned", l.releaseLogFields(len(delays)+1)...)
+}
+
+// logReleaseFailed reports the first failed release at once, so a slot that
+// is about to stay blocked is visible before the retries finish. The error is
+// reduced to a fixed category: raw text may carry endpoint URLs.
+func (l *AdmissionLease) logReleaseFailed(err error) {
+	slog.Warn("provider session release failed", append(l.releaseLogFields(1), "error_category", releaseErrorCategory(err))...)
+}
+
+// releaseLogFields never carries the raw port: its ID is an opaque digest that
+// names the blocked row, not the endpoint.
+func (l *AdmissionLease) releaseLogFields(attempt int) []any {
+	return []any{"provider", l.request.Port.Provider, "network", l.request.Port.Network, "port", l.request.Port.ID, "token", l.request.Token, "attempt", attempt}
+}
+
+func releaseErrorCategory(err error) string {
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		return "timeout"
+	case errors.Is(err, context.Canceled):
+		return "canceled"
+	}
+	return "unavailable"
 }
 
 func (c *Client) admissionCooldown(ctx context.Context, name string, d time.Duration) error {

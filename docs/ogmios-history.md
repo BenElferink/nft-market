@@ -402,7 +402,9 @@ Each discovery pull logs one INFO line, `history pull`, whether it succeeds
 or fails: `source` (`native` or `ogmios`; a native outage that falls back to
 Ogmios logs both), `stop_reason`, `blocks`, `bytes`, `minted_units`,
 `from_height`/`from_slot`, `to_height`/`to_slot`, and millisecond durations
-`open_ms` (checkpoint proof plus process/session setup), `stream_ms`,
+`open_ms` (checkpoint proof plus process/session setup), `session_wait_ms`
+(the part of the open spent waiting for the shared native session slot; 0 on
+Ogmios), `stream_ms`,
 `stability_ms` (native only), `decode_ms`, `commit_ms`, `ack_ms` and
 `total_ms`, plus `media_queries`, the number of latest-mint artwork statements
 the multi-block commit ran. It counts only those evaluations: single-block pulls
