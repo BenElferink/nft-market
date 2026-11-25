@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addWave, canvasScale, createGlyphs, dampResponse, hashFragment, mutateFragments, reelFrame, FRAGMENT_TRANSITION_LIFETIME, REEL_DURATION, REEL_STAGGER, MAX_WAVES, TOKEN_COUNT, waveResponse, WAVE_LIFETIME } from "./ambient-glyphs";
+import { addWave, canvasScale, createGlyphs, dampResponse, hashFragment, mutateFragments, reelFrame, FRAGMENT_TRANSITION_LIFETIME, REEL_DURATION, REEL_STAGGER, MAX_WAVES, TOKEN_COUNT, GLYPH_REST_ALPHA, GLYPH_REST_ALPHA_SPREAD, waveResponse, WAVE_LIFETIME } from "./ambient-glyphs";
 
 describe("decorative hash geometry and bounds", () => {
   it("uses short deterministic hex fiction and a scattered seeded layout", () => {
@@ -8,7 +8,7 @@ describe("decorative hash geometry and bounds", () => {
     expect(new Set(glyphs.map(glyph => glyph.kind)).size).toBeGreaterThan(30);
     for (let index = 0; index < TOKEN_COUNT; index++) expect(hashFragment(index)).toMatch(/^(0x)?[a-f0-9]{4,7}$/);
     expect(new Set(glyphs.map(glyph => Math.round(glyph.y % 73)) ).size).toBeGreaterThan(20);
-    expect(glyphs.every(glyph => glyph.alpha >= 0.19 && glyph.alpha <= 0.28)).toBe(true);
+    expect(glyphs.every(glyph => glyph.alpha >= GLYPH_REST_ALPHA && glyph.alpha <= GLYPH_REST_ALPHA + GLYPH_REST_ALPHA_SPREAD)).toBe(true);
     expect(createGlyphs(10000, 10000).length).toBeLessThanOrEqual(640);
   });
   it("changes only a sparse bounded subset and preserves fragment geometry", () => {

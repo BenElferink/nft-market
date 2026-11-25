@@ -7,6 +7,16 @@ spaced columns on desktop and two columns on mobile. Global volume is explicitly
 they never become zero or the size of a bounded catalog page. Inner hero sections
 stay transparent so the shared glass surface supplies their background.
 
+While trading is unavailable and nothing has sold (no 24h volume, no offer TVL, every
+ranking window empty), the hero collapses into one "Trading opens soon" state: the
+heading, a single status badge (Checking while readiness is unknown, Trading unavailable
+for other failures), one line of guidance and only the catalog's Listings and Collections
+counts. The zero totals, the Offline pill and both empty top-ten sections are not
+rendered. The state is decided from the same readiness context and the same data as the
+full hero, so it returns to the full hero as soon as trading is available or any sale or
+volume exists. It is presentation only: it grants no trading capability and does not
+change `MARKET_IS_LIVE` or the [market activation boundary](market-activation.md).
+
 Below the hero, the top-ten unique sold assets ranked by highest sale price and
 top-ten collections by timeframe volume are followed directly by historical market
 activity. The sold-assets carousel uses manual
@@ -77,8 +87,9 @@ paint. Nested quotes, traits and fee breakdowns use transparent or
 `.surface-inset` content instead of layering another backdrop blur.
 
 The heartbeat reports authoritative trading availability, including checking
-and offline, using the same release checks as transaction review. It never
-indicates readiness from decoration or wallet connection alone. Shared readiness
+and offline, using the same release checks as transaction review. It draws its
+decorative ECG line only while live; checking and offline states are the dot and
+label alone. It never indicates readiness from decoration or wallet connection alone. Shared readiness
 context is isolated from home presentation so global availability checks do not
 depend on a home-only client chunk. Segment hit areas remain at least 44px with
 12px soft rectangular corners.
@@ -98,7 +109,13 @@ the shared 2/3/4-column pattern at the existing 640px and 1024px boundaries;
 virtualized rows keep measured heights when their actions wrap.
 Collection header statistics use two columns below 640px, three below 1024px,
 and six above. Dividers and their inset padding appear only between cells in
-the same row; every row starts flush with the header content.
+the same row; every row starts flush with the header content. The Sync cell (the
+indexer's catalog marker and the owner-signed re-sync) and the banner's Settings
+button are owner tools: `OwnerOnly` renders them only for a connected wallet that
+passes `isCollectionOwner` against the page's indexed owner, so a guest sees five
+cells and no Settings. This only hides the entry points. The settings drawer still
+re-reads live ownership, and the API still verifies the owner's signature on every
+save and re-sync. An incomplete catalog marker reads in the muted tone, never red.
 Collection cards narrower than 224px stack their statistic label/value pairs
 and omit the secondary logo so titles and prices remain readable in mobile grids.
 Purple branding is independent of the connected chain: chain colors are confined
@@ -184,6 +201,14 @@ unbounded collection of cards.
 
 The asset page keeps price and eligible market actions beside its identity and
 artwork on desktop, before traits. Offers and activity follow below.
+
+On-chain metadata is indexed as flattened paths (`TRAITS[0].ALIEN`,
+`LINKS[0].DISCORD`). `lib/trait-display.ts` turns them into rows for collectors:
+array indexes and parent segments are dropped, the leaf is split on snake, kebab
+and camel case and title-cased (shouted labels are lowercased first), rows whose
+value is empty, `None`, `null` or `undefined` are hidden, and rows that clean up to
+the same label and value collapse. A card's tooltip keeps the original key. The
+Policy row is the fallback only when no attribute remains.
 
 The owner display labels the indexed seller separately until a live lookup
 succeeds. Live reads have a ten-second browser deadline, cancel on navigation,
@@ -289,6 +314,11 @@ for coarse pointers. Primary actions retain 44px targets. Compact
 search opens a focused dialog. Search results support Up/Down, Enter and Escape;
 the selected option is linked to the combobox through `aria-activedescendant`.
 
+The cart is a drawer opened from the header, not a page. `/cart` is a
+`next.config.ts` redirect (307) to the home page, answered before any rendering. A
+route-level `loading.tsx` would turn a page `redirect()` into a streamed 200, so
+the route has no page of its own.
+
 The skip link moves keyboard focus to main content. Drawers contain focus, close
 with Escape, and return focus to their trigger. Keep focus rings visible and check
 all controls at narrow widths. Shared pointer-action focus normalization records
@@ -325,6 +355,11 @@ arc, decelerating into the next fragment within 872ms. Growing and shrinking
 fragments roll blank character positions in and out. Fragment and character
 sprites share the cached atlas; frames stop between transitions and after
 interactions settle, without a continuous idle animation-frame loop.
+
+Fragments sit behind headings and body copy, so at rest they are a faint texture
+(`GLYPH_REST_ALPHA` 0.07 plus up to 0.05 of seeded spread); pointer and wave responses
+still brighten nearby fragments to full strength. Do not raise the resting opacity
+to make the field more visible: text legibility wins.
 
 Rendering is bounded to 640 fragments, six text transitions, four waves, a
 1280×288 atlas, three million

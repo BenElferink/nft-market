@@ -146,7 +146,7 @@ test.describe("overlays", () => {
     await expect(drawer).toHaveCount(0);
   });
 
-  test("collection filters and settings stack as drawers over the desk", async ({
+  test("collection filters open as a drawer over the desk and guests get no settings", async ({
     page,
   }) => {
     await openDesign(page, collectionPath("a".repeat(56)));
@@ -157,14 +157,7 @@ test.describe("overlays", () => {
     expect(Number(z)).toBeGreaterThanOrEqual(90);
     await page.getByRole("button", { name: "Done" }).click();
     await expect(filters).toHaveCount(0);
-    await page.getByTestId("collection-settings-open").click();
-    const settings = page.getByTestId("collection-settings-drawer");
-    await expect(settings).toBeVisible();
-    await expect(page.getByTestId("owner-gate")).toBeVisible();
-    await expect(page.getByTestId("owner-x-link")).toHaveAttribute(
-      "href",
-      "https://x.com/aggro_pro",
-    );
+    await expect(page.getByTestId("collection-settings-open")).toHaveCount(0);
   });
 
   test("header search hit titles truncate instead of expanding the menu", async ({

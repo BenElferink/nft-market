@@ -3,6 +3,7 @@ import { cleanup, render, screen, within } from "@testing-library/react";
 import { CollectionQuotes } from "./collection-quotes";
 import { AdaUsdProvider } from "./ada-usd";
 import type { CollectionRecord } from "@aggro/types";
+import { MockWalletSession } from "./wallet-session";
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ refresh: vi.fn() }),
@@ -116,11 +117,26 @@ describe("CollectionQuotes", () => {
     );
     expect(screen.getByTestId("policy-lock")).toHaveClass("text-down");
     expect(screen.getByTestId("policy-lock").querySelector("svg")).toBeTruthy();
-    expect(quotes.querySelector("[data-quote=sync]")).toBeTruthy();
-    expect(screen.getByTestId("collection-sync")).toHaveAttribute(
-      "data-complete",
-      "false",
+    // The indexer's sync marker is an owner tool: a guest sees neither the cell nor its re-sync button.
+    expect(quotes.querySelector("[data-quote=sync]")).toBeNull();
+    expect(screen.queryByTestId("collection-sync")).toBeNull();
+    expect(screen.queryByTestId("collection-resync")).toBeNull();
+  });
+
+  it("shows the sync cell, in a calm tone, only to the collection owner", () => {
+    const record = collection({ assetsComplete: false });
+    const { rerender } = render(
+      <MockWalletSession address="addr_other" chain="cardano"><CollectionQuotes size="header" collection={record} /></MockWalletSession>,
     );
+    expect(screen.queryByTestId("collection-sync")).toBeNull();
+    rerender(
+      <MockWalletSession address="addr" chain="cardano"><CollectionQuotes size="header" collection={record} /></MockWalletSession>,
+    );
+    const quotes = screen.getByTestId("collection-quotes");
+    expect(quotes.querySelector("[data-quote=sync]")).toBeTruthy();
+    expect(screen.getByTestId("collection-sync")).toHaveAttribute("data-complete", "false");
+    expect(screen.getByTestId("collection-sync")).toHaveTextContent("Indexing");
+    expect(screen.getByTestId("collection-sync").querySelector(".text-down")).toBeNull();
     expect(screen.getByTestId("collection-resync")).toBeDisabled();
   });
 

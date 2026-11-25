@@ -11,6 +11,11 @@ const nextConfig: NextConfig = {
   images: { unoptimized: true },
   transpilePackages: ["@aggro/types", "@aggro/tx", "@aggro/api"],
   allowedDevOrigins: ["127.0.0.1"],
+  // The cart is a drawer opened from the header, not a page. Redirect before rendering so
+  // a bookmarked or shared /cart gets a real 307 to the home page, not a streamed 200.
+  async redirects() {
+    return [{ source: "/cart", destination: "/", permanent: false }];
+  },
   async headers() {
     return [
       {
