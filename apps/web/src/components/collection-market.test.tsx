@@ -72,15 +72,27 @@ describe("CollectionMarket", () => {
     await waitFor(() => expect(screen.getByTestId("assets-error")).toBeInTheDocument());
   });
 
-  it("shows a retryable activity error without hiding the grid", async () => {
+  it("reads activity only when its drawer opens, without holding the grid", async () => {
     const spy = vi.spyOn(publicAPI, "activity").mockResolvedValue(events as never);
     mount({ collection, initial: { desk: desk as never } });
     expect(screen.queryByTestId("assets-error")).not.toBeInTheDocument();
+    expect(spy).not.toHaveBeenCalled();
     fireEvent.click(screen.getByTestId("collection-activity-open"));
-    await waitFor(() => expect(screen.getByTestId("activity-error")).toBeInTheDocument());
-    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(screen.getByTestId("activity-loading")).toBeInTheDocument();
     await waitFor(() => expect(screen.getByText("Collection bid ₳35")).toBeInTheDocument());
     expect(spy).toHaveBeenCalledOnce();
+    expect(spy.mock.calls[0]?.[0]?.query).toEqual({ policy });
+  });
+
+  it("shows a retryable activity error without hiding the grid", async () => {
+    const spy = vi.spyOn(publicAPI, "activity").mockRejectedValueOnce(new Error("503")).mockResolvedValue(events as never);
+    mount({ collection, initial: { desk: desk as never } });
+    fireEvent.click(screen.getByTestId("collection-activity-open"));
+    await waitFor(() => expect(screen.getByTestId("activity-error")).toBeInTheDocument());
+    expect(screen.queryByTestId("assets-error")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(screen.getByText("Collection bid ₳35")).toBeInTheDocument());
+    expect(spy).toHaveBeenCalledTimes(2);
   });
 
   it("pages the assets by the assets' own flag, not by whether offers have more", async () => {

@@ -12,14 +12,14 @@ function ActivityDrawerBody() {
   if (activityStatus === "ready") return <ActivityFeed events={events} fillParent />;
   if (activityStatus === "error") {
     return (
-      <div role="alert" data-testid="activity-error" className="surface-panel flex flex-wrap items-center gap-3 p-4 text-sm">
+      <div role="alert" data-testid="activity-drawer-error" className="surface-panel flex flex-wrap items-center gap-3 p-4 text-sm">
         <span className="text-danger">We couldn’t load activity right now.</span>
         <button type="button" className="btn-ghost px-3 py-2" onClick={retryActivity}>Retry</button>
       </div>
     );
   }
   return (
-    <div role="status" aria-busy="true" aria-label="Loading activity" data-testid="activity-loading" className="space-y-2">
+    <div role="status" aria-busy="true" aria-label="Loading activity" data-testid="activity-drawer-loading" className="space-y-2">
       {Array.from({ length: 8 }, (_, index) => <div key={index} className="media-skeleton h-14 rounded-[var(--radius-control)]" />)}
     </div>
   );

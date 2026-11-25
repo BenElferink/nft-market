@@ -5,7 +5,7 @@ import { collectionHasNfts, collectionPath, SITE_DESCRIPTION } from "@aggro/type
 import { CollectionMarket } from "@/components/collection-market";
 import { requireUrlChain } from "@/lib/chain-route";
 import { collectionOgImage } from "@/lib/collection-art";
-import { loadCollectionActivityPart, loadCollectionDeskPart, loadCollectionHead } from "@/lib/collection-desk-loader";
+import { loadCollectionDeskPart, loadCollectionHead } from "@/lib/collection-desk-loader";
 import { pageMetadata } from "@/lib/site";
 
 export async function generateMetadata({
@@ -25,16 +25,20 @@ export async function generateMetadata({
   });
 }
 
-/** Streams in behind the header; a failed read becomes a retryable panel, never a failed page. */
+/**
+ * Streams in behind the header; a failed read becomes a retryable panel, never a
+ * failed page. Activity is shown only in its drawer, which reads it on open, so
+ * the grid never waits for it and the page never carries it.
+ */
 async function CollectionMarketData({ policy, chain }: { policy: string; chain: ReturnType<typeof requireUrlChain> }) {
   const collection = await loadCollectionHead(policy, chain);
   if (!collection) return null;
-  const [desk, activity] = await Promise.all([loadCollectionDeskPart(policy, chain), loadCollectionActivityPart(policy, chain)]);
+  const desk = await loadCollectionDeskPart(policy, chain);
   return (
     <CollectionMarket
       key={`${chain}:${collection.policyId}`}
       collection={collection}
-      initial={{ desk: desk.ok ? desk.data : undefined, events: activity.ok ? activity.data : undefined }}
+      initial={{ desk: desk.ok ? desk.data : undefined }}
     />
   );
 }

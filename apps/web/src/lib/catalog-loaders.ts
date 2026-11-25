@@ -64,9 +64,6 @@ export const loadCollectionDesk = cache(async (policy: string, chain: ChainId = 
   await connection(); if (chain !== "cardano") return { collection: null, listings: [], offers: [], sales: [], latestMintImage: "", hasMore: false };
   return collectionAPI.collectionDesk({ path: { chain, policy }, query: page });
 });
-export const loadCollectionActivity = cache(async (policy: string, chain: ChainId = "cardano") => {
-  await connection(); if (chain !== "cardano") return []; return collectionAPI.activity({ query: { policy } });
-});
 export const loadAssetPage = cache(async (unit: string, chain: ChainId = "cardano") => {
   await connection();
   if (chain !== "cardano") return { catalog: EMPTY_CATALOG, resolved: null, story: { events: [], headline: "This chain is not available yet." } };

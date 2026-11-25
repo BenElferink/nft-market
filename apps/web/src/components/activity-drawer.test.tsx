@@ -36,9 +36,9 @@ describe("ActivityDrawer", () => {
     expect(spy).not.toHaveBeenCalled();
     fireEvent.click(screen.getByTestId("activity-toggle"));
     expect(spy).toHaveBeenCalledTimes(1);
-    expect(screen.getByTestId("activity-loading")).toHaveAttribute("aria-busy", "true");
+    expect(screen.getByTestId("activity-drawer-loading")).toHaveAttribute("aria-busy", "true");
     resolve(events as never);
-    await waitFor(() => expect(screen.queryByTestId("activity-loading")).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByTestId("activity-drawer-loading")).not.toBeInTheDocument());
     expect(screen.getByTestId("activity-drawer")).toHaveTextContent("Listed for ₳35");
   });
 
@@ -58,7 +58,7 @@ describe("ActivityDrawer", () => {
     const spy = vi.spyOn(publicAPI, "activity").mockRejectedValueOnce(new Error("down")).mockResolvedValue(events as never);
     mount();
     fireEvent.click(screen.getByTestId("activity-toggle"));
-    await waitFor(() => expect(screen.getByTestId("activity-error")).toHaveAttribute("role", "alert"));
+    await waitFor(() => expect(screen.getByTestId("activity-drawer-error")).toHaveAttribute("role", "alert"));
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     await waitFor(() => expect(screen.getByTestId("activity-drawer")).toHaveTextContent("Listed for ₳35"));
     expect(spy).toHaveBeenCalledTimes(2);

@@ -261,6 +261,9 @@ any other page.
   sets the status. An unknown or malformed id (the API answers 400 for a bad
   one) is Not found with a link to `/collections`; an unreachable API is the
   retryable error state, never Not found.
+- The collection page streams its asset grid behind the header and never waits
+  for activity: the collection Activity drawer reads `GET /activity?policy=` when
+  it first opens, as the global Activity drawer does for `GET /activity`.
 
 ## Navigation and motion
 

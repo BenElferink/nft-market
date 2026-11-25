@@ -12,19 +12,24 @@ type Status = "loading" | "error" | "ready";
 const PAGE_SIZE = DESK_PAGE_SIZE;
 const EMPTY_DESK = { collection: null, listings: [], offers: [], sales: [], latestMintImage: "", hasMore: false } as unknown as Desk;
 
-/** Header renders from the collection doc; the grid and activity each load, fail and retry on their own. */
+/**
+ * Header renders from the collection doc; the grid and activity each load, fail
+ * and retry on their own. The server streams the grid; activity, shown only in
+ * its drawer, is read when the drawer first opens.
+ */
 export function CollectionMarket({
   collection,
   initial,
 }: {
   collection: CollectionRecord;
-  /** Absent while the server read is still streaming; a missing part means it failed. */
+  /** Absent while the server read is still streaming; a missing desk means it failed. */
   initial?: { desk?: Desk; events?: ActivityEvent[] };
 }) {
   const [desk, setDesk] = useState(initial?.desk);
   const [events, setEvents] = useState(initial?.events);
   const [deskPending, setDeskPending] = useState(false);
   const [eventsPending, setEventsPending] = useState(false);
+  const [eventsRequested, setEventsRequested] = useState(false);
   const live = useRef<AbortController | null>(null);
   useEffect(() => () => live.current?.abort(), []);
 
@@ -41,16 +46,20 @@ export function CollectionMarket({
     if (!controller.signal.aborted) setDeskPending(false);
   }, [collection.chain, collection.policyId]);
   const retryEvents = useCallback(async () => {
+    setEventsRequested(true);
     if (collection.chain !== "cardano") { setEvents([]); return; }
     setEventsPending(true);
     try { setEvents(await publicAPI.activity({ query: { policy: collection.policyId } })); }
     catch { /* stays in the error state */ }
     setEventsPending(false);
   }, [collection.chain, collection.policyId]);
+  const openEvents = useCallback(() => {
+    if (!events && !eventsPending) void retryEvents();
+  }, [events, eventsPending, retryEvents]);
 
   const settled = initial !== undefined;
   const deskStatus: Status = desk ? "ready" : !settled || deskPending ? "loading" : "error";
-  const eventsStatus: Status = events ? "ready" : !settled || eventsPending ? "loading" : "error";
+  const eventsStatus: Status = events ? "ready" : !eventsRequested || eventsPending ? "loading" : "error";
   return (
     <CollectionDiscovery
       collection={collection}
@@ -61,6 +70,7 @@ export function CollectionMarket({
       infinite={{ hasMoreAssets: desk?.hasMoreAssets ?? false, hasMoreOffers: desk?.hasMoreOffers ?? false, facets: desk?.facets ?? [] }}
       deskState={deskStatus === "ready" ? undefined : { status: deskStatus, retry: retryDesk }}
       activityState={eventsStatus === "ready" ? undefined : { status: eventsStatus, retry: retryEvents }}
+      onActivityOpen={openEvents}
     />
   );
 }
