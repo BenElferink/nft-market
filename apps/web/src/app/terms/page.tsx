@@ -1,6 +1,5 @@
 import Link from "next/link";
-import { Fill, LegalPage, type LegalSection } from "@/components/legal-page";
-import { LEGAL } from "@/lib/legal";
+import { ContactLink, LegalPage, type LegalSection } from "@/components/legal-page";
 import { pageMetadata } from "@/lib/site";
 
 export async function generateMetadata() {
@@ -11,9 +10,7 @@ export async function generateMetadata() {
   });
 }
 
-const entity = <Fill value={LEGAL.entity} />;
-const email = <Fill value={LEGAL.contactEmail} />;
-const law = <Fill value={LEGAL.governingLaw} />;
+const contact = <ContactLink />;
 
 const sections: readonly LegalSection[] = [
   {
@@ -21,7 +18,7 @@ const sections: readonly LegalSection[] = [
     title: "Agreement",
     body: (
       <p>
-        These terms are between you and {entity} (&quot;Aggro&quot;, &quot;we&quot;), who runs aggro.pro and its API (the &quot;service&quot;). By using the service you agree to them and to our <Link href="/privacy">privacy policy</Link>. If you do not agree, do not use it.
+        These terms are between you and Aggro (&quot;Aggro&quot;, &quot;we&quot;), a decentralized application run by its contributors, and not a registered company. Aggro runs aggro.pro and its API (the &quot;service&quot;). By using the service you agree to them and to our <Link href="/privacy">privacy policy</Link>. If you do not agree, do not use it.
       </p>
     ),
   },
@@ -181,7 +178,8 @@ const sections: readonly LegalSection[] = [
     title: "Governing law and disputes",
     body: (
       <>
-        <p>These terms are governed by the laws of {law}, and its courts have exclusive jurisdiction over any dispute, except where the law of your country gives you rights that cannot be waived.</p>
+        <p>To the maximum extent permitted by the law that applies to you, these terms and any dispute about the service are governed by that law. Aggro names no particular country, court or arbitrator.</p>
+        <p>If you have a complaint, contact us first through {contact} and give us a reasonable chance to resolve it informally before taking any other step. This does not limit rights that the law gives you and that cannot be waived.</p>
         <p>If part of these terms is unenforceable, the rest still applies. These terms and the privacy policy are the whole agreement between you and us about the service.</p>
       </>
     ),
@@ -189,7 +187,7 @@ const sections: readonly LegalSection[] = [
   {
     id: "contact",
     title: "Contact",
-    body: <p>{entity} · {email}</p>,
+    body: <p>Aggro · contact through the project&apos;s official channels linked on this site, for example {contact}. We publish no email address.</p>,
   },
 ];
 
@@ -201,7 +199,7 @@ export default function TermsPage() {
       summary={
         <>
           <p><strong>Aggro never holds your keys or assets.</strong> You sign every transaction, and blockchain transactions cannot be undone.</p>
-          <p><strong>Aggro and its operator are not liable for on-chain security risks or breaches</strong> (smart contracts, wallets, chains, third-party marketplaces), <strong>or for any loss of asset value.</strong> Markets can decline.</p>
+          <p><strong>Aggro, its contributors and operators are not liable for on-chain security risks or breaches</strong> (smart contracts, wallets, chains, third-party marketplaces), <strong>or for any loss of asset value.</strong> Markets can decline.</p>
           <p>The service is provided as is. Nothing here is financial, legal or tax advice, and you are responsible for your keys, fees and taxes.</p>
         </>
       }

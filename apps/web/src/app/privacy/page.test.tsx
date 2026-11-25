@@ -16,10 +16,11 @@ it("renders the policy with a summary, contents and every named provider", () =>
   const text = document.body.textContent ?? "";
   for (const name of ["Vercel", "Render", "Amazon Web Services", "Pinata", "nftcdn", "100 days", "aggro-cart", "aggro-favorites", "aggro_theme"]) expect(text).toContain(name);
 });
-it("marks every fact the operator must supply", () => {
+it("names no company or email and points to the project's X account for contact", () => {
   render(<PrivacyPage />);
-  const marked = [...document.querySelectorAll("[data-placeholder]")].map(el => el.textContent);
-  expect(marked).toEqual(expect.arrayContaining(["[LEGAL ENTITY NAME]", "[CONTACT EMAIL]", "[EFFECTIVE DATE]"]));
+  const text = document.body.textContent ?? "";
+  expect(text).not.toMatch(/\[[A-Z ,]+\]|@[a-z0-9-]+\.[a-z]{2,}/);
+  expect(screen.getAllByRole("link", { name: "Aggro on X (@aggro_pro)" })[0]).toHaveAttribute("href", "https://x.com/aggro_pro");
 });
 it("is indexable with a canonical URL", async () => {
   const metadata = await generateMetadata();

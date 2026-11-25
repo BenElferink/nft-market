@@ -1,5 +1,4 @@
-import { Fill, LegalPage, type LegalSection } from "@/components/legal-page";
-import { LEGAL } from "@/lib/legal";
+import { ContactLink, LegalPage, type LegalSection } from "@/components/legal-page";
 import { pageMetadata } from "@/lib/site";
 
 export async function generateMetadata() {
@@ -10,8 +9,7 @@ export async function generateMetadata() {
   });
 }
 
-const entity = <Fill value={LEGAL.entity} />;
-const email = <Fill value={LEGAL.contactEmail} />;
+const contact = <ContactLink />;
 
 const sections: readonly LegalSection[] = [
   {
@@ -20,9 +18,9 @@ const sections: readonly LegalSection[] = [
     body: (
       <>
         <p>
-          Aggro (aggro.pro) is a non-custodial marketplace and aggregator for Cardano NFTs. It is run by {entity} (&quot;Aggro&quot;, &quot;we&quot;). We decide why and how the data described here is processed, except where a third party below is named as acting for itself.
+          Aggro (aggro.pro) is a non-custodial marketplace and aggregator for Cardano NFTs. It is a decentralized application run by its contributors, not a registered company (&quot;Aggro&quot;, &quot;we&quot;). We decide why and how the data described here is processed, except where a third party below is named as acting for itself.
         </p>
-        <p>Contact: {email}.</p>
+        <p>Contact: through the project&apos;s official channels linked on this site, for example {contact}. We publish no email address.</p>
       </>
     ),
   },
@@ -88,7 +86,7 @@ const sections: readonly LegalSection[] = [
     body: (
       <ul>
         <li>Rate-limit counters: about one hour.</li>
-        <li>Request logs kept by Vercel and Render: for the period set by our plan with each provider. <Fill value="[LOG RETENTION PERIOD, TO CONFIRM]" /></li>
+        <li>Request logs kept by Vercel and Render: only as long as needed for security and operations, within the limits of each provider&apos;s own log retention.</li>
         <li>nftcdn request logs: 100 days, controlled by nftcdn.</li>
         <li>Database backups: kept for a seven-day recovery window, and periodic dumps are kept longer so we can restore the service. Chain data inside them is public already.</li>
         <li>Indexed blockchain data: kept for as long as the service runs.</li>
@@ -120,7 +118,7 @@ const sections: readonly LegalSection[] = [
     body: (
       <>
         <p>
-          Depending on where you live, you may have the right to access, correct, delete, restrict or object to our processing of your personal data, to receive a copy of it, and to complain to your data protection authority. Email {email} and we will reply within a month.
+          Depending on where you live, you may have the right to access, correct, delete, restrict or object to our processing of your personal data, to receive a copy of it, and to complain to your data protection authority. Contact us through {contact} and we will aim to reply within a month.
         </p>
         <p>
           We can only act on data we hold. We cannot remove anything from the Cardano blockchain, and we cannot identify you from a wallet address alone, so we may ask you to prove control of a wallet first.
@@ -139,7 +137,7 @@ const sections: readonly LegalSection[] = [
     body: (
       <>
         <p>We will update this page when what we process changes and change the date at the top. Continued use after a change means you accept it, to the extent the law allows.</p>
-        <p>{entity} · {email}</p>
+        <p>Aggro · {contact}</p>
       </>
     ),
   },

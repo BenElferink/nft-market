@@ -1,13 +1,13 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
-import { LEGAL, LEGAL_LINKS, isPlaceholder } from "@/lib/legal";
+import { LEGAL, LEGAL_LINKS } from "@/lib/legal";
+import { SOCIAL_X } from "@/lib/nav";
 import { PageIntro } from "@/components/page-intro";
 import { PageShell } from "@/components/page-shell";
 
-/** A fact the operator has not supplied yet; impossible to miss in review. */
-export function Fill({ value }: { value: string }) {
-  if (!isPlaceholder(value)) return <>{value}</>;
-  return <mark data-placeholder className="rounded bg-accent/20 px-1 font-medium text-foreground">{value}</mark>;
+/** The one contact channel the project already publishes: its X account. */
+export function ContactLink() {
+  return <a href={SOCIAL_X.href} target="_blank" rel="noopener noreferrer">{SOCIAL_X.label}</a>;
 }
 
 export type LegalSection = { id: string; title: string; body: ReactNode };
@@ -29,7 +29,7 @@ export function LegalPage({
     <PageShell width="reading" data-testid={testId}>
       <PageIntro title={title}>
         <p>
-          Last updated {LEGAL.lastUpdated} · Effective <Fill value={LEGAL.effectiveDate} />
+          Last updated {LEGAL.lastUpdated} · Effective {LEGAL.effectiveDate}
           {other ? <> · See also the <Link className="underline underline-offset-2 hover:text-foreground" href={other.href}>{other.label.toLowerCase()}</Link></> : null}
         </p>
       </PageIntro>

@@ -19,12 +19,13 @@ it("renders the terms with the summary, contents and the privacy link", () => {
 it("states the liability limits and keeps the savings clause", () => {
   render(<TermsPage />);
   const text = document.body.textContent ?? "";
-  for (const phrase of ["smart-contract bugs or exploits", "wallet or key compromise", "chain or network failures", "third-party marketplaces", "loss of value", "non-custodial", "as is", "To the extent permitted by law"]) expect(text).toContain(phrase);
+  for (const phrase of ["smart-contract bugs or exploits", "wallet or key compromise", "chain or network failures", "third-party marketplaces", "loss of value", "non-custodial", "as is", "To the extent permitted by law", "names no particular country"]) expect(text).toContain(phrase);
 });
-it("marks every fact the operator must supply", () => {
+it("names no company or email and points to the project's X account for contact", () => {
   render(<TermsPage />);
-  const marked = [...document.querySelectorAll("[data-placeholder]")].map(el => el.textContent);
-  expect(marked).toEqual(expect.arrayContaining(["[LEGAL ENTITY NAME]", "[CONTACT EMAIL]", "[GOVERNING LAW AND JURISDICTION]", "[EFFECTIVE DATE]"]));
+  const text = document.body.textContent ?? "";
+  expect(text).not.toMatch(/\[[A-Z ,]+\]|@[a-z0-9-]+\.[a-z]{2,}/);
+  expect(screen.getAllByRole("link", { name: "Aggro on X (@aggro_pro)" })[0]).toHaveAttribute("href", "https://x.com/aggro_pro");
 });
 it("is indexable with a canonical URL", async () => {
   const metadata = await generateMetadata();
