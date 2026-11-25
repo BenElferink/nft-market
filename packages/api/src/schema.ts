@@ -1143,7 +1143,7 @@ export interface components {
             catalogRetryableErrors?: number;
             catalogGapParked?: boolean;
             revision?: number;
-            /** @description Media reference of the latest minted NFT; prefer latestMintUnit. It is a content reference, not necessarily a browser-fetchable URL: IPFS media is stored as ipfs://{cid}[/path][?filename=...] (rows written before #251 may still hold a gateway https URL), other values are https URLs or this API's /media/{id}. Render it through this API: /ipfs/asset/{unit}/{variant} when a unit is known, otherwise /ipfs/{cid}[/path]. */
+            /** @description Media reference of the latest minted NFT (the newest NFT with an image; for a policy with no imaged NFT, its newest imaged asset, which has no latestMintUnit); prefer latestMintUnit. It is a content reference, not necessarily a browser-fetchable URL: IPFS media is stored as ipfs://{cid}[/path][?filename=...] (rows written before #251 may still hold a gateway https URL), other values are https URLs or this API's /media/{id}. Render it through this API: /ipfs/asset/{unit}/{variant} when a unit is known, otherwise /ipfs/{cid}[/path]. */
             latestMintImage?: string;
             /** @description Unit of the latest minted NFT with an image, excluding CIP-68 reference tokens. Serve it through /ipfs/asset/{unit}/{variant}. Absent when the collection has no such mint. */
             latestMintUnit?: string;
@@ -1382,7 +1382,7 @@ export interface components {
             listings: components["schemas"]["Listing"][];
             offers: components["schemas"]["Offer"][];
             sales: components["schemas"]["Sale"][];
-            /** @description Media reference of the latest minted NFT; prefer latestMintUnit. It is a content reference, not necessarily a browser-fetchable URL: IPFS media is stored as ipfs://{cid}[/path][?filename=...] (rows written before #251 may still hold a gateway https URL), other values are https URLs or this API's /media/{id}. Render it through this API: /ipfs/asset/{unit}/{variant} when a unit is known, otherwise /ipfs/{cid}[/path]. */
+            /** @description Media reference of the latest minted NFT (the newest NFT with an image; for a policy with no imaged NFT, its newest imaged asset, which has no latestMintUnit); prefer latestMintUnit. It is a content reference, not necessarily a browser-fetchable URL: IPFS media is stored as ipfs://{cid}[/path][?filename=...] (rows written before #251 may still hold a gateway https URL), other values are https URLs or this API's /media/{id}. Render it through this API: /ipfs/asset/{unit}/{variant} when a unit is known, otherwise /ipfs/{cid}[/path]. */
             latestMintImage: string;
             /** @description Unit of the latest minted NFT with an image, excluding CIP-68 reference tokens. Serve it through /ipfs/asset/{unit}/{variant}. Absent when the collection has no such mint. */
             latestMintUnit?: string;
@@ -2731,6 +2731,7 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
+                        /** @description Media reference of the latest mint: the image of the asset named by unit (the newest NFT with an image). For a policy with no imaged NFT it is the newest imaged asset's image and unit is absent. */
                         image: string;
                         /** @description Unit of the latest minted ordinary NFT with an image (the same asset as CollectionRecord.latestMintUnit). Serve it through /ipfs/asset/{unit}/{variant}. Absent when there is no such mint. */
                         unit?: string;

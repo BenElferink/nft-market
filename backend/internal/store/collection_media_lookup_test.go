@@ -13,9 +13,10 @@ import (
 )
 
 // The media refresh before #272: the statement, then a fresh read of the row
-// and one lookup for each of logo and banner.
+// and one lookup for each of logo and banner. Its mint row is the current rule
+// (latestMintCTE); the differential covers only how the lookups are consolidated.
 func refreshMediaWithSeparateLookups(ctx context.Context, tx pgx.Tx, policy string, markIncomplete bool) error {
-	_, err := tx.Exec(ctx, `WITH mint AS(SELECT image,unit,(`+nftSQL+`) AS is_nft FROM assets WHERE `+latestMintRowSQL+` `+latestMintOrderSQL+` LIMIT 1),
+	_, err := tx.Exec(ctx, `WITH `+latestMintCTE+`,
 media AS(
  SELECT CASE WHEN media_owner_set OR logo LIKE '%/media/%' OR banner LIKE '%/media/%' THEN logo ELSE COALESCE((SELECT image FROM mint),logo) END AS logo,
  CASE WHEN media_owner_set OR logo LIKE '%/media/%' OR banner LIKE '%/media/%' THEN banner ELSE COALESCE((SELECT image FROM mint),banner) END AS banner
@@ -181,6 +182,8 @@ func TestCollectionMediaRefreshScansPolicyOncePerAnswer(t *testing.T) {
 			if err != nil || len(results) != 1 {
 				t.Fatal("no plan", err)
 			}
+			// The one scan classifies each row (NFT first, then newest): the unit and
+			// the image of the chosen row come out of it, never from a second lookup.
 			scanning, checked := false, false
 			for _, row := range results[0].Rows {
 				line := string(row[0])
@@ -189,9 +192,6 @@ func TestCollectionMediaRefreshScansPolicyOncePerAnswer(t *testing.T) {
 				}
 				if scanning && strings.HasPrefix(strings.TrimSpace(line), "Output:") {
 					checked = true
-					if strings.Contains(line, "lower(") {
-						t.Fatalf("%s: is_nft is computed for every policy row: %s", test.name, line)
-					}
 				}
 			}
 			if !checked {

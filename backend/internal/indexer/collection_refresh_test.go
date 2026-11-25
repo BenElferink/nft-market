@@ -297,6 +297,8 @@ func TestHistoryCollectionLatestMintUnitMatchesLogoBeforeRefresh(t *testing.T) {
 			blocks := []Block{
 				{Slot: 100, Transactions: []store.Document{metadataTx(p, "01", "1", store.Document{"name": "Series 1", "image": "https://example.com/first"})}},
 				{Slot: 200, Transactions: []store.Document{metadataTx(p, "02", "1", store.Document{"name": "Series 2", "image": "https://example.com/latest"})}},
+				// Newer than every NFT, yet never the art: only an NFT supplies it (#282).
+				{Slot: 250, Transactions: []store.Document{metadataTx(p, "03", "5", store.Document{"name": "Edition", "image": "https://example.com/edition"})}},
 			}
 			if burned {
 				blocks = append(blocks, Block{Slot: 300, Transactions: []store.Document{metadataTx(p, "02", "-1", nil)}})
@@ -305,10 +307,12 @@ func TestHistoryCollectionLatestMintUnitMatchesLogoBeforeRefresh(t *testing.T) {
 			if len(pendingCollectionRefreshes(t, e)) != 1 {
 				t.Fatal("aggregation not deferred")
 			}
+			// The art row by the rule's own words: the newest imaged NFT, else the newest imaged asset.
+			const latest = "chain='cardano' AND policy_id=$1 AND left(lower(asset_name),8)<>'000643b0' AND image<>'' ORDER BY COALESCE(quantity='1' AND left(lower(asset_name),8) NOT IN ('0014df10','001bc280'),false) DESC,created_at_slot DESC NULLS LAST,fetched_at DESC,asset_name DESC LIMIT 1"
 			check := func(stage string) {
 				var logo, banner, image, unit, srcImage, srcUnit string
 				var qty string
-				if err := e.DB.Pool.QueryRow(ctx, `SELECT logo,banner,COALESCE(body->>'latestMintImage','<unset>'),COALESCE(body->>'latestMintUnit',''),(SELECT image FROM assets WHERE `+"chain='cardano' AND policy_id=$1 AND left(lower(asset_name),8)<>'000643b0' AND image<>'' ORDER BY created_at_slot DESC NULLS LAST,fetched_at DESC,asset_name DESC LIMIT 1"+`),(SELECT unit FROM assets WHERE chain='cardano' AND policy_id=$1 AND left(lower(asset_name),8)<>'000643b0' AND image<>'' ORDER BY created_at_slot DESC NULLS LAST,fetched_at DESC,asset_name DESC LIMIT 1),(SELECT quantity FROM assets WHERE chain='cardano' AND policy_id=$1 AND image<>'' ORDER BY created_at_slot DESC NULLS LAST,fetched_at DESC,asset_name DESC LIMIT 1) FROM collections WHERE policy_id=$1`, p).Scan(&logo, &banner, &image, &unit, &srcImage, &srcUnit, &qty); err != nil {
+				if err := e.DB.Pool.QueryRow(ctx, `SELECT logo,banner,COALESCE(body->>'latestMintImage','<unset>'),COALESCE(body->>'latestMintUnit',''),(SELECT image FROM assets WHERE `+latest+`),(SELECT unit FROM assets WHERE `+latest+`),(SELECT quantity FROM assets WHERE `+latest+`) FROM collections WHERE policy_id=$1`, p).Scan(&logo, &banner, &image, &unit, &srcImage, &srcUnit, &qty); err != nil {
 					t.Fatal(stage, err)
 				}
 				if logo != srcImage || banner != srcImage || image != srcImage {

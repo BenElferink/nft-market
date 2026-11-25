@@ -19,21 +19,37 @@ import (
 	"time"
 )
 
-// collectionMediaUnitBatch bounds one periodic media-unit pass.
-const collectionMediaUnitBatch = 50
+// collectionMediaUnitBatch bounds one periodic media-unit pass, and
+// collectionArtBatch one periodic art re-derivation pass.
+const (
+	collectionMediaUnitBatch = 50
+	collectionArtBatch       = 50
+)
 
 func (e *Engine) marketStart(ctx context.Context, j *queue.Job) error {
 	if err := e.DB.RefreshHome(ctx); err != nil {
 		return err
 	}
-	// Resolves collection logo/banner units for collections no catalogue refresh
-	// has touched since archived NFT-429. Bounded and idempotent; never blocks dispatch.
+	e.collectionMediaPasses(ctx)
+	return e.marketDispatch(ctx, j)
+}
+
+// collectionMediaPasses runs the bounded, idempotent periodic collection media
+// passes: first the logo/banner units for collections no catalogue refresh has
+// touched since archived NFT-429, then the re-derivation of art taken from a
+// non-NFT token, which has no unit (#282). Failures are logged and never block
+// dispatch.
+func (e *Engine) collectionMediaPasses(ctx context.Context) {
 	if settled, err := e.DB.BackfillCollectionMediaUnits(ctx, collectionMediaUnitBatch); err != nil {
 		slog.Warn("collection media unit pass failed", "error", err)
 	} else if settled > 0 {
 		slog.Info("collection media unit pass", "settled", settled)
 	}
-	return e.marketDispatch(ctx, j)
+	if settled, err := e.DB.BackfillCollectionArt(ctx, collectionArtBatch); err != nil {
+		slog.Warn("collection art pass failed", "error", err)
+	} else if settled > 0 {
+		slog.Info("collection art pass", "settled", settled)
+	}
 }
 
 // Continuations schedule fairly without recomputing the whole home rollup on

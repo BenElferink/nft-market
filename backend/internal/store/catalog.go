@@ -7,6 +7,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -130,47 +131,55 @@ func (db *DB) AssetPage(ctx context.Context, unit string) (Document, error) {
 	}
 	return Document{"catalog": Document{"listings": listings, "offers": offers, "sales": sales, "collections": collections}, "resolved": resolved}, nil
 }
-func (db *DB) LatestMint(ctx context.Context, policy string) (string, error) {
-	var image string
-	e := db.Pool.QueryRow(ctx, `SELECT body->>'image' FROM assets WHERE chain='cardano' AND policy_id=$1 AND `+nftSQL+` AND COALESCE(body->>'image','')<>'' ORDER BY created_at_slot DESC NULLS LAST,fetched_at DESC,unit DESC LIMIT 1`, policy).Scan(&image)
-	if errors.Is(e, pgx.ErrNoRows) {
-		return "", nil
+
+// latestMintRowSQL and latestMintOrderSQL pick the candidate rows that supply a
+// collection's derived logo, banner and latestMintUnit, newest first. The stored
+// refresh and the desk lookup share them through latestMintCTE so both always
+// name the same asset.
+const latestMintRowSQL = `chain='cardano' AND policy_id=$1 AND left(lower(asset_name),8)<>'000643b0' AND image<>''`
+const latestMintKeysSQL = `created_at_slot DESC NULLS LAST,fetched_at DESC,asset_name DESC`
+const latestMintOrderSQL = `ORDER BY ` + latestMintKeysSQL
+
+// latestMintCTE defines mint(image,unit,is_nft), the one row that supplies a
+// collection's derived art: the newest imaged ordinary NFT or, when the policy
+// has none, the newest imaged asset of any kind (a fungible token, RFT or
+// edition: art without a unit, since only NFTs are served by unit). Art taken
+// from a token while an NFT exists would have no unit (#282). One scan of the
+// policy, ordered NFT first, so the row, its image and its unit are one asset.
+// $1 is the policy.
+const latestMintCTE = `mint AS(SELECT image,unit,is_nft FROM(
+ SELECT image,unit,COALESCE(` + nftSQL + `,false) AS is_nft FROM assets WHERE ` + latestMintRowSQL + `
+ ORDER BY is_nft DESC,` + latestMintKeysSQL + ` LIMIT 1) latest)`
+
+// LatestMint returns the image and unit of the collection's latest mint, read
+// from one row so they always describe the same asset. The unit is "" when that
+// row is not an ordinary NFT (only when the policy has no imaged NFT), so such
+// units never reach the /ipfs/asset route. Both are "" when no asset has an image.
+func (db *DB) LatestMint(ctx context.Context, policy string) (string, string, error) {
+	mint, err := latestMintRow(ctx, db.Pool, policy)
+	if err != nil || !mint.nft {
+		return mint.image, "", err
 	}
-	return image, e
+	return mint.image, mint.unit, nil
 }
 
-// latestMintRowSQL and latestMintOrderSQL pick the row that supplies a
-// collection's derived logo, banner and latestMintUnit. The stored refresh and
-// the desk lookup share them so both always name the same asset.
-const latestMintRowSQL = `chain='cardano' AND policy_id=$1 AND left(lower(asset_name),8)<>'000643b0' AND image<>''`
-const latestMintOrderSQL = `ORDER BY created_at_slot DESC NULLS LAST,fetched_at DESC,asset_name DESC`
-
-// LatestMintUnit returns the unit of the row that supplies the collection's
-// derived art, or "" when that row is not an ordinary NFT (fungible, RFT or
-// edition), so such units never reach the /ipfs/asset route.
-func (db *DB) LatestMintUnit(ctx context.Context, policy string) (string, error) {
-	var unit string
-	var nft bool
-	e := db.Pool.QueryRow(ctx, `SELECT unit,(`+nftSQL+`) FROM assets WHERE `+latestMintRowSQL+` `+latestMintOrderSQL+` LIMIT 1`, policy).Scan(&unit, &nft)
+func latestMintRow(ctx context.Context, q Querier, policy string) (latestMint, error) {
+	var mint latestMint
+	e := q.QueryRow(ctx, `WITH `+latestMintCTE+` SELECT image,unit,is_nft FROM mint`, policy).Scan(&mint.image, &mint.unit, &mint.nft)
 	if errors.Is(e, pgx.ErrNoRows) {
-		return "", nil
+		return latestMint{}, nil
 	}
-	if e != nil || !nft {
-		return "", e
-	}
-	return unit, nil
+	return mint, e
 }
 
 // collectionLatestMint returns the latest mint of a collection without scanning
 // its assets when the stored row already answers it. RefreshLockedCollection and
-// RefreshLockedCollectionMedia store latestMintImage and latestMintUnit with the
-// same row and order as LatestMintUnit, so the stored unit is always the live one.
-// When that row is an ordinary NFT it is also the newest NFT with an image, so the
-// stored image equals LatestMint. When the newest imaged row is not an NFT
-// (editions, fungibles) the stored image can differ from LatestMint, which only
-// considers NFTs: that case, and a row refreshed before the values were stored,
-// keep the scans. A stored empty image means no imaged row exists, so LatestMint
-// is empty too.
+// RefreshLockedCollectionMedia store latestMintImage and latestMintUnit from the
+// same row (latestMintCTE) that LatestMint reads, so a stored unit is the live
+// one and its image the same asset's. A stored empty image means no imaged row
+// exists. Anything else without a stored unit (a policy with no imaged NFT, or a
+// row derived before the newest-NFT rule, #282) keeps the one-row scan, which
+// answers image and unit together.
 func (db *DB) collectionLatestMint(ctx context.Context, policy string, collection Document) (string, string, error) {
 	if collection != nil {
 		if image, ok := collection["latestMintImage"].(string); ok {
@@ -179,12 +188,7 @@ func (db *DB) collectionLatestMint(ctx context.Context, policy string, collectio
 			}
 		}
 	}
-	image, err := db.LatestMint(ctx, policy)
-	if err != nil {
-		return "", "", err
-	}
-	unit, err := db.LatestMintUnit(ctx, policy)
-	return image, unit, err
+	return db.LatestMint(ctx, policy)
 }
 
 // StoredLatestMint is collectionLatestMint for callers that have not loaded
@@ -364,6 +368,82 @@ func (db *DB) BackfillCollectionMediaUnits(ctx context.Context, limit int) (int,
 		return nil
 	})
 	return settled, err
+}
+
+// collectionArtRule versions the rule that derives a collection's art. Rule 2
+// (#282) takes it from the newest imaged NFT, so art, latestMintUnit, logoUnit
+// and bannerUnit name one asset. Rows last derived under rule 1, the newest
+// imaged asset of any kind, can show a token's image with no unit.
+const collectionArtRule = 2
+
+// collectionArtPendingSQL selects collections whose stored art may predate rule
+// 2: art derived from assets (no owner-set or /media/ art) that has an imaged
+// latest mint but names no NFT unit, and that no pass has settled. A row rule 1
+// derived from an NFT already carries latestMintUnit and is the same row under
+// rule 2, so it is not selected. $2 is the rule as text.
+const collectionArtPendingSQL = `chain='cardano' AND jsonb_typeof(body)='object'
+ AND NOT COALESCE(media_owner_set,false) AND COALESCE(logo,'') NOT LIKE '%/media/%' AND COALESCE(banner,'') NOT LIKE '%/media/%'
+ AND NOT (body ? 'latestMintUnit') AND COALESCE(body->>'latestMintImage',' ')<>''
+ AND body->>'mediaArtRule' IS DISTINCT FROM $2`
+
+// BackfillCollectionArt re-derives, under the current rule, at most limit
+// collections matching collectionArtPendingSQL, and returns how many it settled.
+// Owner-locked art is never touched. Each settled row is marked with
+// mediaArtRule, so a policy with no imaged NFT (art without a unit by design) is
+// visited once and every pass shrinks the backlog. It is the in-process
+// counterpart of an owner-run backfill for collections no catalogue refresh has
+// reached since the rule changed; it never needs the owner credential. Each
+// collection has its own short transaction, so a row lock is held for one
+// policy's refresh only and a concurrent writer or history commit waits for that.
+func (db *DB) BackfillCollectionArt(ctx context.Context, limit int) (int, error) {
+	rule := strconv.Itoa(collectionArtRule)
+	rows, err := db.Pool.Query(ctx, `SELECT policy_id FROM collections WHERE `+collectionArtPendingSQL+` ORDER BY policy_id LIMIT $1`, limit, rule)
+	if err != nil {
+		return 0, err
+	}
+	var policies []string
+	for rows.Next() {
+		var p string
+		if err = rows.Scan(&p); err != nil {
+			rows.Close()
+			return 0, err
+		}
+		policies = append(policies, p)
+	}
+	rows.Close()
+	if err = rows.Err(); err != nil {
+		return 0, err
+	}
+	settled := 0
+	for _, p := range policies {
+		done := false
+		err = db.WithTx(ctx, func(tx pgx.Tx) error {
+			// Lock and re-check: another writer may have refreshed or locked the row
+			// since the listing, and a locked row is skipped, never waited for.
+			var locked string
+			e := tx.QueryRow(ctx, `SELECT policy_id FROM collections WHERE policy_id=$1 AND `+collectionArtPendingSQL+` FOR UPDATE SKIP LOCKED`, p, rule).Scan(&locked)
+			if errors.Is(e, pgx.ErrNoRows) {
+				return nil
+			}
+			if e != nil {
+				return e
+			}
+			// markIncomplete=false leaves assets_complete as it was.
+			if e = RefreshLockedCollectionMedia(ctx, tx, p, false); e != nil {
+				return e
+			}
+			_, e = tx.Exec(ctx, `UPDATE collections SET body=body||jsonb_build_object('mediaArtRule',$2::int) WHERE chain='cardano' AND policy_id=$1`, p, collectionArtRule)
+			done = e == nil
+			return e
+		})
+		if err != nil {
+			return settled, err
+		}
+		if done {
+			settled++
+		}
+	}
+	return settled, nil
 }
 func (db *DB) Desk(ctx context.Context, policy string, limit, offset int) (Document, error) {
 	collection, e := db.Collection(ctx, policy)
@@ -634,7 +714,7 @@ func RefreshLockedCollectionWithoutFacets(ctx context.Context, tx pgx.Tx, policy
     ),book AS(SELECT min(price_num)::text AS floor FROM listings WHERE chain='cardano' AND collection_policy_id=$1 AND price_num>0 AND NOT (body ? 'nativePrice') AND NOT (body ? 'priceAssets') AND ((NOT(body ? 'marketOrder') AND COALESCE(body->>'priceScope','')<>'order') OR market_order_scalar_nft_price(body)) AND COALESCE(body->>'recoveryOnly','false')<>'true'),
     bids AS(SELECT max(amount_lovelace::numeric)::text AS best FROM offers WHERE chain='cardano' AND policy_id=$1 AND NOT (body ? 'amountAssets') AND ((NOT(body ? 'marketOrder') AND COALESCE(body->>'priceScope','')<>'order') OR market_order_scalar_nft_price(body)) AND COALESCE(body->>'recoveryOnly','false')<>'true'),
     volume AS(SELECT COALESCE((SELECT volume_lovelace::text FROM market_volume_totals WHERE chain='cardano' AND policy_id=$1),'0') AS total),
-    mint AS(SELECT image,unit,(`+nftSQL+`) AS is_nft FROM assets WHERE `+latestMintRowSQL+` `+latestMintOrderSQL+` LIMIT 1),
+    `+latestMintCTE+`,
     derived AS(SELECT
       CASE WHEN stats.first_slot IS NULL THEN NULL ELSE to_char(to_timestamp(CASE WHEN stats.first_slot<4492800 THEN 1506203091+stats.first_slot*20 ELSE 1596059091+stats.first_slot-4492800 END) AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') END AS first_mint_at,
       CASE WHEN stats.last_slot IS NULL THEN NULL ELSE to_char(to_timestamp(CASE WHEN stats.last_slot<4492800 THEN 1506203091+stats.last_slot*20 ELSE 1596059091+stats.last_slot-4492800 END) AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') END AS last_mint_at,
@@ -668,9 +748,7 @@ func RefreshLockedCollectionWithoutFacets(ctx context.Context, tx pgx.Tx, policy
 func RefreshLockedCollectionMedia(ctx context.Context, tx pgx.Tx, policy string, markIncomplete bool) error {
 	var logo, banner string
 	var mint latestMint
-	// is_nft is computed above the LIMIT, once, rather than for every policy row.
-	err := tx.QueryRow(ctx, `WITH mint AS(SELECT image,unit,(`+nftSQL+`) AS is_nft FROM(
- SELECT image,unit,quantity,asset_name FROM assets WHERE `+latestMintRowSQL+` `+latestMintOrderSQL+` LIMIT 1) latest),
+	err := tx.QueryRow(ctx, `WITH `+latestMintCTE+`,
 media AS(
  SELECT CASE WHEN media_owner_set OR logo LIKE '%/media/%' OR banner LIKE '%/media/%' THEN logo ELSE COALESCE((SELECT image FROM mint),logo) END AS logo,
  CASE WHEN media_owner_set OR logo LIKE '%/media/%' OR banner LIKE '%/media/%' THEN banner ELSE COALESCE((SELECT image FROM mint),banner) END AS banner
