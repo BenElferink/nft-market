@@ -3,6 +3,7 @@ package indexer
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -55,6 +56,48 @@ func TestWorkerArchiveSQLFailureStopsWithSafeError(t *testing.T) {
 	e := &Engine{ArchiveMaintenance: func(context.Context) error { return &pgconn.PgError{Code: "42501", Message: "private-secret"} }}
 	err := maintainWorkerArchive(context.Background(), e, &WorkerStatus{archiveEnabled: true})
 	if err == nil || strings.Contains(err.Error(), "private-secret") || !strings.Contains(err.Error(), "SQL persistence") {
+		t.Fatal(err)
+	}
+}
+
+func TestWorkerArchiveRetryableSQLStates(t *testing.T) {
+	for code, want := range map[string]bool{"40P01": true, "40001": true, "55P03": true, "57014": false, "42501": false, "23505": false} {
+		if retryableArchiveSQL(code) != want {
+			t.Fatal(code, want)
+		}
+	}
+}
+
+func TestWorkerArchiveDeadlockVictimRetriesWithoutStopping(t *testing.T) {
+	e := integrationEngine(t)
+	e.ProcessID = "archive-deadlock-fixture"
+	state := &WorkerStatus{archiveEnabled: true}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	var calls atomic.Int32
+	e.ArchiveMaintenance = func(context.Context) error {
+		if calls.Add(1) == 1 {
+			return fmt.Errorf("archive selection: %w", &pgconn.PgError{Code: "40P01", Message: "deadlock detected"})
+		}
+		return nil
+	}
+	done := make(chan error, 1)
+	go func() { done <- maintainWorkerArchive(ctx, e, state) }()
+	for !state.archiveHealthy.Load() {
+		select {
+		case err := <-done:
+			t.Fatal("deadlock victim stopped archive maintenance", err)
+		default:
+		}
+		if !pause(ctx, 10*time.Millisecond) {
+			t.Fatal("archive did not retry the deadlock victim")
+		}
+	}
+	if m := state.archiveMetrics(); calls.Load() != 2 || m.Failures != 1 {
+		t.Fatalf("deadlock retry not recorded: calls=%d %+v", calls.Load(), m)
+	}
+	cancel()
+	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
 }

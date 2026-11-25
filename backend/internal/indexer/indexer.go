@@ -840,6 +840,11 @@ func (e *Engine) discover(ctx context.Context, j *queue.Job) (resultErr error) {
 		if current != databaseHeight && (e.historyEnabled() || len(blocks) > 0) {
 			return errors.New("chain checkpoint changed during pull")
 		}
+		if e.historyEnabled() {
+			if err := lockHistoryDatums(ctx, tx, plans); err != nil {
+				return err
+			}
+		}
 		var historyPolicies map[string]*policyMediaState
 		if e.historyEnabled() && len(blocks) > 1 {
 			historyPolicies = map[string]*policyMediaState{}

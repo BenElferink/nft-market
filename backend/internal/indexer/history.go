@@ -253,6 +253,26 @@ func (e *Engine) historyPoint(ctx context.Context) (provider.Point, error) {
 	return p, nil
 }
 
+// historyDatumInsertSQL keeps only preimages referenced by retained outputs.
+// ON CONFLICT DO UPDATE locks an existing row even when its WHERE is false.
+const historyDatumInsertSQL = `INSERT INTO chain_history_datums(hash,cbor) SELECT $1,$2 WHERE EXISTS(SELECT FROM chain_history_outputs WHERE body->>'datum_hash'=$1) ON CONFLICT(hash) DO UPDATE SET cbor=EXCLUDED.cbor WHERE chain_history_datums.cbor IS NULL RETURNING hash`
+
+// lockHistoryDatums takes, in hash order, every existing datum row the pull's
+// commit may write, before any block is reduced. The blocks reveal datums in
+// ledger order, so writing them one by one would otherwise lock rows in an
+// order the archive's datum selection does not share (NFT-461).
+func lockHistoryDatums(ctx context.Context, tx pgx.Tx, plans []decodedHistoryBlock) error {
+	hashes := []string{}
+	for _, plan := range plans {
+		for _, t := range plan.transactions {
+			for hash := range t.Datums {
+				hashes = append(hashes, hash)
+			}
+		}
+	}
+	return store.LockDatumRows(ctx, tx, hashes)
+}
+
 // Called inside the same lease-fenced commit as the independent history cursor.
 // No output, mint, datum or queue item survives a crash without its chain point.
 // reduceHistoryBlock applies an already decoded ordered block. Only retained
@@ -384,7 +404,8 @@ func (e *Engine) reduceHistoryBlock(ctx context.Context, tx pgx.Tx, plan decoded
 				return err
 			}
 			var inserted string
-			err = tx.QueryRow(ctx, `INSERT INTO chain_history_datums(hash,cbor) SELECT $1,$2 WHERE EXISTS(SELECT FROM chain_history_outputs WHERE body->>'datum_hash'=$1) ON CONFLICT(hash) DO UPDATE SET cbor=EXCLUDED.cbor WHERE chain_history_datums.cbor IS NULL RETURNING hash`, hash, datum).Scan(&inserted)
+			// lockHistoryDatums already holds every existing row this can lock.
+			err = tx.QueryRow(ctx, historyDatumInsertSQL, hash, datum).Scan(&inserted)
 			if errors.Is(err, pgx.ErrNoRows) {
 				continue
 			}
