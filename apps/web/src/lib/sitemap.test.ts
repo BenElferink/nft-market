@@ -32,14 +32,18 @@ it("renders every page entry beyond the old 500 cap, preserving unique canonical
   expect(urls[501]).toBe(`https://aggro.pro/asset/cardano/${policy}01f4`);
   expect(publicAPI.sitemapPage).toHaveBeenCalledWith(expect.objectContaining({ query: { after: "", through: `asset:${policy}ffff` } }));
 });
-it("never publishes a successful empty index or partial page on backend failure", async () => {
+it("keeps the static page in the index when the ranges lookup fails", async () => {
   vi.mocked(publicAPI.sitemapRanges).mockRejectedValue(new Error("outage"));
+  const response = await sitemapIndex();
+  expect(response.status).toBe(200);
+  expect(locations(await response.text())).toEqual(["https://aggro.pro/sitemap-page.xml?static=1"]);
+});
+it("never publishes a partial page on backend failure", async () => {
   vi.mocked(publicAPI.sitemapPage).mockRejectedValue(new Error("outage"));
-  for (const response of [await sitemapIndex(), await sitemapPage(new Request("https://aggro.pro/sitemap-page.xml?through=x"))]) {
-    expect(response.status).toBe(503);
-    expect(response.headers.get("Cache-Control")).toBe("no-store");
-    expect(response.headers.get("Retry-After")).toBe("60");
-  }
+  const response = await sitemapPage(new Request("https://aggro.pro/sitemap-page.xml?through=x"));
+  expect(response.status).toBe(503);
+  expect(response.headers.get("Cache-Control")).toBe("no-store");
+  expect(response.headers.get("Retry-After")).toBe("60");
 });
 it("rejects malformed backend keys and serves static paths without a backend read", async () => {
   vi.mocked(publicAPI.sitemapPage).mockResolvedValue({ entries: [{ key: "asset:<script>" }] });
