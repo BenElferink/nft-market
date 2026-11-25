@@ -168,6 +168,21 @@ func (a *EvidenceArchive) EnqueueHistoricalDatums(ctx context.Context, after str
 		return after, 0, err
 	}
 	err = a.DB.WithTx(ctx, func(tx pgx.Tx) error {
+		// Take every selected datum row first, in hash order, before any archive
+		// row: discovery's commit does the same, so neither can hold one datum
+		// row while waiting for another that the other holds. Discovery keeps its
+		// rows for its whole commit, so bound the wait below the operation
+		// timeout; the worker retries a lock_not_available batch.
+		if _, e := tx.Exec(ctx, `SET LOCAL lock_timeout='5s'`); e != nil {
+			return e
+		}
+		hashes := make([]string, len(selected))
+		for i, r := range selected {
+			hashes[i] = r.hash
+		}
+		if e := LockDatumRows(ctx, tx, hashes); e != nil {
+			return e
+		}
 		for _, r := range selected {
 			raw, e := hex.DecodeString(r.cbor)
 			if e != nil || len(raw) == 0 {

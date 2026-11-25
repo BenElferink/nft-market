@@ -45,6 +45,17 @@ record on each call, and merging the filters into the lookup can do the same
 under stale or missing statistics
 (`TestArchiveDependenciesReadOnlyTheirTransaction`).
 
+Discovery and the archive's datum selection each write several
+`chain_history_datums` rows in one transaction. Both take the eviction guard
+(`FOR SHARE`) and then every existing datum row they may write, in ascending hash
+order, before any other datum or archive row (`store.LockDatumRows`). Discovery
+does this once per pull, before the first block, for every datum hash the pull
+reveals; it then holds those rows until the commit. The selection bounds its wait
+with a 5-second `lock_timeout`. Without one shared order the two deadlocked:
+discovery revealed datums in ledger order while selection bound them in hash
+order (NFT-461,
+`TestHistoryCommitAndArchiveDatumSelectionShareDatumRowOrder`).
+
 A worker claims at most 64 records and at most 16 MiB of original bytes. It
 individually gzip-compresses records, deterministically names the pack using both
 bytes and metadata, and conditionally creates it. Each record is at most
@@ -62,7 +73,10 @@ commit. A replaced/expired token cannot finalize a batch. Recovery claims are
 filtered by the configured network as well as fresh claims.
 
 Failures retain hot originals and pending outbox state, with a fixed failure
-code; they never manufacture a verified locator. Worker diagnostics expose counts
+code; they never manufacture a verified locator. The broker's maintenance loop
+retries object failures and SQL victims of a deadlock (`40P01`), serialization
+failure (`40001`) or lock wait (`55P03`) with backoff; any other SQL error
+stops the broker. Worker diagnostics expose counts
 and byte totals rather than credentials or object URLs. Archive maintenance is
 bounded background work, independent of browser traffic and source ingestion.
 
