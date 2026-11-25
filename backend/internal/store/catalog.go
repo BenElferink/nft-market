@@ -209,6 +209,40 @@ func setLatestMint(collection Document, image, unit string) {
 
 const pinataIPFSPrefix = "https://gateway.pinata.cloud/ipfs/"
 
+// swapGatewayMedia is the last-line guard on the assets write: image and
+// files[].src never reach the catalogue in the Pinata gateway form (#289). It is
+// the same literal prefix swap as the #252 backfill; writers normalize first.
+func swapGatewayMedia(d Document) {
+	swap := func(v any) any {
+		if s, ok := v.(string); ok {
+			if rest, ok := strings.CutPrefix(s, pinataIPFSPrefix); ok && rest != "" {
+				return "ipfs://" + rest
+			}
+		}
+		return v
+	}
+	if v, ok := d["image"]; ok {
+		d["image"] = swap(v)
+	}
+	each := func(row any) {
+		if m, ok := row.(map[string]any); ok {
+			if v, ok := m["src"]; ok {
+				m["src"] = swap(v)
+			}
+		}
+	}
+	switch files := d["files"].(type) {
+	case []any:
+		for _, r := range files {
+			each(r)
+		}
+	case []Document:
+		for _, r := range files {
+			each(r)
+		}
+	}
+}
+
 // ipfsMediaForms returns the stored forms of an IPFS media value: itself and
 // its literal prefix-swapped twin (the pre-#252 gateway URL and ipfs://).
 // It returns nil for anything else (/media/, other https, empty), which gets
@@ -519,6 +553,7 @@ func UpsertAsset(ctx context.Context, q Querier, d Document) error {
 // UpsertAssetInserted is UpsertAsset that also reports whether a new assets row
 // was inserted, as opposed to an existing row being updated or deleted.
 func UpsertAssetInserted(ctx context.Context, q Querier, d Document) (bool, error) {
+	swapGatewayMedia(d)
 	u := String(d, "unit")
 	if len(u) < 56 {
 		return false, errors.New("invalid asset")

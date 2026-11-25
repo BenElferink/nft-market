@@ -768,6 +768,7 @@ func (e *Engine) historyAssetDocument(ctx context.Context, q store.Querier, unit
 	if metadata["image"] == nil {
 		metadata["image"] = ""
 	}
+	canonicalizeAssetMedia(metadata)
 	return metadata, nil
 }
 

@@ -21,7 +21,7 @@ func TestAssetFilesGateReturnsFilesAndRawMetadataFiles(t *testing.T) {
 		return p + name
 	}
 	both := put("01", Document{
-		"files":    []any{map[string]any{"src": "https://gateway.pinata.cloud/ipfs/QmA/a.png"}, map[string]any{"src": "https://gateway.pinata.cloud/ipfs/QmB/index.html", "mime": "text/html"}},
+		"files":    []any{map[string]any{"src": "ipfs://QmA/a.png"}, map[string]any{"src": "ipfs://QmB/index.html", "mime": "text/html"}},
 		"metadata": map[string]any{"image": "ipfs://QmA/a.png", "files": []any{map[string]any{"src": "ipfs://QmB/index.html", "mediaType": "text/html"}}},
 	})
 	bare := put("02", Document{})
@@ -35,7 +35,7 @@ func TestAssetFilesGateReturnsFilesAndRawMetadataFiles(t *testing.T) {
 	var meta struct {
 		Files []map[string]any `json:"files"`
 	}
-	if json.Unmarshal(got.Files, &files) != nil || len(files) != 2 || files[1]["src"] != "https://gateway.pinata.cloud/ipfs/QmB/index.html" {
+	if json.Unmarshal(got.Files, &files) != nil || len(files) != 2 || files[1]["src"] != "ipfs://QmB/index.html" {
 		t.Errorf("files %s", got.Files)
 	}
 	if json.Unmarshal(got.Metadata, &meta) != nil || len(meta.Files) != 1 || meta.Files[0]["src"] != "ipfs://QmB/index.html" {

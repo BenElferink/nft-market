@@ -28,6 +28,17 @@ the #252 conversion is the literal prefix swap `https://gateway.pinata.cloud/ipf
 to `ipfs://`: the exact, lossless inverse for indexer-written rows. It must not use
 `CanonicalMediaRef` or `MediaURL`, which re-parse and may re-escape the path.
 
+History reprojection re-derives `assets.image` and `body` from
+`chain_history_assets.metadata`, which can still hold the gateway form an indexer
+wrote before #251. `historyAssetDocument` therefore canonicalizes `image` and every
+`files[].src` with `CanonicalMediaRef` on the way out (the raw `metadata` subtree is
+left as stored), and `store.UpsertAssetInserted` applies the same literal prefix
+swap as a last-line guard, so no writer can put the gateway form back after the
+#252 backfill (#289). Collection logo, banner and `latestMintImage` are derived from
+`assets.image`, so they follow. Regression tests reproject `ipfs://`,
+`ipfs://ipfs/`, raw-CID and legacy gateway-form history and assert the stored
+`image`/`body` hold no gateway URL.
+
 Both forms must work everywhere, so stored values are compared by a decoded key,
 not by string or by re-normalizing with `MediaURL`: the CID, the percent-decoded path
 (tolerant: an invalid escape keeps its raw text) and the raw query, compared as bytes
