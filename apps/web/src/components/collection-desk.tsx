@@ -261,7 +261,7 @@ export function CollectionDesk({
               </div>
             </div>
           </div>
-          <div className="absolute right-4 top-4 flex items-center gap-2">
+          <div className="absolute right-4 top-4 z-10 flex items-center gap-2">
             {collection.socials.twitter && !isDefaultCollectionTwitter(collection.socials.twitter) ? (
               <a
                 className="btn-ghost p-2"

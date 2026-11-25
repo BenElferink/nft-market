@@ -589,6 +589,9 @@ test("collection settings and sync are offered to the owner wallet and open in a
   const trigger = page.getByTestId("collection-settings-open");
   await expect(trigger).toBeVisible();
   await expect(page.getByTestId("collection-sync")).toBeVisible();
+  const resync = (await page.getByRole("button", { name: "Re-sync collection", exact: true }).boundingBox())!;
+  expect(resync.height).toBe(32);
+  expect(resync.width).toBeGreaterThanOrEqual(32);
   await trigger.click();
   await expect(page.getByTestId("collection-settings-drawer")).toBeVisible();
   await expect(page.getByTestId("collection-settings")).toBeVisible();
