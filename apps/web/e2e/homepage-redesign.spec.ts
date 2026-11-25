@@ -12,16 +12,6 @@ async function open(page: Page) {
 async function noOverflow(page: Page) {
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
 }
-async function manualPaging(page: Page) {
-  await page.addInitScript(() => {
-    class PassiveObserver {
-      observe() {} unobserve() {} disconnect() {} takeRecords() { return []; }
-      readonly root = null; readonly rootMargin = "0px"; readonly thresholds = [0];
-    }
-    window.IntersectionObserver = PassiveObserver;
-  });
-}
-
 test.beforeEach(async ({ request }) => {
   await request.post(`${apiURL}/__fixture/failures`, { data: { paths: [] } });
   await request.post(`${apiURL}/__fixture/activity`, { data: { mode: "history" } });
@@ -31,34 +21,47 @@ test.afterEach(async ({ request }) => {
   await request.post(`${apiURL}/__fixture/activity`, { data: { mode: "captured" } });
 });
 
-test("all event cards remain historical and manual pagination reaches beyond 200", async ({ page }) => {
-  await manualPaging(page);
+const feedTotal = (page: Page) => page.getByTestId("activity-feed").getAttribute("data-total").then(Number);
+const toBottom = (page: Page) => page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+/** Scrolls the page until the feed holds at least `count` rows, using the checkpoint button when it appears. */
+async function loadTo(page: Page, count: number) {
+  await expect(async () => {
+    await toBottom(page);
+    const more = page.getByTestId("activity-load-more");
+    if (await more.isVisible()) await more.click();
+    expect(await feedTotal(page)).toBeGreaterThanOrEqual(count);
+  }).toPass({ timeout: 60_000, intervals: [250] });
+}
+
+test("all event cards remain historical and pagination reaches beyond 200", async ({ page }) => {
+  const ids: string[] = [];
+  await page.route("**/activity/page?*", async route => {
+    const response = await route.fetch();
+    const body = await response.json();
+    for (const item of body.items) ids.push(item.id);
+    await route.fulfill({ response, json: body });
+  });
   await open(page);
   const host = page.getByTestId("home-activity-grid");
   const cards = host.getByTestId("activity-card");
-  await expect(cards).toHaveCount(36);
+  await expect.poll(() => feedTotal(page)).toBe(48);
   for (const label of ["Listed", "Sold", "Price updated", "Unlisted", "Offer placed", "Offer accepted", "Offer rejected", "Offer cancelled"]) {
-    await expect(host.getByTestId("activity-card-kind").filter({ hasText: new RegExp(`^${label}$`) }).first()).toBeVisible();
+    await expect(host.getByTestId("activity-card-kind").filter({ hasText: new RegExp(`^${label}$`) }).first()).toBeAttached();
   }
   await expect(cards.nth(2)).toContainText("123.456789");
   await expect(cards.nth(2)).toContainText("234.567891");
   await expect(cards.nth(4)).toHaveAttribute("href", collectionPath(POLICY_HERO));
-  await expect(cards.nth(7).locator("img")).toBeVisible();
+  await expect(cards.nth(7).locator("img")).toBeAttached();
   await expect(host.getByRole("button", { name: /^buy$|add to cart/i })).toHaveCount(0);
-  for (const count of [72, 108, 144, 180, 216, 245]) {
-    await host.getByTestId("activity-load-more").click();
-    await expect(cards).toHaveCount(count);
-  }
+  await loadTo(page, 245);
+  await toBottom(page);
   await expect(host).toContainText("You’ve reached the end of recorded activity.");
-  const ids = await cards.evaluateAll(elements => elements.map(element => element.getAttribute("data-event-id")));
   // Names are unique even where timestamps tie, so continuation must neither skip nor repeat.
-  await expect(cards.filter({ hasText: "History asset 243" })).toHaveCount(1);
-  expect(ids.every(Boolean)).toBe(true);
-  expect(new Set(ids).size).toBe(245);
+  await expect.poll(() => new Set(ids).size).toBe(245);
+  expect(ids).toHaveLength(245);
 });
 
 test("initial and append errors offer keyboard retry without losing loaded history", async ({ page }) => {
-  await manualPaging(page);
   let initialFailure = true;
   let appendFailure = true;
   await page.route("**/activity/page?*", async route => {
@@ -73,41 +76,49 @@ test("initial and append errors offer keyboard retry without losing loaded histo
   initialFailure = false;
   await host.getByRole("button", { name: "Retry", exact: true }).focus();
   await page.keyboard.press("Enter");
-  await expect(host.getByTestId("activity-card")).toHaveCount(36);
-  await host.getByTestId("activity-load-more").click();
+  await expect.poll(() => feedTotal(page)).toBe(48);
+  await toBottom(page);
   await expect(host.getByRole("alert")).toContainText("More activity could not be loaded");
-  await expect(host.getByTestId("activity-card")).toHaveCount(36);
+  expect(await feedTotal(page)).toBe(48);
   appendFailure = false;
   await host.getByRole("button", { name: "Retry", exact: true }).click();
-  await expect(host.getByTestId("activity-card")).toHaveCount(72);
+  await expect.poll(() => feedTotal(page)).toBe(96);
 });
 
 test("venue and shared chain changes reset activity while timeframe only changes rankings", async ({ page }) => {
-  await manualPaging(page);
   await open(page);
   const host = page.getByTestId("home-activity-grid");
-  await expect(host.getByTestId("activity-card")).toHaveCount(36);
-  await host.getByTestId("activity-load-more").click();
-  await expect(host.getByTestId("activity-card")).toHaveCount(72);
+  await expect.poll(() => feedTotal(page)).toBe(48);
+  await loadTo(page, 96);
   await page.getByTestId("home-ranking-timeframe").getByRole("radio", { name: "7d" }).click();
   await expect(page.getByTestId("top-sold")).toContainText("last 7 days");
   await expect(page.getByTestId("collection-discovery")).toContainText("last 7 days");
-  await expect(host.getByTestId("activity-card")).toHaveCount(72);
+  expect(await feedTotal(page)).toBeGreaterThanOrEqual(96);
   await host.getByTestId("activity-venue").click();
   await page.getByRole("option", { name: "JPG Store", exact: true }).click();
-  await expect(host.getByTestId("activity-card")).toHaveCount(36);
+  await expect.poll(() => feedTotal(page)).toBe(48);
+  await expect(page).toHaveURL(/[?&]venue=jpg/);
   await expect(host.getByTestId("venue-badge").filter({ hasNotText: "JPG Store" })).toHaveCount(0);
   await page.getByTestId("home-chain-filter-cardano").click();
-  await expect(host.getByTestId("activity-card")).toHaveCount(36);
+  await expect(page).toHaveURL(/chain=cardano/);
+  await expect.poll(() => feedTotal(page)).toBe(48);
   await expect(host.getByTestId("activity-card").first()).toContainText("History asset 1");
+});
+
+test("filters in the URL are applied on load", async ({ page }) => {
+  await page.goto("/?chain=cardano&venue=aggro", { waitUntil: "domcontentloaded" });
+  await expect(page.locator("header")).toHaveAttribute("data-ready", "true", { timeout: 60_000 });
+  const host = page.getByTestId("home-activity-grid");
+  await expect(host.getByTestId("activity-card").first()).toBeVisible();
+  await expect(host.getByTestId("venue-badge").filter({ hasNotText: "Aggro" })).toHaveCount(0);
+  await expect(page.getByTestId("home-chain-filter-cardano")).toBeChecked();
 });
 
 test("automatic page loading follows normal page scroll", async ({ page }) => {
   await open(page);
-  const host = page.getByTestId("home-activity-grid");
-  await expect(host.getByTestId("activity-card")).toHaveCount(36);
-  await host.getByTestId("activity-load-more").scrollIntoViewIfNeeded();
-  await expect.poll(() => host.getByTestId("activity-card").count()).toBeGreaterThan(36);
+  await expect.poll(() => feedTotal(page)).toBe(48);
+  await toBottom(page);
+  await expect.poll(() => feedTotal(page)).toBeGreaterThan(48);
 });
 
 test("loading activity exposes skeletons until the initial page arrives", async ({ page }) => {
@@ -119,7 +130,7 @@ test("loading activity exposes skeletons until the initial page arrives", async 
   await expect(host.getByRole("status", { name: "Loading activity", exact: true })).toBeVisible();
   await expect(host.getByTestId("activity-card")).toHaveCount(0);
   release();
-  await expect(host.getByTestId("activity-card")).toHaveCount(36);
+  await expect.poll(() => feedTotal(page)).toBe(48);
 });
 
 test("empty activity does not imply an API outage", async ({ page, request }) => {
@@ -151,7 +162,8 @@ for (const [width, columns] of [[320, 2], [639, 2], [640, 3], [1023, 3], [1024, 
       element.nextElementSibling?.getAttribute("data-testid"),
     )).toBe("home-activity-grid");
     const cards = host.getByTestId("activity-card");
-    await expect(cards).toHaveCount(36);
+    await expect.poll(() => feedTotal(page)).toBe(48);
+    await expect(cards.first()).toBeVisible();
     const boxes = await cards.evaluateAll(elements => elements.slice(0, 4).map(element => ({ top: element.getBoundingClientRect().top, left: element.getBoundingClientRect().left })));
     expect(boxes.filter(box => Math.abs(box.top - boxes[0].top) < 2)).toHaveLength(columns);
     await noOverflow(page);

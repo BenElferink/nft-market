@@ -6,7 +6,7 @@ import { HomeMarket } from "./home-market";
 import { useHomeFeedFilters } from "./home-feed-filters";
 import type { RankedCollection } from "@/lib/catalog-types";
 
-afterEach(cleanup);
+afterEach(() => { cleanup(); window.history.replaceState(null, "", "/"); });
 const collection = (title: string, policyId: string): CollectionRecord => ({ title, policyId, chain: "cardano", description: "", logo: "", banner: "", socials: {}, ownerAddress: "addr", floorLovelace: "42000000" });
 const alpha = collection("Alpha", "aa"), beta = collection("Beta", "bb");
 const row = (value: CollectionRecord, volumeLovelace: string): RankedCollection => ({ collection: value, volumeLovelace, salesCount: 2 });

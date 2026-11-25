@@ -357,7 +357,7 @@ test("card catalogs share a taller responsive viewport, including both wallet vi
 test("homepage activity uses normal page scrolling at short and tall sizes", async ({ page }) => {
   await openDesign(page, "/");
   const host = page.getByTestId("home-activity-grid");
-  const grid = host.getByTestId("activity-card-grid");
+  const grid = host.getByTestId("activity-feed-list");
   await expect(host.getByTestId("activity-card").first()).toBeVisible();
   for (const viewport of [
     { width: 320, height: 720 }, { width: 768, height: 900 },
@@ -367,9 +367,10 @@ test("homepage activity uses normal page scrolling at short and tall sizes", asy
     await page.setViewportSize(viewport);
     await expect(grid).toHaveCount(1);
     await expect(host.getByTestId("virtual-list")).toHaveCount(0);
+    // No nested scroll box: the list takes the height of all its rows and the window scrolls.
     await expect(grid).toHaveCSS("overflow-y", "visible");
     expect(await grid.evaluate(el => el.clientHeight)).toBeGreaterThan(viewport.height);
-    await noOverflow(page, grid);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(viewport.width);
     await host.getByTestId("activity-card").first().focus();
     await page.keyboard.press("End");
     await expect.poll(() => page.evaluate(() => scrollY)).toBeGreaterThan(0);

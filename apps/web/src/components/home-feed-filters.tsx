@@ -1,10 +1,11 @@
 "use client";
 
-import { createContext, useContext, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useState, type ReactNode } from "react";
 import type { ChainId } from "@aggro/types";
 import { ChainFilter, ChainFilterScope, useChainFilterState } from "@/components/chain-filter";
 import { choiceKeyboard } from "@/components/ui/choice-keyboard";
 import { TIME_RANGES } from "@/components/filter-drawer";
+import { replaceURLParam, useURLSearch } from "@/lib/feed-url-filters";
 
 export type FeedRange = (typeof TIME_RANGES)[number]["days"];
 
@@ -20,10 +21,18 @@ const HomeFeedFiltersContext = createContext<HomeFeedFiltersValue | null>(null);
 
 export function HomeFeedFiltersProvider({ children }: { children: ReactNode }) {
   const [range, setRange] = useState<FeedRange>(1);
-  const [chain, setChain] = useChainFilterState();
+  const [walletChain, pickChain] = useChainFilterState();
+  // An explicit chain in the URL (`chain=all` included) wins over the wallet's chain.
+  const fromURL = useURLSearch().get("chain");
+  const chain: ChainId | undefined = fromURL === "all" ? undefined : fromURL === "cardano" || fromURL === "midnight" ? fromURL : walletChain;
+  const setChain = useCallback((next?: ChainId) => {
+    pickChain(next);
+    replaceURLParam("chain", next ?? "all");
+  }, [pickChain]);
 
   function clearShared() {
-    setChain(undefined);
+    pickChain(undefined);
+    replaceURLParam("chain", undefined);
     setRange(1);
   }
 

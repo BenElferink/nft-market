@@ -31,11 +31,22 @@ below 640px, three below 1024px and four above. It includes all eight event kind
 with explicit colored labels, historical amounts, previous/new prices where
 applicable, venue and timestamp. Collection offers use collection identity and
 navigation. These records have no purchase actions and do not establish that a
-past listing is available. Normal page scrolling automatically loads the next
-cursor page; an accessible Load more button remains available. Initial and
-append errors offer Retry, and append failures preserve loaded history. Filter
-changes cancel stale requests. See [activity API](activity-api.md) for pagination,
-suppression, structured fields and deployment order. The activity drawer keeps
+past listing is available. The list is a window feed (`components/window-feed.tsx`):
+rows are virtualized against the page, so there is no nested scroll box and the
+footer and menu stay reachable. Cursor pages of 48 load as the page scrolls,
+with at most one request in flight and 400 ms between loads, and stop at a
+"Load more activity" checkpoint every five pages; at a checkpoint and at the end
+the footer sits directly below the list. At most 20 pages of items stay in
+memory (`lib/use-feed-pages.ts`); evicted pages keep their cursor and measured
+height and are refetched when scrolled back into view. Back/Forward restores the
+page position within a row from sessionStorage (`lib/scroll-restore.ts`); a new
+navigation starts at the top. The feed is `role="feed"` with `article` items, a
+"Skip past list" link, and Tab continues into rows that are not yet mounted.
+The chain and venue filters live in the URL (`?chain=`, `?venue=`) and are
+replaced in place. Initial and append errors offer Retry, and append failures
+preserve loaded history. Filter changes cancel stale requests. See
+[activity API](activity-api.md) for pagination, suppression, structured fields
+and deployment order. The activity drawer keeps
 its existing presentation.
 
 Hero, ranking cards and activity cards share the common glass recipe:
