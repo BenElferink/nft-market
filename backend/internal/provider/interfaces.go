@@ -131,12 +131,12 @@ type ProvenChainSource interface {
 // an ambiguous acknowledgement replays idempotently from the durable point.
 // Close must stop/drain bounded work and return errors; no best-effort drops.
 // Network/object I/O must remain outside SQL transactions.
-// SessionWaiter is an optional ChainStream capability reporting how long the
-// open waited for the shared provider session slot.
-type SessionWaiter interface{ SessionWait() time.Duration }
-
 type ChainStream interface {
 	Next(context.Context) (ChainEvent, error)
 	Acknowledge(context.Context, Checkpoint) error
 	Close() error
 }
+
+// SessionWaiter is an optional ChainStream capability reporting how long the
+// open waited for the shared provider session slot.
+type SessionWaiter interface{ SessionWait() time.Duration }

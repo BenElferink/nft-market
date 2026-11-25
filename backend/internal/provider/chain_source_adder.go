@@ -243,9 +243,13 @@ func (a *AdderSource) openStream(ctx context.Context, cp Checkpoint, prove bool)
 	// Do not inherit application secrets. Credentials travel only in the private
 	// protocol pipe, never command-line arguments, environment or log output.
 	cmd.Env = []string{"LANG=C"}
-	// Before the child exists there is nothing to wait for: release the slot.
+	// done closes when the child has ended; if it never started, abort closes it.
+	// The expiry hook is bound before Start and closes over it, so expiry can
+	// never release the SQL row while the child is still being killed.
+	done := make(chan struct{})
 	abort := func(err error) (ChainStream, error) {
 		cancel()
+		close(done)
 		_ = lease.Close()
 		return nil, err
 	}
@@ -258,22 +262,27 @@ func (a *AdderSource) openStream(ctx context.Context, cp Checkpoint, prove bool)
 		return abort(ErrChainSourceUnavailable)
 	}
 	cmd.Stderr = io.Discard
+	lease.OnExpireChecked(func() error { cancel(); <-done; return nil })
 	if err = cmd.Start(); err != nil {
 		return abort(inPhase(OpenPhaseSpawn, ErrChainSourceUnavailable))
 	}
-	s := &adderStream{client: c, initial: cp, lease: lease, sessionWait: sessionWait, cancel: cancel, done: make(chan struct{}), encoder: json.NewEncoder(stdin), scanner: bufio.NewScanner(stdout), delivered: map[Point]int64{}}
+	s := &adderStream{client: c, initial: cp, lease: lease, sessionWait: sessionWait, cancel: cancel, done: done, encoder: json.NewEncoder(stdin), scanner: bufio.NewScanner(stdout), delivered: map[Point]int64{}}
 	s.deadline, _ = processCtx.Deadline()
 	s.scanner.Buffer(make([]byte, 4096), 12_000_000)
-	go func() { _ = cmd.Wait(); close(s.done) }()
-	// Bound before any upstream I/O. Close kills and waits for the child before
-	// the SQL slot is released.
-	lease.OnExpireChecked(func() error { s.closePhysical(); return nil })
+	go func() { _ = cmd.Wait(); close(done) }()
 	failed := true
 	defer func() {
 		if failed {
 			_ = s.Close()
 		}
 	}()
+	// A lease that expired mid-open is a lost lease, not a bridge outage.
+	lost := func(err error) error {
+		if lease != nil && ctx.Err() == nil && lease.Context().Err() != nil {
+			return ErrAdmissionLeaseLost
+		}
+		return err
+	}
 	release, err := c.AcquireAdmission(ctx, "utxorpc")
 	if err != nil {
 		return nil, inPhase(OpenPhaseRequestRate, err)
@@ -281,10 +290,10 @@ func (a *AdderSource) openStream(ctx context.Context, cp Checkpoint, prove bool)
 	_, err = s.exchange(ctx, bridgeCommand{Op: "verify", URL: c.Config.UTxORPCURL, Key: c.Config.UTxORPCKey, KeyHeader: c.Config.UTxORPCKeyHeader, Magic: c.Config.Public.NetworkMagic})
 	release()
 	if err != nil {
-		return nil, inPhase(OpenPhaseBridgeVerify, err)
+		return nil, inPhase(OpenPhaseBridgeVerify, lost(err))
 	}
 	if _, err = s.exchange(ctx, bridgeCommand{Op: "open", Point: cp.Point}); err != nil {
-		return nil, inPhase(OpenPhaseBridgeOpen, err)
+		return nil, inPhase(OpenPhaseBridgeOpen, lost(err))
 	}
 	failed = false
 	return s, nil

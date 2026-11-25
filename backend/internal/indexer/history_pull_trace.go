@@ -12,17 +12,17 @@ import (
 // historyPullTrace records where one discovery pull spends its time. It only
 // measures existing boundaries; it never changes pull, proof or commit order.
 type historyPullTrace struct {
-	source    string
-	started   time.Time
-	open      time.Duration // checkpoint proof plus process/session setup
+	source  string
+	started time.Time
+	open    time.Duration // checkpoint proof plus process/session setup
 	// sessionWait is the part of open spent waiting for the shared native
 	// provider session slot; a stuck slot shows here at once.
 	sessionWait time.Duration
-	stream    time.Duration // buffering blocks until the source is closed
-	stability time.Duration // independent node stability proof
-	decode    time.Duration // original block decoding before the SQL fence
-	commit    time.Duration // fenced SQL commit
-	ack       time.Duration // cursor re-read plus native acknowledgement
+	stream      time.Duration // buffering blocks until the source is closed
+	stability   time.Duration // independent node stability proof
+	decode      time.Duration // original block decoding before the SQL fence
+	commit      time.Duration // fenced SQL commit
+	ack         time.Duration // cursor re-read plus native acknowledgement
 
 	mediaQueries int // latest-mint media statements run by the commit
 	// checkpointProof is "proved" or "reused" for a native pull; empty otherwise.
