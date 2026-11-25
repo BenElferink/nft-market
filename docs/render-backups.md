@@ -103,7 +103,8 @@ segments, so a reference appears once. `referenceCount` is the number of lines
 and `referencesSha256` is the SHA-256 of all segment bytes concatenated in
 order (`cat references-* | sha256sum`).
 
-Reading a v2 restore point downloads each segment into one reused 16 MiB buffer
+Reading a v2 restore point downloads each segment into one reused buffer (at
+most 16 MiB)
 and parses its lines only after the segment's own size and SHA-256 verify, then
 checks the count and the aggregate digest. Reconstruction verifies every
 segment before it creates the output file, so it downloads up to the segments'

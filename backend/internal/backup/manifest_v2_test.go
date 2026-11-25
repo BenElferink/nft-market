@@ -314,3 +314,54 @@ func TestV2GoldenEncoding(t *testing.T) {
 		}
 	}
 }
+
+// A manifest stored under a chunk or segment name collides with that object.
+func TestV2ManifestKeyCollisionRefused(t *testing.T) {
+	ctx := context.Background()
+	for name, want := range map[string]string{"part-000000.dump": "invalid backup chunk sequence", "references-000000.ndjson": "invalid backup reference segments"} {
+		objects := &memoryObjects{}
+		loc := putV2(t, objects, [][]byte{encodeSegment(v2Ref(1))}, nil, nil)
+		collided, _ := objects.PutBytes(ctx, v2Dir+"/"+name, objects.data[loc.Key], "")
+		if _, err := readAll(objects, collided); err == nil || err.Error() != want {
+			t.Fatalf("manifest at %s: got %v, want %q", name, err, want)
+		}
+	}
+}
+
+// The caller never receives more references than the manifest declares.
+func TestV2CountBoundsCallback(t *testing.T) {
+	objects := &memoryObjects{}
+	loc := putV2(t, objects, [][]byte{encodeSegment(v2Ref(1), v2Ref(2)), encodeSegment(v2Ref(3))}, func(m *ManifestV2) { m.ReferenceCount = 2 }, nil)
+	calls := 0
+	err := ReadReferences(context.Background(), objects, loc, func(objectstore.Locator) error { calls++; return nil })
+	if err == nil || err.Error() != "backup reference count mismatch" || calls != 2 {
+		t.Fatal("references beyond the declared count reached the caller", calls, err)
+	}
+}
+
+// shortWrite reports success after writing only part of a segment.
+type shortWrite struct {
+	*memoryObjects
+	n int
+}
+
+func (s shortWrite) Copy(ctx context.Context, l objectstore.Locator, w io.Writer) error {
+	if !strings.HasSuffix(l.Key, ".ndjson") {
+		return s.memoryObjects.Copy(ctx, l, w)
+	}
+	_, _ = w.Write(s.data[l.Key][:s.n])
+	return nil
+}
+
+func TestV2ShortSegmentRefused(t *testing.T) {
+	objects := &memoryObjects{}
+	loc := putV2(t, objects, [][]byte{encodeSegment(v2Ref(1), v2Ref(2))}, nil, nil)
+	full := len(objects.data[v2Dir+"/references-000000.ndjson"])
+	for _, n := range []int{0, 1, full / 2, full - 1} {
+		calls := 0
+		err := ReadReferences(context.Background(), shortWrite{objects, n}, loc, func(objectstore.Locator) error { calls++; return nil })
+		if err == nil || !strings.HasPrefix(err.Error(), "invalid backup reference at segment 0 line ") || calls != 0 {
+			t.Fatal("short segment accepted", n, calls, err)
+		}
+	}
+}
