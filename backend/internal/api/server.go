@@ -40,7 +40,7 @@ type Server struct {
 	rateRetryAt  time.Time
 	rateLogged   map[string]time.Time
 	searches     atomic.Int32
-	sitemaps     atomic.Int32
+	sitemapCache sitemapRangeCache
 
 	Authorizer feeauthorizer.Caller
 	DB         *store.DB
