@@ -114,7 +114,11 @@ member and volume tables are identical afterwards (tested). Keep the default
 **Live services.** The run does not suspend any service. A live broker worker and
 the API are tolerated: each batch takes row locks only, the fence recheck serializes
 against other maintenance, and every commit by a #251 indexer writes `ipfs://`,
-so its fresh writes cannot undo the conversion. Any process holding a stale copy
+so its fresh writes cannot undo the conversion. History reprojection and
+window syncs also write `ipfs://` since #289 (they used to copy the gateway form
+retained in `chain_history_assets.metadata` back over converted rows), so a
+nonzero `eligibleRows` after policy windows have run now means a stale copy, not
+reprojection. Any process holding a stale copy
 read before its row was converted (for example a market event copying an asset's
 `image`) can still write the gateway form back. A CMS save keeps the stored bytes
 when the echoed value is the same media (#251), so a form opened before the run

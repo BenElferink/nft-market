@@ -105,6 +105,34 @@ func CanonicalMediaRef(s string) string {
 	return s
 }
 
+// canonicalizeAssetMedia rewrites the display media of an asset document to the
+// ipfs:// reference form: image and every files[].src. Reprojection re-derives
+// catalogue rows from chain_history_assets.metadata, which can hold the gateway
+// form an indexer wrote before #251, so the stored form is converted on the way
+// out. The raw metadata subtree is left untouched.
+func canonicalizeAssetMedia(d store.Document) {
+	if s, ok := d["image"].(string); ok {
+		d["image"] = CanonicalMediaRef(s)
+	}
+	canon := func(row any) {
+		if m, ok := row.(map[string]any); ok {
+			if s, ok := m["src"].(string); ok {
+				m["src"] = CanonicalMediaRef(s)
+			}
+		}
+	}
+	switch files := d["files"].(type) {
+	case []any:
+		for _, row := range files {
+			canon(row)
+		}
+	case []store.Document:
+		for _, row := range files {
+			canon(row)
+		}
+	}
+}
+
 // MediaKey is the comparison key of a stored media string: for IPFS media the
 // CID, the percent-decoded path (tolerant: an invalid escape keeps its raw
 // text) and the raw query, as hex of the bytes; anything else keeps its value.
