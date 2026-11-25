@@ -24,7 +24,7 @@ from a reference.
 Rows written before this change keep the `https://gateway.pinata.cloud/ipfs/...`
 form until a backfill converts them. That form is the literal prefix
 `https://gateway.pinata.cloud/ipfs/` followed by the raw content, byte for byte, so
-the NFT-409 conversion is the literal prefix swap `https://gateway.pinata.cloud/ipfs/`
+the #252 conversion is the literal prefix swap `https://gateway.pinata.cloud/ipfs/`
 to `ipfs://`: the exact, lossless inverse for indexer-written rows. It must not use
 `CanonicalMediaRef` or `MediaURL`, which re-parse and may re-escape the path.
 
@@ -49,7 +49,7 @@ NFT images, using units the API resolves and stores in the collection body:
   "Newest" is `latestMintOrderSQL`, so derived art (the latest mint's image) resolves to
   `latestMintUnit`. Matching is on the value and its literal prefix-swapped twin
   (`https://gateway.pinata.cloud/ipfs/X` and `ipfs://X`), so it is exact for rows in either
-  stored form before the NFT-409 backfill. The key is absent for `/media/` uploads, other
+  stored form before the #252 backfill. The key is absent for `/media/` uploads, other
   HTTPS values, an empty value, or an IPFS value no NFT carries; clients then keep the
   `/ipfs/{cid}` or direct path.
 - `collectionLogoUnit` next to `collectionLogo` on activity rows (from the collection's
@@ -426,13 +426,13 @@ Verify an unpinned CID through the public gateway without credentials, then veri
 the deployed API's successful bytes and final storefront commit. Measure API
 latency, media request start and completion separately; compare equivalent cache/network/viewport
 conditions. Do not infer performance improvement from fixture tests. Record work
-history and measurements in Linear.
+history and measurements in GitHub Issues.
 
 `node scripts/benchmark-media.mjs /path/to/samples.json > /tmp/media.csv` can measure
 sequential direct downloads with discarded bytes. Samples contain an `id` and an
 `original` HTTPS URL. Use returned cache evidence; a fast error is not a successful
 image, and an immediate repeat does not by itself prove a cache hit. Record work
-history and real measurements in Linear.
+history and real measurements in GitHub Issues.
 
 To compare the `/ipfs` path with nftcdn.io on real catalogue assets, build a sample from
 the public API and run the benchmark; both scripts only issue GET requests.
@@ -445,4 +445,4 @@ API path and needs no key. The benchmark and the sampler both cap API requests a
 minute (at most 8 in flight for the benchmark, 4 for the sampler). The benchmark records
 connection setup per request, shuffles variant order with a printed `--seed`, and reports
 latency with and without setup.
-Keep samples and results outside the repository and record findings in Linear.
+Keep samples and results outside the repository and record findings in GitHub Issues.

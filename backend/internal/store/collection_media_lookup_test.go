@@ -12,7 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// The media refresh before NFT-460: the statement, then a fresh read of the row
+// The media refresh before #272: the statement, then a fresh read of the row
 // and one lookup for each of logo and banner.
 func refreshMediaWithSeparateLookups(ctx context.Context, tx pgx.Tx, policy string, markIncomplete bool) error {
 	_, err := tx.Exec(ctx, `WITH mint AS(SELECT image,unit,(`+nftSQL+`) AS is_nft FROM assets WHERE `+latestMintRowSQL+` `+latestMintOrderSQL+` LIMIT 1),

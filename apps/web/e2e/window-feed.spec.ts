@@ -1,7 +1,7 @@
 import { test, expect, type Page } from "@playwright/test";
 import { waitForHomeDesks } from "./design-lock";
 
-// Window feed (NFT-451) on the homepage activity list, over the 1,500-row fixture.
+// Window feed (archived NFT-451) on the homepage activity list, over the 1,500-row fixture.
 test.setTimeout(180_000);
 
 const apiURL = `http://127.0.0.1:${Number(process.env.PLAYWRIGHT_API_PORT ?? 43110)}`;

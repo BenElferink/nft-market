@@ -162,7 +162,7 @@ func TestBackfillCollectionMediaUnitsIsBoundedAndIdempotent(t *testing.T) {
 		policies[i] = p
 		catalogAsset(t, db, p, "000de14001", "1", "A", fmt.Sprintf("ipfs://bafyback%d", i), 10)
 		refresh(t, db, p)
-		// A dormant collection from before NFT-429: owner IPFS logo, no keys.
+		// A dormant collection from before archived NFT-429: owner IPFS logo, no keys.
 		setCollectionMedia(t, db, p, fmt.Sprintf("https://gateway.pinata.cloud/ipfs/bafyback%d", i), "", true)
 		if _, err := db.Pool.Exec(ctx, `UPDATE collections SET body=body-ARRAY['logoUnit','bannerUnit','mediaUnitsFor'] WHERE policy_id=$1`, p); err != nil {
 			t.Fatal(err)

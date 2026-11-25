@@ -10,13 +10,13 @@ import {
 } from "./design-lock";
 
 /**
- * All-routes layout spec (NFT-450). Two layers:
+ * All-routes layout spec (archived NFT-450). Two layers:
  *  - shell edges: header, main and footer share one content edge on EVERY route;
  *  - page contract: h1 on the content edge, expected width, one h1, no
  *    horizontal overflow, footer visible without scrolling on short states.
  * The page contract runs only for routes already on PageShell. The rest are
  * listed with the ticket that migrates them; they are `fixme` until then.
- * Wallet-connected states need the storefront QA harness (NFT-454 extends it).
+ * Wallet-connected states need the storefront QA harness (#269 extends it).
  */
 const WIDTHS = [320, 768, 1440] as const;
 const HEIGHT = 800;
@@ -36,14 +36,14 @@ type Route = {
 const ROUTES: Route[] = [
   { name: "favorites", path: "/favorites", width: "wide", short: true },
   { name: "inventory", path: "/inventory", width: "wide", short: true },
-  { name: "home", path: "/", width: "wide", ownTitle: true, migrates: "NFT-454" },
-  { name: "collections", path: "/collections", width: "wide", migrates: "NFT-454" },
-  { name: "collection", path: collectionPath(POLICY_HERO), width: "wide", ownTitle: true, migrates: "NFT-454" },
-  { name: "asset", path: assetPath(UNIT_ALPHA), width: "wide", ownTitle: true, migrates: "NFT-454" },
-  { name: "discounts", path: "/discounts", width: "wide", short: true, migrates: "NFT-452 (gate and min-height) and NFT-454" },
-  { name: "protocol", path: "/protocol", width: "wide", migrates: "NFT-454" },
-  { name: "wallet", path: walletPath(SEED_SELLER_STAKE), width: "wide", migrates: "NFT-454" },
-  { name: "operator registry", path: "/operator/registry", width: "reading", short: true, migrates: "NFT-454" },
+  { name: "home", path: "/", width: "wide", ownTitle: true, migrates: "#269" },
+  { name: "collections", path: "/collections", width: "wide", migrates: "#269" },
+  { name: "collection", path: collectionPath(POLICY_HERO), width: "wide", ownTitle: true, migrates: "#269" },
+  { name: "asset", path: assetPath(UNIT_ALPHA), width: "wide", ownTitle: true, migrates: "#269" },
+  { name: "discounts", path: "/discounts", width: "wide", short: true, migrates: "#268 (gate and min-height) and #269" },
+  { name: "protocol", path: "/protocol", width: "wide", migrates: "#269" },
+  { name: "wallet", path: walletPath(SEED_SELLER_STAKE), width: "wide", migrates: "#269" },
+  { name: "operator registry", path: "/operator/registry", width: "reading", short: true, migrates: "#269" },
 ];
 
 async function edges(page: Page) {

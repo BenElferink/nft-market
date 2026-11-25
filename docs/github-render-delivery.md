@@ -147,7 +147,7 @@ repositories or their images remain available.
 
 Implementation and offline mocks do not prove GitHub secret setup, hosted workflow
 execution, native deployment, private readiness, restore coverage or activation.
-Record those distinct results in Linear, with the GitHub run and Render deploy IDs.
+Record those distinct results in GitHub Issues, with the GitHub run and Render deploy IDs.
 
 References: [Render deploy lifecycle](https://render.com/docs/deploys),
 [image-backed services](https://render.com/docs/deploying-an-image),

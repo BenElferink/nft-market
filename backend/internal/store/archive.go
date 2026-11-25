@@ -175,7 +175,7 @@ func (a *EvidenceArchive) EnqueueHistoricalDatums(ctx context.Context, after str
 	err = a.DB.WithTx(ctx, func(tx pgx.Tx) error {
 		// Take the selected datum rows first, before any archive row, and never
 		// wait for one: discovery holds the rows it reveals for its whole commit
-		// and may meet a row this pass holds (NFT-461). Bind only the prefix
+		// and may meet a row this pass holds (#273). Bind only the prefix
 		// below the first busy row, so the hash keyset skips nothing; a pass
 		// whose first row is busy leaves the keyset for the next pass. The
 		// timeout bounds every other wait below the operation budget.

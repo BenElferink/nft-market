@@ -85,16 +85,16 @@ func MediaURL(v any) string {
 	return raw
 }
 
-// legacyPinataPrefix is the gateway form MediaURL wrote before NFT-408: this
+// legacyPinataPrefix is the gateway form MediaURL wrote before #251: this
 // prefix followed by the raw content, byte for byte.
 const legacyPinataPrefix = "https://gateway.pinata.cloud/ipfs/"
 
 // CanonicalMediaRef maps a stored media string to the ipfs:// form. A row written
-// before NFT-408 is the literal legacy prefix plus the raw content, so it is
+// before #251 is the literal legacy prefix plus the raw content, so it is
 // converted by swapping the prefix, losslessly (MediaURL would re-parse and
 // re-escape the path). Anything else goes through MediaURL; a value MediaURL
 // rejects is returned unchanged. The result is for display and comparison keys
-// only: the NFT-409 backfill uses the literal prefix swap, not this function.
+// only: the #252 backfill uses the literal prefix swap, not this function.
 func CanonicalMediaRef(s string) string {
 	if rest, ok := strings.CutPrefix(s, legacyPinataPrefix); ok && rest != "" {
 		return ipfsRefPrefix + rest

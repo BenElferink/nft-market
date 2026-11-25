@@ -185,9 +185,9 @@ environment; the local runner passes neither. This bounded disposition leaves
 binary reachability `needs_review` and production deferred. It installs no
 advisory suppression or backend/Adder/Dingo module change. Any later production
 proposal must resolve its selected executable, features and secret-handling
-exposure explicitly. Qualification history remains in NFT-185; discrepancy
+exposure explicitly. Qualification history remains in archived NFT-185; discrepancy
 resolution and exact receipts belong to
-[NFT-207](https://linear.app/yulegent/issue/NFT-207/resolve-dingo-release-binary-openpgp-audit-discrepancy).
+archived NFT-207.
 
 ### Reproduce the static audit receipt
 
@@ -245,7 +245,7 @@ or changed source imports requires a new review. The receipt must be new.
 
 ## Economics and production decision
 
-The selected account baseline from NFT-181/canonical P-NFT-13 is Demeter **Free**:
+The selected account baseline from archived NFT-181/canonical P-NFT-13 is Demeter **Free**:
 1 Ogmios connection and 5 requests/second each for Kupo and UTxO RPC, with selected
 price USD0 while eligible. This run does not re-probe that account. Continuing
 eligibility/renewal/expiry is unknown; preserve the operator decision before any

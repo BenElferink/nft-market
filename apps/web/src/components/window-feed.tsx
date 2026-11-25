@@ -6,7 +6,7 @@ import type { useFeedPages } from "@/lib/use-feed-pages";
 import { clearFeedState, consumeHistoryTraversal, loadFeedState, saveFeedState, type FeedAnchor } from "@/lib/scroll-restore";
 
 /**
- * Infinite list that scrolls with the page (NFT-451).
+ * Infinite list that scrolls with the page (archived NFT-451).
  *
  * Rows are virtualized against the window, so the list never owns a scroll box:
  * the wheel, End key and footer behave as on any other page. Pages come from

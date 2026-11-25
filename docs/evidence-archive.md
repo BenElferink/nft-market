@@ -48,7 +48,7 @@ under stale or missing statistics
 Discovery and the archive's datum selection each write several
 `chain_history_datums` rows in one transaction. Discovery reveals datums in
 ledger order and holds them until its commit, so the selection must never wait
-on a datum row while it holds another (NFT-461). The selection shares the
+on a datum row while it holds another (#273). The selection shares the
 eviction guard, then locks its rows in hash order with `FOR UPDATE SKIP LOCKED`
 before touching any archive row. It binds only the prefix below the first busy
 row, so the hash keyset skips nothing. If the first row is busy the pass leaves
@@ -236,7 +236,7 @@ clear locators, drop receipts, reconstruct originals from JSON or loosen provide
 network, wallet or signing restrictions to work around an archive outage.
 
 Source/local qualification is separate from S3 IAM/lifecycle verification,
-production recovery, paid resource enrollment, deployment and NFT-199 activation.
+production recovery, paid resource enrollment, deployment and archived NFT-199 activation.
 No cloud objects or production payloads are changed by local fixture tests.
 
 ## Local verification

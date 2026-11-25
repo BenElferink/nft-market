@@ -65,7 +65,7 @@ reporting latency or forced closure of an already-open stream. Qualification fla
 remain separate explicit gates; these error-handling changes do not enable them.
 
 Provider 429 cooldown is shared. Blockfrost remains default-off, with its existing
-absolute emergency expiry and durable per-minute/day budget from NFT-131. Admission
+absolute emergency expiry and durable per-minute/day budget from archived NFT-131. Admission
 does not enable paid fallback, change a tier or infer that an unknown datum is
 empty. A notice, authentication failure or unavailable database cannot silently
 route work to a paid source.
@@ -97,7 +97,7 @@ limits and are rejected by this implementation. Continuing Free program approval
 renewal and expiry are unavailable facts; a selected Free UI and displayed zero
 usage do not establish them. An operator must decide future capacity and any paid
 transition. Ben's one-time acceptance of the current Free key exposure permits the
-current Free work; [NFT-202](https://linear.app/yulegent/issue/NFT-202) requires
+current Free work; #214 requires
 rotation and secure handling before a future paid transition.
 
 ## Expired owners and confirmed recovery

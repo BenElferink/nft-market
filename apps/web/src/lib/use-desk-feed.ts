@@ -25,7 +25,7 @@ export function latestByKey<T>(rows: readonly T[], getKey: (item: T) => string):
 }
 
 /**
- * A desk list (assets, offers, collections, a wallet's holdings or favorites) on the window feed (NFT-457, NFT-456).
+ * A desk list (assets, offers, collections, a wallet's holdings or favorites) on the window feed (archived NFT-457, archived NFT-456).
  *
  * `infinite` lists read pages from the desk by offset-as-cursor; the first page reuses the server's
  * `seed` once when the filters are still the defaults. Lists without `infinite` are fully local and

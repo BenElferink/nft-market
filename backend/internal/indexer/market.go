@@ -27,7 +27,7 @@ func (e *Engine) marketStart(ctx context.Context, j *queue.Job) error {
 		return err
 	}
 	// Resolves collection logo/banner units for collections no catalogue refresh
-	// has touched since NFT-429. Bounded and idempotent; never blocks dispatch.
+	// has touched since archived NFT-429. Bounded and idempotent; never blocks dispatch.
 	if settled, err := e.DB.BackfillCollectionMediaUnits(ctx, collectionMediaUnitBatch); err != nil {
 		slog.Warn("collection media unit pass failed", "error", err)
 	} else if settled > 0 {

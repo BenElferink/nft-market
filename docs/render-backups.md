@@ -48,9 +48,9 @@ line. The dump's broken pipe is only ever reported when nothing upstream failed.
 The database password is redacted and row data is never included; a connection
 error line may name the server host, port, user and database.
 The manifest is bounded to 48 MiB and at most 150,000 source references (interim
-bounds, NFT-373); exceeding either limit also fails closed. The count, and
+bounds, #249); exceeding either limit also fails closed. The count, and
 references that alone exceed the byte bound, fail before the dump starts. An image
-from before NFT-462 cannot write, reuse, qualify or reconstruct a manifest above
+from before archived NFT-462 cannot write, reuse, qualify or reconstruct a manifest above
 16 MiB or 100,000 references. Once the source exceeds either limit, every backup
 on such an image fails (on the byte limit only after the whole dump has uploaded),
 so an image rollback stops new restore points: roll forward instead, and restore
@@ -125,7 +125,7 @@ Orphan versions remain retained. The no-argument command keeps its original
 `id`, `manifest` and `alreadyComplete` receipt and daily retry semantics. A
 newly completed run also reports `sourceReferences`, `dumpBytes` and `chunks`,
 so the daily log tracks growth toward the 150,000 source-reference manifest
-bound (NFT-373) and the dump byte bound; a reused daily receipt omits them.
+bound (#249) and the dump byte bound; a reused daily receipt omits them.
 
 A successful qualification receipt adds `qualification` with `snapshotAt`,
 `chunks`, `sourceReferences` and the unique committed `pins` count to the existing

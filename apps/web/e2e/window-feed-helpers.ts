@@ -1,6 +1,6 @@
 import { expect, type Locator, type Page } from "@playwright/test";
 
-// Shared checks for the window-feed specs (NFT-456).
+// Shared checks for the window-feed specs (archived NFT-456).
 
 export const total = async (feed: Locator) => Number(await feed.getAttribute("data-total"));
 export const toBottom = (page: Page) => page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
