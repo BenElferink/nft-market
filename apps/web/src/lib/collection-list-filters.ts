@@ -1,7 +1,7 @@
 import { CHAIN_ORDER, type ChainId } from "@aggro/types";
 import { COLLECTION_SORTS, POLICY_FILTERS, type CollectionSort, type PolicyFilter, type SortDir } from "./catalog-sort";
 
-/** The /collections list's filters as they live in the address bar (NFT-456). */
+/** The /collections list's filters as they live in the address bar (archived NFT-456). */
 export type CollectionListFilters = {
   query: string;
   policy: PolicyFilter;

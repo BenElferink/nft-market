@@ -270,10 +270,10 @@ func TestCollectionCommonWordsAreConservative(t *testing.T) {
 		{"Cardano ID: Alpha", "Cardano ID: Beta", "Cardano ID"},
 		{"Gen X: 12", "Gen X: 99", "Gen X"},
 		{"Grid X:1 Y:2", "Grid X:3 Y:9", "Grid"},
-		// NFT-492: a stray edition letter or label cut directly before digits.
+		// archived NFT-492: a stray edition letter or label cut directly before digits.
 		{"Karavahana p2", "Karavahana p7", "Karavahana"}, // real asset names (3db92e8f)
 		{"DPGenesis D1", "DPGenesis D9", "DPGenesis"},    // real: "DPGenesis D1 03116" (164da077)
-		// Real names from the public API (policy prefix in the NFT-492 manifest).
+		// Real names from the public API (policy prefix in the archived NFT-492 manifest).
 		{"spacecoins ODYSSEY v1", "spacecoins ODYSSEY v10", "spacecoins ODYSSEY"},                                      // 0815a731
 		{"Facing Infinity V1 [Bokeh-Vision]", "Facing Infinity V3 [Bokeh-Vision]", "Facing Infinity"},                  // 17ca7d51
 		{"VR Party Season Pass B2236", "VR Party Season Pass B2284", "VR Party Season Pass"},                           // 2649cb2c
@@ -345,7 +345,7 @@ func TestCollectionSharedWordsRefreshNewAssetsBurnsAndOwnerTitle(t *testing.T) {
 	check("Chosen title")
 }
 
-// NFT-440: names reported on aggro.pro, end to end through UpsertAsset
+// archived NFT-440: names reported on aggro.pro, end to end through UpsertAsset
 // (AssetStem) and the collection refresh.
 func TestCollectionTitlesForReportedCollections(t *testing.T) {
 	db := catalogDB(t)

@@ -1,7 +1,7 @@
 import type { FeedSnapshot } from "./use-feed-pages";
 
 /**
- * Back/Forward restoration for window feeds (NFT-451).
+ * Back/Forward restoration for window feeds (archived NFT-451).
  *
  * A feed saves its page-store snapshot (cursors, item keys, measured heights)
  * and the window scroll offset to sessionStorage under a key made of the route

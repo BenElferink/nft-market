@@ -101,9 +101,9 @@ fixtures and unsigned evaluation do not prove ledger settlement. Review and test
 evidence applies to its recorded revision; retain subsequent remediation and verification evidence separately.
 
 Current findings, verification results, audit archives and operator-deferred work
-are tracked in the **Aggro (NFT Market)** team's [focused projects](https://linear.app/yulegent/document/aggro-project-directory-and-organization-record-5530c931d106)
-and [engineering handoff index](https://linear.app/yulegent/document/engineering-handoff-and-evidence-index-284651b93400).
-[Mainnet Launch Readiness](https://linear.app/yulegent/project/mainnet-launch-readiness-923ba0f26fcb)
+are tracked in GitHub Issues in this repository; the archived [project directory](https://github.com/BenElferink/linear-archive/blob/main/export/documents/5530c931d106.md)
+and [engineering handoff index](https://github.com/BenElferink/linear-archive/blob/main/export/documents/284651b93400.md) locate older records.
+Mainnet Launch Readiness (#199)
 owns cross-feature release acceptance and the separate operator activation gate.
 These runbook requirements do not authorize seed funding, initialization,
 signing/submission or trading enablement.

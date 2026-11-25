@@ -10,7 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// The probes before NFT-460, verbatim.
+// The probes before #272, verbatim.
 const (
 	historyScanDiscoverLiveSQL       = `SELECT EXISTS(SELECT FROM indexer_jobs WHERE queue='chain-indexer-discover' AND payload->>'kind'='chain-discover' AND finished_at IS NULL AND id::text<>$1)`
 	historyScanMetadataRepairLiveSQL = `SELECT EXISTS(SELECT FROM chain_metadata_repair WHERE state<>'complete') AND NOT EXISTS(SELECT FROM queue_failures WHERE queue='chain-indexer-discover' AND payload->>'kind'='chain-metadata-repair' AND resolved_at IS NULL),EXISTS(SELECT FROM indexer_jobs WHERE queue='chain-indexer-discover' AND payload->>'kind'='chain-metadata-repair' AND finished_at IS NULL AND id::text<>$1)`

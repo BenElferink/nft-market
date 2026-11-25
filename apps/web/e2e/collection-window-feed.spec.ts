@@ -1,7 +1,7 @@
 import { test, expect, type Locator, type Page } from "@playwright/test";
 import { collectionPath, openDesign } from "./design-lock";
 
-// Collection assets and offers on the window feed (NFT-457), over the 1,500-row fixture desk.
+// Collection assets and offers on the window feed (archived NFT-457), over the 1,500-row fixture desk.
 test.setTimeout(180_000);
 
 const policy = "e".repeat(52) + "0000";

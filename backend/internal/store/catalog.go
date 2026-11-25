@@ -210,7 +210,7 @@ func setLatestMint(collection Document, image, unit string) {
 const pinataIPFSPrefix = "https://gateway.pinata.cloud/ipfs/"
 
 // ipfsMediaForms returns the stored forms of an IPFS media value: itself and
-// its literal prefix-swapped twin (the pre-NFT-409 gateway URL and ipfs://).
+// its literal prefix-swapped twin (the pre-#252 gateway URL and ipfs://).
 // It returns nil for anything else (/media/, other https, empty), which gets
 // no unit.
 func ipfsMediaForms(value string) []string {

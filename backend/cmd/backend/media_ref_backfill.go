@@ -18,7 +18,7 @@ import (
 )
 
 // media-ref-backfill converts stored Pinata gateway media URLs to the ipfs://
-// content reference the indexer writes since NFT-408 (and back, for rollback).
+// content reference the indexer writes since #251 (and back, for rollback).
 // It is a pure string rewrite of a fixed set of fields. It never reads or
 // changes body.metadata or any other key.
 //

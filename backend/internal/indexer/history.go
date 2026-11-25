@@ -260,7 +260,7 @@ const historyDatumInsertSQL = `INSERT INTO chain_history_datums(hash,cbor) SELEC
 // lockHistoryDatums takes, in hash order, every existing datum row the pull's
 // commit may write, before any block is reduced. The blocks reveal datums in
 // ledger order, so writing them one by one would otherwise lock rows in an
-// order the archive's datum selection does not share (NFT-461).
+// order the archive's datum selection does not share (#273).
 func lockHistoryDatums(ctx context.Context, tx pgx.Tx, plans []decodedHistoryBlock) error {
 	hashes := []string{}
 	for _, plan := range plans {

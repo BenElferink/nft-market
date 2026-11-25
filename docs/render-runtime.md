@@ -5,7 +5,7 @@ continuously running roles: public API, private provider broker and background
 runtime, and private fee authorizer. A separate
 daily cron uses the same image for independent SQL backups. The storefront
 remains on Vercel. Source and local tests do not establish deployment readiness;
-record deployment and native acceptance evidence in the mapped Linear project.
+record deployment and native acceptance evidence in the mapped GitHub project issue.
 
 ## Resource and credential boundaries
 

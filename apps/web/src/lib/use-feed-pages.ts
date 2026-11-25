@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import type { CursorPage } from "./use-cursor-results";
 
 /**
- * Windowed cursor page store for storefront feeds (NFT-449).
+ * Windowed cursor page store for storefront feeds (archived NFT-449).
  *
  * Independent of any virtualizer. It keeps at most `windowPages` pages of items
  * in memory; evicted pages keep their cursor, item keys and measured height so

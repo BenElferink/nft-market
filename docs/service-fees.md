@@ -260,4 +260,4 @@ can credit them once. Never substitute an arbitrary tip for a common prefix.
 Recovery before activation needs a separately reviewed plan. Monitor watermark
 lag, pending age, proof/quote failures, authorization claims, KMS errors and unknown
 provider outcomes. Track implementation, tests, deployment and deployed verification
-separately in Linear.
+separately in GitHub Issues.

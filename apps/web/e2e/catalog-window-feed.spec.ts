@@ -2,7 +2,7 @@ import { test, expect, type Page } from "@playwright/test";
 import { openDesign, SEED_SELLER_STAKE } from "./design-lock";
 import { backRestores, elements, keyboardPath, median, nestedScrollers, toBottom, total } from "./window-feed-helpers";
 
-// All-collections and wallet grids on the window feed (NFT-456); favorites needs a wallet session: favorites-window-feed.spec.ts.
+// All-collections and wallet grids on the window feed (archived NFT-456); favorites needs a wallet session: favorites-window-feed.spec.ts.
 test.setTimeout(180_000);
 
 const apiURL = `http://127.0.0.1:${Number(process.env.PLAYWRIGHT_API_PORT ?? 43110)}`;

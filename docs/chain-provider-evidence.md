@@ -178,7 +178,7 @@ logical `ChainStream.Close` is final shutdown, not the per-pull release.
 Acknowledge only after commit. A crash or lost acknowledgement resumes/replays
 idempotently from SQL;
 an expired/stale leader cannot commit or acknowledge. Queue/source implementations
-remain owned by NFT-184/188; a fence value alone is not enforcement.
+remain owned by archived NFT-184/188; a fence value alone is not enforcement.
 
 A backward `ChainEvent.RollbackTo` always names the **retained ancestor**, nil for
 origin. Rollback of an uncommitted buffered suffix discards that suffix; rollback
@@ -218,8 +218,8 @@ before returning bytes. Unknown locators, missing objects, corruption and
 unsupported schema/codecs fail closed, preserving unknown evidence. Never follow
 an arbitrary URL from a row, log signed URLs or fetch another version.
 
-NFT-186 owns transactional SQL outbox and immutable pack/manifest implementation;
-NFT-187 owns verified read-through, dependency pins and retention. Object I/O
+archived NFT-186 owns transactional SQL outbox and immutable pack/manifest implementation;
+archived NFT-187 owns verified read-through, dependency pins and retention. Object I/O
 stays outside SQL transactions. Eviction requires verified object/manifest,
 successful backup covering the manifest, demonstrated restore, and dependency
 pins rechecked under lock immediately before the conditional SQL update. Retain

@@ -510,7 +510,7 @@ func TestArchiveHydrationAndWitnessUseSameRowLockOrder(t *testing.T) {
 	}
 }
 
-// NFT-461: discovery may hold the next datum row for its whole commit. The pass
+// #273: discovery may hold the next datum row for its whole commit. The pass
 // must neither wait on it nor move the keyset past it, and must still succeed.
 func TestArchiveRunDefersBusyDatumSelection(t *testing.T) {
 	a, _ := archiveDB(t)

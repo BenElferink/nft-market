@@ -6,7 +6,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 vi.mock("../../../backend/registry/market-profiles.json", async original => {
   const { default: catalog } = await original<{ default: typeof import("../../../backend/registry/market-profiles.json") }>();
   if (process.env.NFT_MARKET_CNFT_AUCTION_ACTUAL_CATALOG === "1" || catalog.profiles.some(p=>p.id==="cnft-v3-auction")) return {default:catalog};
-  return { default: { ...catalog, profiles: [...catalog.profiles, { id: "cnft-v3-auction", venue: "cnftio", network: "mainnet", paymentHash: "46940c5c982734e46592c785fe3a2aa56c15327625f11dfa62ef8fc1", language: "PlutusV1", role: "market", abi: "cnft-v3-auction", actions: { buy: false, unlist: false, migrate: false, acceptOffer: false, cancelOffer: false }, migration: "staged", composition: "single-order", maxOrders: 1, evidence: { ticket: "NFT-164", reason: "Explicit test-only auction candidate", vectors: [] } }] } };
+  return { default: { ...catalog, profiles: [...catalog.profiles, { id: "cnft-v3-auction", venue: "cnftio", network: "mainnet", paymentHash: "46940c5c982734e46592c785fe3a2aa56c15327625f11dfa62ef8fc1", language: "PlutusV1", role: "market", abi: "cnft-v3-auction", actions: { buy: false, unlist: false, migrate: false, acceptOffer: false, cancelOffer: false }, migration: "staged", composition: "single-order", maxOrders: 1, evidence: { ticket: "archived NFT-164", reason: "Explicit test-only auction candidate", vectors: [] } }] } };
 });
 vi.mock("@aggro/types", async original => {
   const actual=await original<typeof import("@aggro/types")>();

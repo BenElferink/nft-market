@@ -30,7 +30,7 @@ import (
 const ChunkBytes int64 = 128 << 20
 const MaxDumpBytes int64 = 20 << 30
 
-// Interim bounds until the manifest is split (NFT-373). The byte bound holds
+// Interim bounds until the manifest is split (#249). The byte bound holds
 // maxReferences at 328 bytes each, the longest writer-generated locator with a
 // 32-character version ID; the job's 512 MiB and 45 minutes bound both.
 const MaxManifestBytes = 48 << 20

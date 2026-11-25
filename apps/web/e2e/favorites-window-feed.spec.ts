@@ -3,7 +3,7 @@ import { cardanoHexToBech32, stakeAddressFrom } from "@aggro/tx/address";
 import { openDesign } from "./design-lock";
 import { backRestores, elements, keyboardPath, nestedScrollers, toBottom, total } from "./window-feed-helpers";
 
-// Favorites on the window feed (NFT-456). Needs a wallet session, so it runs in the storefront QA harness
+// Favorites on the window feed (archived NFT-456). Needs a wallet session, so it runs in the storefront QA harness
 // (`playwright.storefront-qa.config.ts`), where the "buyer" role is a connected mock wallet.
 test.setTimeout(120_000);
 

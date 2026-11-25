@@ -147,8 +147,8 @@ security/dependency checks when warranted. Do not claim a broad audit from a
 scoped review.
 
 Keep technical references accurate when behavior changes. Record work history,
-decisions, audit evidence, blockers and actual commit/PR links in Linear, using
-the repository's mapped team and existing focused project. Mark work complete
+decisions, audit evidence, blockers and actual commit/PR links in GitHub Issues in this
+repository, reusing existing issues and project issues. Mark work complete
 only when its acceptance criteria are met. Report checks actually run, the
 revision/environment they cover and any failed, skipped or unavailable gate.
 Local implementation, testing, deployment and deployment verification remain

@@ -46,11 +46,11 @@ access. A read-only replay check does not itself protect an external restore or
 stop writers. [Backup recovery](render-backups.md) and
 [Render operations](render-runtime.md) retain separate named-target acceptance.
 
-## Media reference backfill (NFT-409)
+## Media reference backfill (#252)
 
 `backend operator media-ref-backfill [--dry-run|--apply] [--inverse]
 [--batch-size N] [--sleep DURATION]` converts stored Pinata gateway media URLs to
-the `ipfs://` content reference the indexer writes since NFT-408 (see
+the `ipfs://` content reference the indexer writes since #251 (see
 [media delivery](media-delivery.md#stored-form)). It is a repair, not a forward
 upgrade: `--apply` claims a `repair` owner like the loyalty commands, and
 `baseline/forward.go` is untouched. The default is a dry run, which only reads and
@@ -113,17 +113,17 @@ member and volume tables are identical afterwards (tested). Keep the default
 
 **Live services.** The run does not suspend any service. A live broker worker and
 the API are tolerated: each batch takes row locks only, the fence recheck serializes
-against other maintenance, and every commit by an NFT-408 indexer writes `ipfs://`,
+against other maintenance, and every commit by a #251 indexer writes `ipfs://`,
 so its fresh writes cannot undo the conversion. Any process holding a stale copy
 read before its row was converted (for example a market event copying an asset's
 `image`) can still write the gateway form back. A CMS save keeps the stored bytes
-when the echoed value is the same media (NFT-408), so a form opened before the run
+when the echoed value is the same media (#251), so a form opened before the run
 does not. The mandatory second pass below catches the rest, and `--apply` may be
 rerun as often as needed.
 
 **Preconditions.**
 
-- NFT-408 is deployed everywhere (readers accept both forms and the indexer writes
+- #251 is deployed everywhere (readers accept both forms and the indexer writes
   `ipfs://`), and the API and storefront releases that read both forms are live.
 - Indexer queue check (read-only). The queue need not be empty on a live indexer,
   but there should be no large backlog or stuck work before starting, and the same
@@ -251,33 +251,33 @@ continue. Lock timeouts, deadlocks and fence advisory-lock contention
 7. Remove the temporary owner URL and operator workload, then record the dry-run,
    apply, second-pass and acceptance output on the ticket.
 
-**Rollback.** The inverse only makes sense once NFT-408's indexer is no longer
+**Rollback.** The inverse only makes sense once #251's indexer is no longer
 running: otherwise it writes `ipfs://` again. In order:
 
-1. Roll back the NFT-408 release of the Render roles (broker indexer and API) and
+1. Roll back the #251 release of the Render roles (broker indexer and API) and
    confirm the old version is serving. The storefront stays as it is: it reads both
    forms. Never roll it back with `vercel rollback`; fix it forward if needed. Until
-   the inverse finishes, the pre-NFT-408 API matches files by exact string, so
+   the inverse finishes, the pre-#251 API matches files by exact string, so
    converted rows briefly miss on the files route.
-2. Wait until the queue check above shows no leased work from the NFT-408 version.
+2. Wait until the queue check above shows no leased work from the #251 version.
 3. Dry run: `... operator media-ref-backfill --inverse`.
 4. Apply: `... operator media-ref-backfill --apply --inverse`.
 5. Second pass: the inverse dry run must show `eligibleRows` 0 for every table, then
    `queue-kick market` and vacuum as above.
 
 The inverse converts every `ipfs://` value on the same fields, including ones the
-indexer wrote after NFT-408, so it restores the gateway form on all rows, not only
+indexer wrote after #251, so it restores the gateway form on all rows, not only
 backfilled ones. Backfill then inverse on rows that were all gateway-form is byte
 identical (tested); a backup restore is the fallback for anything else.
 
-## Collection title refresh (NFT-440)
+## Collection title refresh (archived NFT-440)
 
 `backend operator collection-title-refresh [--dry-run|--apply] [--inverse
 MANIFEST] [--batch-size N] [--sleep DURATION]` recomputes `collections.title`
 and `body.title` for every collection with `store.DeriveCollectionTitle`, the Go
 form of the rules the collection-refresh job applies in SQL (a test compares the
 two on fixture policies). The job recomputes a title only when a policy's assets change, so
-dormant collections keep titles derived before the NFT-440 fix until this runs.
+dormant collections keep titles derived before the archived NFT-440 fix until this runs.
 Re-enqueuing every policy is not an option: it reruns the whole aggregation and
 leaves no diff or undo.
 
@@ -334,11 +334,11 @@ is a dry run that counts the rows it would restore; add `--apply` to restore eac
 old title where the title still equals the manifest's new one. A title changed
 since (by a refresh or an owner) is left alone and counted as `skippedChanged`.
 Run `queue-kick market` afterwards, as above. The inverse lasts only while the
-NFT-440 derivation is rolled back too: the next asset change of a policy
+archived NFT-440 derivation is rolled back too: the next asset change of a policy
 re-derives the new title. The manifest is validated first: 56-hex policies, a non-empty new title, titles up to 1000
 bytes (an old title may be empty), no unknown fields, no policy repeated with different titles.
 
-## Collection trait facets (NFT-445)
+## Collection trait facets (archived NFT-445)
 
 `backend operator collection-trait-facets-backfill [--dry-run|--apply]
 [--refreshed-before RFC3339] [--sleep DURATION]` fills the
