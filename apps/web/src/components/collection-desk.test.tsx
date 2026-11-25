@@ -196,6 +196,25 @@ describe("CollectionDesk", () => {
     expect(screen.getByTestId("collection-x")).toHaveAttribute("href", "https://x.com/CoolDrop");
   });
 
+  it("offers collection settings to the owner only, never to guests or other wallets", async () => {
+    const desk = (address: string | null) => (
+      <ToastProvider>
+        <CartProvider>
+          <MockWalletSession address={address} chain={address ? "cardano" : null}>
+            <CollectionDesk collection={collection()} listings={[]} offers={[]} events={events} />
+          </MockWalletSession>
+        </CartProvider>
+      </ToastProvider>
+    );
+    const { rerender } = render(desk(null));
+    await settleFeeds();
+    expect(screen.queryByTestId("collection-settings-open")).not.toBeInTheDocument();
+    rerender(desk("addr_visitor"));
+    expect(screen.queryByTestId("collection-settings-open")).not.toBeInTheDocument();
+    rerender(desk("addr"));
+    expect(screen.getByTestId("collection-settings-open")).toHaveTextContent("Settings");
+  });
+
   it("names the third-party venue on collection offers", async () => {
     await renderDesk([
       offer({

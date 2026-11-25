@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import { AssetTraits } from "./asset-traits";
 
 afterEach(cleanup);
@@ -39,7 +39,7 @@ describe("AssetTraits", () => {
         { trait: "a-b", value: "c" },
         { trait: "a", value: "b-c" },
       ]} />);
-      expect(screen.getAllByText("traits")).toHaveLength(2);
+      expect(screen.getAllByText("Traits")).toHaveLength(2);
       expect(screen.getByText("Animal")).toBeInTheDocument();
       expect(screen.getByText("Blue")).toBeInTheDocument();
       expect(screen.getByText("Helmet")).toBeInTheDocument();
@@ -49,16 +49,38 @@ describe("AssetTraits", () => {
     }
   });
 
-  it("keeps complete custom labels and values available without widening cards", () => {
+  it("shows the leaf of a long custom key as its label and keeps the full key in the tooltip", () => {
     const trait = "custom.nested.".repeat(20);
     const value = "<script>not markup</script>".repeat(10);
     render(<AssetTraits traits={[{ trait, value }]} />);
-    const label = screen.getByText(trait);
+    const label = screen.getByText("Nested");
     const text = screen.getByText(value);
     expect(label).toHaveAttribute("title", trait);
     expect(text).toHaveAttribute("title", value);
     expect(label).toHaveClass("truncate");
     expect(label.parentElement).toHaveClass("min-w-0");
     expect(screen.getByTestId("asset-traits").querySelector("script")).toBeNull();
+  });
+
+  it("strips flattened path prefixes, title-cases labels and hides None or empty rows", () => {
+    render(<AssetTraits policyId={"abcdef12" + "0".repeat(48)} traits={[
+      { trait: "ARTIST", value: "OREOREORE" },
+      { trait: "LINKS[0].DISCORD", value: "ore-nft.com/Discord" },
+      { trait: "TRAITS[0].ALIEN", value: "None" },
+      { trait: "TRAITS[0].ARTEFACTS", value: "none" },
+      { trait: "TRAITS[0].ARTIFICIAL MATERIAL", value: "Plastic" },
+      { trait: "TRAITS[0].BACKGROUND", value: "" },
+    ]} />);
+    const cards = within(screen.getByTestId("asset-traits")).getAllByText(/^(Artist|Discord|Artificial Material)$/);
+    expect(cards.map((card) => card.textContent)).toEqual(["Artist", "Discord", "Artificial Material"]);
+    expect(screen.getByText("Discord")).toHaveAttribute("title", "LINKS[0].DISCORD");
+    for (const hidden of ["Alien", "Artefacts", "Background", "None", "Policy"]) expect(screen.queryByText(hidden)).toBeNull();
+    expect(screen.getByTestId("asset-traits")).not.toHaveTextContent(/\[0\]|TRAITS|LINKS/);
+  });
+
+  it("falls back to the policy row when every attribute is empty", () => {
+    render(<AssetTraits policyId={"abcdef12" + "0".repeat(48)} traits={[{ trait: "TRAITS[0].ALIEN", value: "None" }]} />);
+    expect(screen.getByText("Policy")).toBeInTheDocument();
+    expect(screen.queryByText("Alien")).toBeNull();
   });
 });

@@ -22,6 +22,8 @@ import {
 } from "@aggro/types";
 import { CollectionQuotes } from "@/components/collection-quotes";
 import { CollectionSettingsButton } from "@/components/collection-settings-form";
+import { OwnerOnly } from "@/components/owner-only";
+import { collectionOwnerKey } from "@/lib/owner";
 import { CopyButton } from "@/components/copy-button";
 import { OfferForm } from "@/components/offer-form";
 import { NativeAssets } from "@/components/native-assets";
@@ -272,23 +274,25 @@ export function CollectionDesk({
                 <XGlyph className="h-4 w-4" />
               </a>
             ) : null}
-            <CollectionSettingsButton
-              policyId={collection.policyId}
-              chain={collection.chain}
-              initial={{
-                revision: collection.revision,
-                title: collection.title,
-                description: collection.description,
-                ownerStakeKey: collection.ownerStakeKey ?? stakeAddressFrom(collection.ownerAddress) ?? "",
-                ownerAddress: collection.ownerAddress,
-                royaltyBps: collection.royaltyBps ?? 0,
-                logo: ownerCollectionMedia(collection.logo),
-                banner: ownerCollectionMedia(collection.banner),
-                twitter: collection.socials.twitter,
-                discord: collection.socials.discord,
-                website: collection.socials.website,
-              }}
-            />
+            <OwnerOnly ownerStakeKey={collectionOwnerKey(collection)}>
+              <CollectionSettingsButton
+                policyId={collection.policyId}
+                chain={collection.chain}
+                initial={{
+                  revision: collection.revision,
+                  title: collection.title,
+                  description: collection.description,
+                  ownerStakeKey: collection.ownerStakeKey ?? stakeAddressFrom(collection.ownerAddress) ?? "",
+                  ownerAddress: collection.ownerAddress,
+                  royaltyBps: collection.royaltyBps ?? 0,
+                  logo: ownerCollectionMedia(collection.logo),
+                  banner: ownerCollectionMedia(collection.banner),
+                  twitter: collection.socials.twitter,
+                  discord: collection.socials.discord,
+                  website: collection.socials.website,
+                }}
+              />
+            </OwnerOnly>
           </div>
         </div>
         <div className="border-t border-border p-3 sm:p-4">
