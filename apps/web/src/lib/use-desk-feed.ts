@@ -77,5 +77,6 @@ export function useDeskFeed<T>({ infinite, queryKey, seedKey, seed, seedHasMore,
     return seed.length > 0 ? { items, nextCursor: seedHasMore ? String(seed.length) : null } : null;
   // eslint-disable-next-line react-hooks/exhaustive-deps -- only the first render's page is used (see useFeedPages)
   }, []);
-  return useFeedPages({ queryKey: feedKey, loadPage, getKey, label, estimatedItemHeight, initialPage });
+  // A saved position belongs to the query, not to the server read that seeded it.
+  return useFeedPages({ queryKey: feedKey, scope: infinite ? queryKey : feedKey, loadPage, getKey, label, estimatedItemHeight, initialPage });
 }

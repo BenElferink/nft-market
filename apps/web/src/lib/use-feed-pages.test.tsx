@@ -314,6 +314,18 @@ describe("feed page store", () => {
     expect(store.getItemKey(0)).toBe("i0");
   });
 
+  it("restores a snapshot into a store whose key differs only by the seed that started it", async () => {
+    const first = createFeedPageStore<Item>({ queryKey: "list#read-1", scope: "list", getKey, loadPage: feedOf(100) });
+    first.start();
+    await flush();
+    const snapshot = first.snapshot()!;
+    expect(snapshot.queryKey).toBe("list");
+    const later = createFeedPageStore<Item>({ queryKey: "list#read-2", scope: "list", getKey, loadPage: feedOf(100) });
+    expect(later.restore(snapshot)).toBe(true);
+    const other = createFeedPageStore<Item>({ queryKey: "other#read-1", scope: "other", getKey, loadPage: feedOf(100) });
+    expect(other.restore(snapshot)).toBe(false);
+  });
+
   it("does not snapshot before the first page", () => {
     const store = createFeedPageStore<Item>({ queryKey: "all", getKey, loadPage: feedOf(1) });
     expect(store.snapshot()).toBeNull();
