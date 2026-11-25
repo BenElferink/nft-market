@@ -41,3 +41,10 @@ it("restores footer branding and useful destinations with canonical navigation i
   expect(footer.getByText("Coming soon")).toBeInTheDocument();
   expect(screen.getByRole("link", { name: "Skip to content" })).toHaveAttribute("href", "#main-content");
 });
+
+it("links the privacy policy and terms from the footer", () => {
+  render(<Shell><h1>Market</h1></Shell>);
+  const legal = within(within(screen.getByRole("contentinfo")).getByRole("navigation", { name: "Legal" }));
+  expect(legal.getByRole("link", { name: "Privacy policy" })).toHaveAttribute("href", "/privacy");
+  expect(legal.getByRole("link", { name: "Terms of service" })).toHaveAttribute("href", "/terms");
+});
