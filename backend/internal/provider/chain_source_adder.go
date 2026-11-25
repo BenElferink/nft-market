@@ -23,9 +23,49 @@ import (
 var ErrChainSourceUnavailable = errors.New("authoritative native source unavailable")
 var ErrChainSourceYield = errors.New("authoritative native source yielded provider capacity")
 var ErrChainSourceEvidence = errors.New("invalid authoritative native source evidence")
+
+// ErrChainSourceThrottled marks a bridge resource-exhausted answer. It is always
+// joined with the AdmissionError cooldown, so retry handling is unchanged.
+var ErrChainSourceThrottled = errors.New("authoritative native source throttled")
 var ErrChainCheckpointContradiction = errors.New("durable chain point no longer intersects; explicit recovery required")
 
 type AdderSource struct{ Client *Client }
+
+// Fixed, non-secret names of the steps of AdderSource.openStream.
+const (
+	OpenPhaseProof        = "proof"         // independent Ogmios checkpoint proof
+	OpenPhaseSpawn        = "spawn"         // bridge process start
+	OpenPhaseRequestRate  = "request_rate"  // utxorpc request-rate admission
+	OpenPhaseBridgeVerify = "bridge_verify" // bridge genesis verification
+	OpenPhaseSession      = "session"       // utxorpc shared session slot
+	OpenPhaseBridgeOpen   = "bridge_open"   // bridge stream open
+)
+
+// OpenPhaseError records which open step failed. It changes no error identity
+// (Unwrap) and exposes only a fixed phase name.
+type OpenPhaseError struct {
+	Phase string
+	Err   error
+}
+
+func (e OpenPhaseError) Error() string { return e.Err.Error() }
+func (e OpenPhaseError) Unwrap() error { return e.Err }
+
+// OpenPhase returns the failed open step, or "" when err carries none.
+func OpenPhase(err error) string {
+	var p OpenPhaseError
+	if errors.As(err, &p) {
+		return p.Phase
+	}
+	return ""
+}
+
+func inPhase(phase string, err error) error {
+	if err == nil {
+		return nil
+	}
+	return OpenPhaseError{Phase: phase, Err: err}
+}
 
 func NewConfiguredChainSource(c *Client) (ChainSource, error) {
 	if c.Config.HistorySource != "adder" {
@@ -161,7 +201,7 @@ func (a *AdderSource) openStream(ctx context.Context, cp Checkpoint, prove bool)
 	ctx = WithAdmissionClass(ctx, AdmissionIngestion)
 	if prove {
 		if err := c.VerifyChainCheckpoint(ctx, cp); err != nil {
-			return nil, err
+			return nil, inPhase(OpenPhaseProof, err)
 		}
 	}
 	processCtx, cancel := context.WithTimeout(ctx, 7*time.Second)
@@ -183,7 +223,7 @@ func (a *AdderSource) openStream(ctx context.Context, cp Checkpoint, prove bool)
 	cmd.Stderr = io.Discard
 	if err = cmd.Start(); err != nil {
 		cancel()
-		return nil, ErrChainSourceUnavailable
+		return nil, inPhase(OpenPhaseSpawn, ErrChainSourceUnavailable)
 	}
 	s := &adderStream{client: c, initial: cp, cancel: cancel, done: make(chan struct{}), encoder: json.NewEncoder(stdin), scanner: bufio.NewScanner(stdout), delivered: map[Point]int64{}}
 	s.deadline, _ = processCtx.Deadline()
@@ -197,23 +237,23 @@ func (a *AdderSource) openStream(ctx context.Context, cp Checkpoint, prove bool)
 	}()
 	release, err := c.AcquireAdmission(ctx, "utxorpc")
 	if err != nil {
-		return nil, err
+		return nil, inPhase(OpenPhaseRequestRate, err)
 	}
 	_, err = s.exchange(ctx, bridgeCommand{Op: "verify", URL: c.Config.UTxORPCURL, Key: c.Config.UTxORPCKey, KeyHeader: c.Config.UTxORPCKeyHeader, Magic: c.Config.Public.NetworkMagic})
 	release()
 	if err != nil {
-		return nil, err
+		return nil, inPhase(OpenPhaseBridgeVerify, err)
 	}
 	s.lease, err = c.AcquireProviderSession(ctx, "utxorpc")
 	if err != nil {
-		return nil, err
+		return nil, inPhase(OpenPhaseSession, err)
 	}
 	s.lease.OnExpireChecked(func() error { s.closePhysical(); return nil })
 	if deadline := s.lease.Deadline(); !deadline.IsZero() && deadline.Before(s.deadline) {
 		s.deadline = deadline
 	}
 	if _, err = s.exchange(ctx, bridgeCommand{Op: "open", Point: cp.Point}); err != nil {
-		return nil, err
+		return nil, inPhase(OpenPhaseBridgeOpen, err)
 	}
 	failed = false
 	return s, nil
@@ -251,7 +291,7 @@ func (s *adderStream) exchange(ctx context.Context, q bridgeCommand) (bridgeFram
 			if err := s.client.admissionCooldown(cooldownCtx, "utxorpc", 30*time.Second); err != nil {
 				return f, err
 			}
-			return f, AdmissionError{RetryAfter: 30 * time.Second}
+			return f, errors.Join(ErrChainSourceThrottled, AdmissionError{RetryAfter: 30 * time.Second})
 		}
 		if f.Error == "unavailable" {
 			return f, ErrChainSourceUnavailable

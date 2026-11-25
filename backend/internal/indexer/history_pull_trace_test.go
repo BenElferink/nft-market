@@ -39,13 +39,18 @@ func TestHistoryStopReasonClassification(t *testing.T) {
 		}
 	}
 	for err, want := range map[error]string{
-		nil:                                  "",
-		provider.ErrChainSourceYield:         "",
-		context.Canceled:                     "context",
-		errHistoryRollback:                   "rollback",
-		provider.ErrChainSourceEvidence:      "evidence",
-		provider.ErrChainSourceUnavailable:   "unavailable",
-		errors.New("https://user:pw@host/x"): "other",
+		nil:                                              "",
+		provider.ErrChainSourceYield:                     "",
+		context.Canceled:                                 "context",
+		errHistoryRollback:                               "rollback",
+		provider.ErrChainSourceEvidence:                  "evidence",
+		provider.ErrChainSourceUnavailable:               "unavailable",
+		errors.New("https://user:pw@host/x"):             "other",
+		provider.AdmissionError{RetryAfter: time.Second}: "admission",
+		provider.ErrAdmissionUnavailable:                 "admission_unavailable",
+		provider.ErrAdmissionLeaseLost:                   "lease_lost",
+		errors.Join(provider.ErrChainSourceThrottled, provider.AdmissionError{RetryAfter: 30 * time.Second}): "throttled",
+		fmt.Errorf("wrapped: %w", provider.AdmissionError{RetryAfter: time.Second}):                          "admission",
 	} {
 		if got := historyErrorClass(err); got != want {
 			t.Fatalf("%v: got %q want %q", err, got, want)
@@ -140,5 +145,29 @@ func TestWorkerMetricsSnapshotShapeForHistoryFields(t *testing.T) {
 	raw, _ = json.Marshal(WorkerMetrics{SchemaVersion: 1})
 	if strings.Contains(string(raw), "historyCursor") || strings.Contains(string(raw), "lastPull") {
 		t.Fatal("absent history fields must be omitted", string(raw))
+	}
+}
+
+func TestHistoryErrorPhaseKeepsClassAndHidesText(t *testing.T) {
+	err := provider.OpenPhaseError{Phase: provider.OpenPhaseSession, Err: provider.AdmissionError{RetryAfter: time.Second}}
+	if historyErrorClass(err) != "admission" || provider.OpenPhase(err) != "session" {
+		t.Fatal(historyErrorClass(err), provider.OpenPhase(err))
+	}
+	if _, ok := provider.AdmissionRetryDelay(err); !ok {
+		t.Fatal("phase wrapper must not hide retry classification")
+	}
+	if provider.OpenPhase(errors.New("x")) != "" || provider.OpenPhase(nil) != "" {
+		t.Fatal("unexpected phase")
+	}
+	var buf bytes.Buffer
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
+	defer slog.SetDefault(old)
+	e := &Engine{WorkerStatus: &WorkerStatus{}}
+	secret := provider.OpenPhaseError{Phase: provider.OpenPhaseBridgeOpen, Err: errors.Join(provider.ErrChainSourceThrottled, errors.New("https://k:s@host"))}
+	e.recordHistoryPull(newHistoryPullTrace("native"), 1, 2, historyPull{}, secret)
+	out := buf.String()
+	if !strings.Contains(out, "error_class=throttled") || !strings.Contains(out, "error_phase=bridge_open") || strings.Contains(out, "host") {
+		t.Fatal(out)
 	}
 }

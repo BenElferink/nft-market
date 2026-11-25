@@ -73,6 +73,16 @@ func historyErrorClass(err error) string {
 		return "evidence"
 	case errors.Is(err, provider.ErrChainSourceUnavailable):
 		return "unavailable"
+	case errors.Is(err, provider.ErrChainSourceThrottled):
+		return "throttled"
+	case errors.Is(err, provider.ErrAdmissionLeaseLost):
+		return "lease_lost"
+	case errors.Is(err, provider.ErrAdmissionUnavailable):
+		return "admission_unavailable"
+	}
+	var capacity provider.AdmissionError
+	if errors.As(err, &capacity) {
+		return "admission"
 	}
 	return "other"
 }
@@ -109,6 +119,10 @@ func (e *Engine) recordHistoryPull(tr *historyPullTrace, fromHeight, fromSlot in
 	}
 	if class := historyErrorClass(err); class != "" {
 		attrs = append(attrs, "error_class", class)
+		// Fixed step name of a failed native open; never provider text.
+		if phase := provider.OpenPhase(err); phase != "" {
+			attrs = append(attrs, "error_phase", phase)
+		}
 	}
 	// An idle pull at the tip yields every cycle; keep it out of INFO and out
 	// of lastPull so the snapshot shows the last pull that did real work.
