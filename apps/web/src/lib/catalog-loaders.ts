@@ -1,7 +1,7 @@
 import "server-only";
 import { cache } from "react";
 import { connection } from "next/server";
-import { createAPIClient, type ActivityEvent, type Catalog, type operations } from "@aggro/api";
+import { APIError, createAPIClient, type ActivityEvent, type Catalog, type operations } from "@aggro/api";
 import type { ChainId, CollectionRecord } from "@aggro/types";
 import { collectionNeedsMintImage } from "@aggro/types";
 
@@ -67,7 +67,11 @@ export const loadAssetPage = cache(async (unit: string, chain: ChainId = "cardan
   await connection();
   if (chain !== "cardano") return { catalog: EMPTY_CATALOG, resolved: null, story: { events: [], headline: "This chain is not available yet." } };
   try { return await live.asset({ path: { chain, unit } }); }
-  catch { return { catalog: { ...EMPTY_CATALOG, loadError: "Asset market could not be loaded." }, resolved: null, story: { events: [], headline: "Asset market is temporarily unavailable." } }; }
+  catch (error) {
+    // 404 or 400 means the unit names nothing (resolved: null, no loadError): the route 404s. Anything else is an outage.
+    if (error instanceof APIError && (error.status === 404 || error.status === 400)) return { catalog: EMPTY_CATALOG, resolved: null, story: { events: [], headline: "No recorded market activity yet." } };
+    return { catalog: { ...EMPTY_CATALOG, loadError: "Asset market could not be loaded." }, resolved: null, story: { events: [], headline: "Asset market is temporarily unavailable." } };
+  }
 });
 export const loadAssetActivity = cache(async (unit: string, chain: ChainId = "cardano") => {
   await connection(); if (chain !== "cardano") return []; return live.activity({ query: { unit } });

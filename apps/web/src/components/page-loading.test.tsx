@@ -1,6 +1,6 @@
 import { afterEach, expect, it } from "vitest";
 import { cleanup, render, screen } from "@testing-library/react";
-import Loading from "./loading";
+import { PageLoading as Loading } from "./page-loading";
 
 afterEach(cleanup);
 it("exposes the page skeleton as a named loading status", () => {

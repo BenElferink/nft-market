@@ -1,9 +1,9 @@
 import { PageIntro } from "@/components/page-intro";
 import { Suspense } from "react";
 import { pageMetadata } from "@/lib/site";
-import { AllCollectionsSection } from "./all-collections-section";
-import { AllCollectionsSkeleton, TopCollectionsSkeleton } from "./collections-skeletons";
-import { TopCollectionsSection } from "./top-collections-section";
+import { AllCollectionsSection } from "../all-collections-section";
+import { AllCollectionsSkeleton, TopCollectionsSkeleton } from "../collections-skeletons";
+import { TopCollectionsSection } from "../top-collections-section";
 
 export const dynamic = "force-dynamic";
 

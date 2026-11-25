@@ -14,11 +14,20 @@ async function settle<T>(read: () => Promise<T>): Promise<Settled<T>> {
   try { return { ok: true, data: await read() }; } catch { return { ok: false }; }
 }
 
-/** The fast collection document. Only a genuine 404 is "not found"; other failures propagate to the route error boundary. */
+/** A collection id the API can never know: not 56 lowercase hex characters (the API answers these with 400). */
+export function isPolicyId(value: string): boolean { return /^[0-9a-f]{56}$/.test(value); }
+
+/** An API answer that means "this id names nothing": 404, or 400 for a malformed id. Anything else is an outage. */
+export function isUnknownIdError(error: unknown): boolean {
+  return error instanceof APIError && (error.status === 404 || error.status === 400);
+}
+
+/** The fast collection document. Only an unknown id is "not found"; other failures propagate to the route error boundary. */
 export const loadCollectionHead = cache(async (policy: string, chain: ChainId) => {
+  if (!isPolicyId(policy)) return undefined;
   try { return await loadCollectionByPolicy(policy, chain); }
   catch (error) {
-    if (error instanceof APIError && error.status === 404) return undefined;
+    if (isUnknownIdError(error)) return undefined;
     throw error;
   }
 });

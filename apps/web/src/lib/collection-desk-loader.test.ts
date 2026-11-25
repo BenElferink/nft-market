@@ -9,11 +9,22 @@ vi.mock("./catalog-loaders", () => ({
 import { loadCollectionActivityPart, loadCollectionDeskPart, loadCollectionHead } from "./collection-desk-loader";
 
 describe("collection page loaders", () => {
-  it("maps only a 404 to not found", async () => {
+  const policy = "a".repeat(56);
+  it("maps an unknown id (404, or 400 for a malformed one) to not found and everything else to an error", async () => {
     mocks.collection.mockRejectedValueOnce(new APIError(404, "missing"));
-    await expect(loadCollectionHead("p", "cardano")).resolves.toBeUndefined();
+    await expect(loadCollectionHead(policy, "cardano")).resolves.toBeUndefined();
+    mocks.collection.mockRejectedValueOnce(new APIError(400, "Invalid policy ID."));
+    await expect(loadCollectionHead(policy, "cardano")).resolves.toBeUndefined();
     mocks.collection.mockRejectedValueOnce(new APIError(503, "down"));
-    await expect(loadCollectionHead("p", "cardano")).rejects.toThrow("down");
+    await expect(loadCollectionHead(policy, "cardano")).rejects.toThrow("down");
+    mocks.collection.mockRejectedValueOnce(new TypeError("fetch failed"));
+    await expect(loadCollectionHead(policy, "cardano")).rejects.toThrow("fetch failed");
+  });
+  it("answers a malformed policy id without asking the API", async () => {
+    mocks.collection.mockClear();
+    await expect(loadCollectionHead("deadbeef", "cardano")).resolves.toBeUndefined();
+    await expect(loadCollectionHead(policy.toUpperCase(), "cardano")).resolves.toBeUndefined();
+    expect(mocks.collection).not.toHaveBeenCalled();
   });
   it("settles a failed desk or activity read instead of rejecting", async () => {
     mocks.desk.mockRejectedValue(new APIError(503, "timeout"));

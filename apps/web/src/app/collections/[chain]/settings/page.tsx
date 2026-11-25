@@ -1,5 +1,5 @@
 import { notFound, redirect } from "next/navigation";
-import { loadCollectionByPolicy } from "@/lib/catalog-loaders";
+import { loadCollectionHead } from "@/lib/collection-desk-loader";
 import { chainFromSegment, collectionPath } from "@aggro/types";
 
 export const metadata = {
@@ -13,7 +13,7 @@ export default async function CollectionSettingsOrLegacy({
 }) {
   const { chain: segment } = await params;
   if (chainFromSegment(segment)) notFound();
-  const collection = await loadCollectionByPolicy(segment);
+  const collection = await loadCollectionHead(segment, "cardano");
   if (!collection) notFound();
   redirect(collectionPath(segment, collection.chain));
 }
