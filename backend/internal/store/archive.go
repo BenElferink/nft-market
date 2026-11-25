@@ -125,6 +125,11 @@ func (a *EvidenceArchive) Capture(ctx context.Context, tx pgx.Tx, p evidence.Pay
 	return CaptureEvidence(ctx, tx, p, c)
 }
 
+// ErrDatumSelectionBusy reports that the next datum in hash order is locked by
+// another writer, usually a discovery commit. Nothing was selected and the
+// keyset must stay where it is.
+var ErrDatumSelectionBusy = errors.New("archive datum selection busy")
+
 // EnqueueHistoricalDatums selects only datum preimages already retained for
 // application outputs. Unreferenced chain data is never selected. Hash-keyset
 // progress is returned to the caller for durable scheduling; malformed rows stop.
@@ -168,11 +173,12 @@ func (a *EvidenceArchive) EnqueueHistoricalDatums(ctx context.Context, after str
 		return after, 0, err
 	}
 	err = a.DB.WithTx(ctx, func(tx pgx.Tx) error {
-		// Take every selected datum row first, in hash order, before any archive
-		// row: discovery's commit does the same, so neither can hold one datum
-		// row while waiting for another that the other holds. Discovery keeps its
-		// rows for its whole commit, so bound the wait below the operation
-		// timeout; the worker retries a lock_not_available batch.
+		// Take the selected datum rows first, before any archive row, and never
+		// wait for one: discovery holds the rows it reveals for its whole commit
+		// and may meet a row this pass holds (NFT-461). Bind only the prefix
+		// below the first busy row, so the hash keyset skips nothing; a pass
+		// whose first row is busy leaves the keyset for the next pass. The
+		// timeout bounds every other wait below the operation budget.
 		if _, e := tx.Exec(ctx, `SET LOCAL lock_timeout='5s'`); e != nil {
 			return e
 		}
@@ -180,8 +186,18 @@ func (a *EvidenceArchive) EnqueueHistoricalDatums(ctx context.Context, after str
 		for i, r := range selected {
 			hashes[i] = r.hash
 		}
-		if e := LockDatumRows(ctx, tx, hashes); e != nil {
+		locked, e := lockFreeDatumRows(ctx, tx, hashes)
+		if e != nil {
 			return e
+		}
+		for i, r := range selected {
+			if !locked[r.hash] {
+				selected = selected[:i]
+				break
+			}
+		}
+		if len(selected) == 0 && len(hashes) > 0 {
+			return ErrDatumSelectionBusy
 		}
 		for _, r := range selected {
 			raw, e := hex.DecodeString(r.cbor)

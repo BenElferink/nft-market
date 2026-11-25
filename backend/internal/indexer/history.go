@@ -253,11 +253,6 @@ func (e *Engine) historyPoint(ctx context.Context) (provider.Point, error) {
 	return p, nil
 }
 
-// Called inside the same lease-fenced commit as the independent history cursor.
-// No output, mint, datum or queue item survives a crash without its chain point.
-// reduceHistoryBlock applies an already decoded ordered block. Only retained
-// dependencies are resolved under the transaction locks; provider and codec work
-// has finished before the queue fence is acquired.
 // historyDatumInsertSQL keeps only preimages referenced by retained outputs.
 // ON CONFLICT DO UPDATE locks an existing row even when its WHERE is false.
 const historyDatumInsertSQL = `INSERT INTO chain_history_datums(hash,cbor) SELECT $1,$2 WHERE EXISTS(SELECT FROM chain_history_outputs WHERE body->>'datum_hash'=$1) ON CONFLICT(hash) DO UPDATE SET cbor=EXCLUDED.cbor WHERE chain_history_datums.cbor IS NULL RETURNING hash`
@@ -278,6 +273,11 @@ func lockHistoryDatums(ctx context.Context, tx pgx.Tx, plans []decodedHistoryBlo
 	return store.LockDatumRows(ctx, tx, hashes)
 }
 
+// Called inside the same lease-fenced commit as the independent history cursor.
+// No output, mint, datum or queue item survives a crash without its chain point.
+// reduceHistoryBlock applies an already decoded ordered block. Only retained
+// dependencies are resolved under the transaction locks; provider and codec work
+// has finished before the queue fence is acquired.
 func (e *Engine) reduceHistoryBlock(ctx context.Context, tx pgx.Tx, plan decodedHistoryBlock, refreshPolicies map[string]*policyMediaState) error {
 	if err := ctx.Err(); err != nil {
 		return err

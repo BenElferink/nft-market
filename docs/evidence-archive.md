@@ -46,15 +46,18 @@ under stale or missing statistics
 (`TestArchiveDependenciesReadOnlyTheirTransaction`).
 
 Discovery and the archive's datum selection each write several
-`chain_history_datums` rows in one transaction. Both take the eviction guard
-(`FOR SHARE`) and then every existing datum row they may write, in ascending hash
-order, before any other datum or archive row (`store.LockDatumRows`). Discovery
-does this once per pull, before the first block, for every datum hash the pull
-reveals; it then holds those rows until the commit. The selection bounds its wait
-with a 5-second `lock_timeout`. Without one shared order the two deadlocked:
-discovery revealed datums in ledger order while selection bound them in hash
-order (NFT-461,
-`TestHistoryCommitAndArchiveDatumSelectionShareDatumRowOrder`).
+`chain_history_datums` rows in one transaction. Discovery reveals datums in
+ledger order and holds them until its commit, so the selection must never wait
+on a datum row while it holds another (NFT-461). The selection shares the
+eviction guard, then locks its rows in hash order with `FOR UPDATE SKIP LOCKED`
+before touching any archive row. It binds only the prefix below the first busy
+row, so the hash keyset skips nothing. If the first row is busy the pass leaves
+the keyset unchanged and still runs delivery and retention. A 5-second
+`lock_timeout` bounds its other waits. Discovery shares the guard and locks
+every existing row its pull reveals, in hash order, before the first block
+(`store.LockDatumRows`), the same order `PinHistoricalDatums` uses
+(`TestHistoryCommitAndArchiveDatumSelectionShareDatumRowOrder`,
+`TestArchiveDatumSelectionNeverWaitsOnDiscoveryDatumRows`).
 
 A worker claims at most 64 records and at most 16 MiB of original bytes. It
 individually gzip-compresses records, deterministically names the pack using both

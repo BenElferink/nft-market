@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -22,9 +23,20 @@ import (
 // NFT-461: a discovery commit revealed retained datums in ledger order while
 // the archive's datum selection bound them in hash order. Each held one datum
 // row and waited for the other's; PostgreSQL broke the cycle with 40P01, and
-// an archive victim stopped the broker. This replays that interleaving with the
+// an archive victim stopped the broker. These replay that interleaving with the
 // real chain-discover job and the real archive selection.
 func TestHistoryCommitAndArchiveDatumSelectionShareDatumRowOrder(t *testing.T) {
+	historyArchiveDatumInterleaving(t, false)
+}
+
+// A datum row committed by another writer after discovery's pre-lock is not
+// covered by it, so the selection itself must not wait on a datum row.
+func TestArchiveDatumSelectionNeverWaitsOnDiscoveryDatumRows(t *testing.T) {
+	historyArchiveDatumInterleaving(t, true)
+}
+
+func historyArchiveDatumInterleaving(t *testing.T, lateLowRow bool) {
+	t.Helper()
 	e := integrationEngine(t)
 	e.Provider.Config.HistorySource = "ogmios"
 	watched := historyAddress(t, "1")
@@ -34,7 +46,8 @@ func TestHistoryCommitAndArchiveDatumSelectionShareDatumRowOrder(t *testing.T) {
 	seedHistoryCursor(t, e, 100)
 	a := &store.EvidenceArchive{DB: e.DB, Objects: &archivetest.Memory{}, Policy: archive.Policy{Bucket: "private-evidence-test", Prefix: "evidence/", Network: "mainnet"}}
 
-	// Two preimages already retained for earlier outputs, not yet archived.
+	// Two preimages retained for earlier outputs, not yet archived. With
+	// lateLowRow the lower one is committed only after discovery has started.
 	type retained struct{ hash, cbor string }
 	datums := []retained{}
 	for i, raw := range [][]byte{{0x01}, {0x02}} {
@@ -44,13 +57,20 @@ func TestHistoryCommitAndArchiveDatumSelectionShareDatumRowOrder(t *testing.T) {
 		if _, err := e.DB.Pool.Exec(ctx, `INSERT INTO chain_history_outputs(outref,transaction_id,output_index,address,created_slot,units,body,created_tx_index) VALUES($1,$2,0,'watched-fixture',50,'{}',$3,0)`, creator+"#0", creator, store.JSON(store.Document{"transaction_id": creator, "output_index": 0, "datum_hash": d.hash})); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := e.DB.Pool.Exec(ctx, `INSERT INTO chain_history_datums(hash,cbor) VALUES($1,$2)`, d.hash, d.cbor); err != nil {
-			t.Fatal(err)
-		}
 		datums = append(datums, d)
 	}
 	sort.Slice(datums, func(i, j int) bool { return datums[i].hash < datums[j].hash })
 	low, high := datums[0], datums[1]
+	retain := func(d retained) {
+		t.Helper()
+		if _, err := e.DB.Pool.Exec(ctx, `INSERT INTO chain_history_datums(hash,cbor) VALUES($1,$2)`, d.hash, d.cbor); err != nil {
+			t.Fatal(err)
+		}
+	}
+	retain(high)
+	if !lateLowRow {
+		retain(low)
+	}
 
 	// The next two blocks reveal them again: the higher hash first, then a
 	// watched output and the lower hash.
@@ -130,6 +150,9 @@ func TestHistoryCommitAndArchiveDatumSelectionShareDatumRowOrder(t *testing.T) {
 	job := claimWork(t, e, Work{Kind: "chain-discover"})
 	go func() { discovered <- e.Process(ctx, job) }()
 	waitForLockWait("discovery", `$1=ANY(pg_blocking_pids(pid))`)
+	if lateLowRow {
+		retain(low)
+	}
 
 	type selection struct {
 		count int
@@ -140,22 +163,51 @@ func TestHistoryCommitAndArchiveDatumSelectionShareDatumRowOrder(t *testing.T) {
 		_, count, err := a.EnqueueHistoricalDatums(ctx, "", archive.MaxRecords)
 		selected <- selection{count, err}
 	}()
-	// The archive now waits on discovery, which holds the higher hash.
-	waitForLockWait("archive selection", `NOT $1=ANY(pg_blocking_pids(pid))`)
+	// Let the selection finish, or block on a lock held by discovery.
+	var firstPass *selection
+	for deadline := time.Now().Add(10 * time.Second); firstPass == nil; time.Sleep(10 * time.Millisecond) {
+		select {
+		case r := <-selected:
+			firstPass = &r
+			continue
+		default:
+		}
+		var waiting bool
+		if err = e.DB.Pool.QueryRow(ctx, `SELECT EXISTS(SELECT FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock' AND cardinality(pg_blocking_pids(pid))>0 AND NOT $1=ANY(pg_blocking_pids(pid)))`, pausePID).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		if waiting {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("archive selection neither finished nor waited")
+		}
+	}
 	if err = pause.Rollback(ctx); err != nil {
 		t.Fatal(err)
 	}
-	// Discovery reaches the lower hash. With mismatched orders the archive holds
-	// it, and one side fails with 40P01 after deadlock_timeout.
+	// Discovery reaches the lower hash. Had the selection locked it and then
+	// waited for the higher one, one side would now fail with 40P01.
 	if err = <-discovered; err != nil {
 		t.Fatal("discovery commit failed", err)
 	}
-	if r := <-selected; r.err != nil || r.count != 2 {
-		t.Fatal("archive datum selection failed", r.count, r.err)
+	if firstPass == nil {
+		r := <-selected
+		firstPass = &r
+	}
+	if firstPass.err != nil && !errors.Is(firstPass.err, store.ErrDatumSelectionBusy) {
+		t.Fatal("archive datum selection failed", firstPass.count, firstPass.err)
 	}
 	var slot int64
 	if err = e.DB.Pool.QueryRow(ctx, `SELECT slot FROM chain_history_cursor WHERE chain='cardano'`).Scan(&slot); err != nil || slot != 300 {
 		t.Fatal("discovery did not commit both blocks", slot, err)
+	}
+	// Later passes bind whatever the busy pass deferred.
+	after := ""
+	for range 3 {
+		if after, _, err = a.EnqueueHistoricalDatums(ctx, after, archive.MaxRecords); err != nil {
+			t.Fatal(err)
+		}
 	}
 	var bound int
 	if err = e.DB.Pool.QueryRow(ctx, `SELECT count(*) FROM chain_history_datums WHERE hash=ANY($1) AND archive_record_id IS NOT NULL`, []string{low.hash, high.hash}).Scan(&bound); err != nil || bound != 2 {
