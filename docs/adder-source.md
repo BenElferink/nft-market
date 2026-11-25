@@ -88,6 +88,14 @@ CIP-68 references project four asset rows each, and per-policy media and
 collection refreshes grow with policy size. Watch `commit_ms` in the
 `history pull` log; lease-loss coupling is tracked in NFT-411. Ogmios and legacy
 discovery keep the 48-unit bound.
+The backend takes the shared provider session slot before it spawns the child,
+so the child's seven-second process budget (capped at the lease deadline) starts
+at spawn and is not spent waiting for the slot; `session_wait_ms` in the
+`history pull` log shows that wait. A failed release is logged at once as
+`provider session release failed` (WARN, with provider, network, port digest,
+token, attempt and a fixed error category); a retry that lands logs its attempt
+count at INFO and exhausted retries log `provider session release abandoned`
+at ERROR.
 The child owns a six-second cancellation deadline and a seven-second hard exit
 which survive backend death. An independently watched parent pipe cancels a
 stalled provider immediately on EOF. Cancellation also closes blocked output.

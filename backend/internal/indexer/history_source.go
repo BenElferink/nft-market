@@ -62,7 +62,11 @@ func (e *Engine) pullChainSourceTraced(ctx context.Context, cp provider.Checkpoi
 	}
 	tr.open = time.Since(tr.started)
 	if err != nil {
+		tr.sessionWait = provider.OpenSessionWait(err)
 		return historyPull{}, nil, err
+	}
+	if w, ok := s.(provider.SessionWaiter); ok {
+		tr.sessionWait = w.SessionWait()
 	}
 	streamStart := time.Now()
 	pull, pullErr := pullNativeHistoryBounded(ctx, s, cp, blocks, unitLimit, target)

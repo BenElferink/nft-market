@@ -12,14 +12,17 @@ import (
 // historyPullTrace records where one discovery pull spends its time. It only
 // measures existing boundaries; it never changes pull, proof or commit order.
 type historyPullTrace struct {
-	source    string
-	started   time.Time
-	open      time.Duration // checkpoint proof plus process/session setup
-	stream    time.Duration // buffering blocks until the source is closed
-	stability time.Duration // independent node stability proof
-	decode    time.Duration // original block decoding before the SQL fence
-	commit    time.Duration // fenced SQL commit
-	ack       time.Duration // cursor re-read plus native acknowledgement
+	source  string
+	started time.Time
+	open    time.Duration // checkpoint proof plus process/session setup
+	// sessionWait is the part of open spent waiting for the shared native
+	// provider session slot; a stuck slot shows here at once.
+	sessionWait time.Duration
+	stream      time.Duration // buffering blocks until the source is closed
+	stability   time.Duration // independent node stability proof
+	decode      time.Duration // original block decoding before the SQL fence
+	commit      time.Duration // fenced SQL commit
+	ack         time.Duration // cursor re-read plus native acknowledgement
 
 	mediaQueries int // latest-mint media statements run by the commit
 	// checkpointProof is "proved" or "reused" for a native pull; empty otherwise.
@@ -113,7 +116,7 @@ func (e *Engine) recordHistoryPull(tr *historyPullTrace, fromHeight, fromSlot in
 	reason := historyStopReason(pull.stop, err)
 	attrs := []any{"source", tr.source, "stop_reason", reason, "blocks", len(pull.blocks), "bytes", pull.bytes, "minted_units", countMintedUnits(pull.blocks),
 		"from_height", fromHeight, "from_slot", fromSlot, "to_height", toHeight, "to_slot", toSlot,
-		"open_ms", ms(tr.open), "stream_ms", ms(tr.stream), "stability_ms", ms(tr.stability), "decode_ms", ms(tr.decode), "commit_ms", ms(tr.commit), "ack_ms", ms(tr.ack), "total_ms", ms(total), "media_queries", tr.mediaQueries}
+		"open_ms", ms(tr.open), "session_wait_ms", ms(tr.sessionWait), "stream_ms", ms(tr.stream), "stability_ms", ms(tr.stability), "decode_ms", ms(tr.decode), "commit_ms", ms(tr.commit), "ack_ms", ms(tr.ack), "total_ms", ms(total), "media_queries", tr.mediaQueries}
 	if tr.checkpointProof != "" && tr.source == "native" {
 		attrs = append(attrs, "checkpoint_proof", tr.checkpointProof)
 	}
