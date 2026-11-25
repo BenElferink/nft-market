@@ -244,8 +244,10 @@ same owner inputs as the other fixed upgrades; idempotent; it creates only the
 NOLOGIN NOINHERIT `aggro_render_console` group, works on an empty target and refuses
 an unsafe existing group or an already retired database), restore (a base-only
 dump also needs the provider recovery upgrade first), then run
-`operator upgrade-retire-console-v1`, which removes the group again. Verify the
-restored database against the same two-receipt runtime check as a fresh install.
+`operator upgrade-retire-console-v1`, which removes the group again. A dump taken
+before the UTxO RPC expiry reclaim also needs
+`operator upgrade-utxorpc-reclaim-v1`. Verify the restored database against the
+same receipt runtime check as a fresh install.
 
 Native target PITR, recovery-key availability, seven scheduled receipts, source
 object reachability, restore isolation, RPO and RTO remain deployment acceptance
