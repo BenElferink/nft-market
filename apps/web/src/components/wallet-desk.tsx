@@ -50,7 +50,9 @@ import {
 import { PageIntro } from "@/components/page-intro";
 import { TxConfirmDrawer } from "@/components/tx-confirm-drawer";
 import { StagedMigrationControl } from "@/components/staged-migration-control";
-import { VirtualGrid } from "@/components/virtual-grid";
+import { WindowFeed } from "@/components/window-feed";
+import { useDeskFeed } from "@/lib/use-desk-feed";
+import { feedRestoreKey } from "@/lib/scroll-restore";
 import { useWalletSession } from "@/components/wallet-session";
 import { shortAddr } from "@/lib/address";
 import { identitySameAccount, ownsWalletPage, sessionIdentity } from "@/lib/cardano-address";
@@ -69,6 +71,9 @@ import {
 } from "@/lib/wallet-inventory";
 
 const EMPTY_LISTINGS: Listing[] = [];
+
+const inventoryKey = (item: InventoryItem) =>
+  item.status === "listed" ? item.listing.projectionId ?? item.listing.id : item.holding.unit;
 
 const EMPTY_COLLECTIONS: readonly Pick<
   CollectionRecord,
@@ -214,6 +219,13 @@ export function WalletDesk({
   }, [holdings, royaltyCollections]);
 
   const rows = tab === "listed" ? inventory.listed : inventory.unlisted;
+  // The held list is complete in memory (the owner lookup stays bounded), so it is a single local page.
+  // It changes while discovery settles: the rows' keys and asks identify it.
+  const rowsSignature = rows.map(item => `${inventoryKey(item)}${item.status === "listed" ? `@${item.listing.priceLovelace}` : ""}`).join("|");
+  const feed = useDeskFeed({
+    infinite: false, queryKey: `${requestKey}:${tab}`, seedKey: "", seed: [], seedHasMore: false,
+    local: rows, localSignature: rowsSignature, getKey: inventoryKey, label: "Assets", estimatedItemHeight: 380,
+  });
   const payoutAddress = pageAddresses.find((value) => /^(addr1|addr_test1)/i.test(value)) ?? "";
 
   return (
@@ -248,13 +260,14 @@ export function WalletDesk({
       ) : lookup && lookup !== "loading" ? (
         <p className="text-sm text-danger">{lookup}</p>
       ) : null}
-      <VirtualGrid
-        items={rows}
-        getKey={(item) =>
-          item.status === "listed" ? item.listing.projectionId ?? item.listing.id : item.holding.unit
-        }
+      <WindowFeed
+        feed={feed}
+        label={tab === "listed" ? "Listed assets" : "Unlisted assets"}
+        noun="assets"
+        restoreKey={feedRestoreKey(`/wallet/${deskChain}/${address}`, { tab, rows: feed.key })}
+        testId="wallet-feed"
+        loadMoreTestId="wallet-load-more"
         estimateRowHeight={380}
-        columns={{ min: 2, mid: 3, max: 4 }}
         empty={lookup && lookup !== "loading" ? null :
           <p className="text-sm text-muted">
             {lookup === "loading"
@@ -264,7 +277,7 @@ export function WalletDesk({
                 : "No unlisted NFTs found in this wallet."}
           </p>
         }
-        render={(item) => (
+        renderItem={(item) => (
           <WalletAsset
             item={item}
             ownPage={ownPage}

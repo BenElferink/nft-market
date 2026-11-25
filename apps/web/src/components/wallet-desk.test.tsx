@@ -86,6 +86,24 @@ describe("WalletDesk", () => {
     expect(screen.queryByRole("button", { name: "List", exact: true })).not.toBeInTheDocument();
   });
 
+  it("keeps a large wallet in page flow and mounts only the rows near the viewport", async () => {
+    const policy = "c".repeat(56);
+    mockHoldings(Array.from({ length: 400 }, (_, index) => {
+      const assetName = index.toString(16).padStart(4, "0");
+      return { unit: policy + assetName, policyId: policy, assetName, name: `Held ${index}`, quantity: "1" };
+    }));
+    render(<ToastProvider><CartProvider><MockWalletSession address="addr1mine" chain="cardano" networkId={1}>
+      <WalletDesk address="addr1mine" listings={[]} />
+    </MockWalletSession></CartProvider></ToastProvider>);
+    fireEvent.click(screen.getByRole("tab", { name: /unlisted/i }));
+    const feed = screen.getByTestId("wallet-feed");
+    await waitFor(() => expect(feed).toHaveAttribute("data-total", "400"));
+    const mounted = Number(feed.getAttribute("data-mounted"));
+    expect(mounted).toBeGreaterThan(0);
+    expect(mounted).toBeLessThan(60);
+    expect(screen.queryByTestId("virtual-grid")).not.toBeInTheDocument();
+  });
+
   it("lets anyone view listed asks without connecting", async () => {
     mockHoldings();
     render(
@@ -104,7 +122,8 @@ describe("WalletDesk", () => {
     expect(screen.getByTestId("chain-badge")).toHaveAttribute("data-chain", "cardano");
     expect(screen.getByTestId("chain-badge")).toHaveTextContent("Cardano");
     expect(screen.getByTestId("wallet-asset").querySelector("[data-testid=chain-badge]")).toBeNull();
-    expect(screen.getByTestId("virtual-grid")).toBeInTheDocument();
+    expect(screen.getByTestId("wallet-feed")).toBeInTheDocument();
+    expect(screen.queryByTestId("virtual-grid")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Unlist" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "List" })).not.toBeInTheDocument();
   });

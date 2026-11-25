@@ -22,11 +22,18 @@ export function useURLSearch(): URLSearchParams {
   return new URLSearchParams(search);
 }
 
-/** Replaces one query parameter without adding a history entry (as collection filters do). */
-export function replaceURLParam(name: string, value: string | undefined) {
+/** Replaces query parameters (`undefined` removes one) without adding a history entry, as collection filters do. */
+export function replaceURLParams(changes: Record<string, string | undefined>) {
   const url = new URL(window.location.href);
-  if (value === undefined) url.searchParams.delete(name);
-  else url.searchParams.set(name, value);
+  for (const [name, value] of Object.entries(changes)) {
+    if (value === undefined) url.searchParams.delete(name);
+    else url.searchParams.set(name, value);
+  }
   window.history.replaceState(window.history.state, "", `${url.pathname}${url.search}${url.hash}`);
   window.dispatchEvent(new Event(CHANGED));
+}
+
+/** Replaces one query parameter without adding a history entry. */
+export function replaceURLParam(name: string, value: string | undefined) {
+  replaceURLParams({ [name]: value });
 }

@@ -10,6 +10,9 @@ import type { CollectionRecord, Listing, TxIntent } from "@aggro/types";
 import { resolveChain } from "@aggro/types";
 import { buyIntent, collectionRoyalty } from "@aggro/tx";
 import { ListingCard } from "@/components/listing-card";
+import { WindowFeed } from "@/components/window-feed";
+import { useDeskFeed } from "@/lib/use-desk-feed";
+import { feedRestoreKey } from "@/lib/scroll-restore";
 import { PageIntro } from "@/components/page-intro";
 import { PageShell } from "@/components/page-shell";
 import { TxConfirmDrawer } from "@/components/tx-confirm-drawer";
@@ -20,6 +23,8 @@ type FavoritesResponse = {
   listings?: Listing[];
   collections?: CollectionRecord[];
 };
+
+const cardKey = (listing: Listing) => `${listing.chain ?? "cardano"}:${listing.asset.unit}`;
 
 function listingFor(ref: FavoriteAsset, listings: Listing[]): Listing | undefined {
   const chain = resolveChain(ref.chain);
@@ -69,6 +74,11 @@ export function FavoritesDesk() {
         return listing ? [listing] : [];
       })
     : [];
+  // The saved favorites are resolved in one batch: a single local page, in the order they were saved.
+  const feed = useDeskFeed({
+    infinite: false, queryKey: "favorites", seedKey: "", seed: [], seedHasMore: false,
+    local: cards, localSignature: cards.map(cardKey).join("|"), getKey: cardKey, label: "Favorites", estimatedItemHeight: 428,
+  });
   let intent: TxIntent | null = null;
   if (pending) {
     const royalty = collectionRoyalty(pending, collections);
@@ -99,9 +109,15 @@ export function FavoritesDesk() {
         }>{items.length === 0 ? "No favorites yet. Open an asset and tap the heart." : "Saved favorites could not be resolved. Try again shortly."}</EmptyState>
       ) : <>
         {ready && cards.length < items.length ? <p role="status" className="text-sm text-muted">Some saved favorites could not be resolved. Try again shortly.</p> : null}
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4" data-testid="favorites-grid">
-          {cards.map((listing) => <ListingCard key={`${listing.chain ?? "cardano"}:${listing.asset.unit}`} listing={listing} collectionTitle={collections.find(row => row.policyId === listing.collectionPolicyId && resolveChain(row.chain) === resolveChain(listing.chain))?.title} onBuy={setPending} />)}
-        </div>
+        <WindowFeed
+          feed={feed}
+          label="Favorites"
+          noun="favorites"
+          restoreKey={feedRestoreKey("/favorites", { rows: feed.key })}
+          testId="favorites-grid"
+          loadMoreTestId="favorites-load-more"
+          renderItem={(listing) => <ListingCard listing={listing} collectionTitle={collections.find(row => row.policyId === listing.collectionPolicyId && resolveChain(row.chain) === resolveChain(listing.chain))?.title} onBuy={setPending} />}
+        />
       </>}
       <TxConfirmDrawer
         open={pending !== null}

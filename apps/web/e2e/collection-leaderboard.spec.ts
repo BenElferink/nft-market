@@ -104,7 +104,7 @@ for (const theme of ["light", "dark"] as const) {
       await expect(desk.getByTestId("top-collections-filters-open")).toBeVisible();
       expect(await assertLeaderboard(desk.getByTestId("top-collections-list"), width)).toEqual(home);
       await expect(page.getByTestId("all-collections").getByPlaceholder("Search collections", { exact: true })).toBeVisible();
-      await expect(page.getByTestId("all-collections").getByTestId("virtual-grid")).toBeVisible();
+      await expect(page.getByTestId("all-collections").getByTestId("collection-feed")).toBeVisible();
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
       if (capture) await page.screenshot({ path: testInfo.outputPath("collections.png") });
     });

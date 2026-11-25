@@ -11,14 +11,21 @@ export function offsetFromCursor(cursor: string | undefined): number {
   return Number.isSafeInteger(offset) && offset > 0 ? offset : 0;
 }
 
+/** A short stable digest of a long signature (FNV-1a), so a feed key stays small however long the list is. */
+export function feedSignature(text: string): string {
+  let hash = 0x811c9dc5;
+  for (let index = 0; index < text.length; index++) hash = Math.imul(hash ^ text.charCodeAt(index), 0x01000193) >>> 0;
+  return `${text.length.toString(36)}-${hash.toString(36)}`;
+}
+
 /**
- * A collection desk list (assets or offers) on the window feed (NFT-457).
+ * A desk list (assets, offers, collections, a wallet's holdings or favorites) on the window feed (NFT-457, NFT-456).
  *
  * `infinite` lists read pages from the desk by offset-as-cursor; the first page reuses the server's
  * `seed` once when the filters are still the defaults. Lists without `infinite` are fully local and
  * arrive as a single page, so one rendering path serves both.
  */
-export function useDeskFeed<T>({ infinite, queryKey, seedKey, seed, seedHasMore, local, fetchPage, select, getKey, label, estimatedItemHeight }: {
+export function useDeskFeed<T>({ infinite, queryKey, seedKey, seed, seedHasMore, local, localSignature, fetchPage, select, getKey, label, estimatedItemHeight }: {
   infinite: boolean;
   queryKey: string;
   /** The query key the server seed answers. */
@@ -27,7 +34,10 @@ export function useDeskFeed<T>({ infinite, queryKey, seedKey, seed, seedHasMore,
   seedHasMore: boolean;
   /** The complete list, for lists that are not paged. */
   local: T[];
-  fetchPage: (offset: number, limit: number, signal: AbortSignal) => Promise<{ items: T[]; hasMore: boolean }>;
+  /** Identifies the content of `local` when its two ends do not (a list that changes in the middle). */
+  localSignature?: string;
+  /** Required for `infinite` lists. */
+  fetchPage?: (offset: number, limit: number, signal: AbortSignal) => Promise<{ items: T[]; hasMore: boolean }>;
   /** Drops rows that must not show; the cursor still advances over them. */
   select?: (items: T[]) => T[];
   getKey: (item: T) => string;
@@ -37,11 +47,11 @@ export function useDeskFeed<T>({ infinite, queryKey, seedKey, seed, seedHasMore,
   const edge = (item: T | undefined) => (item === undefined ? "" : getKey(item));
   // A new server read (for example after a desk Retry) is a new seed and starts a new feed.
   const seedSig = `${seed.length}:${edge(seed[0])}:${edge(seed[seed.length - 1])}:${seedHasMore}`;
-  const feedKey = infinite ? `${queryKey}#${seedSig}` : `local:${queryKey}:${local.length}:${edge(local[0])}:${edge(local[local.length - 1])}`;
+  const feedKey = infinite ? `${queryKey}#${seedSig}` : `local:${queryKey}:${local.length}:${localSignature === undefined ? `${edge(local[0])}:${edge(local[local.length - 1])}` : feedSignature(localSignature)}`;
   // Each seed answers one first read; coming back to the default filters needs a fresh read.
   const seededFor = useRef<string | null>(null);
   const loadPage = useCallback(async (cursor: string | undefined, signal: AbortSignal): Promise<CursorPage<T>> => {
-    if (!infinite) return { items: local, nextCursor: null };
+    if (!infinite || !fetchPage) return { items: local, nextCursor: null };
     const offset = offsetFromCursor(cursor);
     const fresh = seededFor.current !== seedSig;
     seededFor.current = seedSig;

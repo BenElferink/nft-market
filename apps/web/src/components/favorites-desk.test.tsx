@@ -90,6 +90,8 @@ describe("FavoritesDesk", () => {
     expect(await screen.findByRole("button", { name: "Buy" })).toBeEnabled();
     expect(screen.getByTestId("add-to-cart")).toBeEnabled();
     const card = screen.getByTestId("listing-card");
+    expect(screen.getByTestId("favorites-grid")).toHaveAttribute("data-total", "1");
+    expect(within(screen.getByTestId("favorites-grid")).getByRole("feed", { name: "Favorites" })).toContainElement(card);
     expect(card).toHaveAttribute("data-asset-card", "true");
     expect(within(card).getByTestId("listed-badge")).toHaveTextContent("Listed");
     expect(within(card).getByText("Current ask")).toBeInTheDocument();

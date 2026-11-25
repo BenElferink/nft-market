@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
-import { offsetFromCursor, useDeskFeed } from "./use-desk-feed";
+import { feedSignature, offsetFromCursor, useDeskFeed } from "./use-desk-feed";
 
 afterEach(cleanup);
 
@@ -23,6 +23,15 @@ describe("offsetFromCursor", () => {
     expect(offsetFromCursor("48")).toBe(48);
     expect(offsetFromCursor("-3")).toBe(0);
     expect(offsetFromCursor("abc")).toBe(0);
+  });
+});
+
+describe("feedSignature", () => {
+  it("is short, stable and sensitive to the whole text", () => {
+    const long = Array.from({ length: 5000 }, (_, i) => `unit${i}`).join("|");
+    expect(feedSignature(long)).toBe(feedSignature(long));
+    expect(feedSignature(long).length).toBeLessThan(20);
+    expect(feedSignature(long)).not.toBe(feedSignature(long.replace("unit2500", "unit2501")));
   });
 });
 
@@ -75,6 +84,21 @@ describe("useDeskFeed", () => {
     const { result } = setup({ infinite: false, local: rows(0, 5) });
     await waitFor(() => expect(result.current.count).toBe(5));
     expect(result.current.ended).toBe("exhausted");
+  });
+
+  it("starts a new list when a local list changes in the middle, and only then", async () => {
+    const hook = renderHook((props: { local: Row[]; signature: string }) => useDeskFeed<Row>({
+      infinite: false, queryKey: "wallet", seedKey: "", seed: [], seedHasMore: false, local: props.local, localSignature: props.signature,
+      getKey: key, label: "Assets",
+    }), { initialProps: { local: rows(0, 5), signature: "a" } });
+    await waitFor(() => expect(hook.result.current.count).toBe(5));
+    const first = hook.result.current.key;
+    // A new array with the same signature is the same list.
+    hook.rerender({ local: rows(0, 5), signature: "a" });
+    expect(hook.result.current.key).toBe(first);
+    hook.rerender({ local: [{ id: "r0" }, { id: "x" }, ...rows(2, 3)], signature: "b" });
+    expect(hook.result.current.key).not.toBe(first);
+    await waitFor(() => expect(hook.result.current.getItemKey(1)).toBe("x"));
   });
 
   it("surfaces a failed first read as an error, not an empty list", async () => {
