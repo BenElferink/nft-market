@@ -230,15 +230,18 @@ export function WindowFeed<T>({
       if (!meta || meta.count === 0 || meta.start % cols !== 0) continue;
       const first = meta.start / cols;
       const last = Math.floor((meta.start + meta.count - 1) / cols);
-      let total = 0;
+      // A row that was never mounted is laid out at the page's recorded average, else the row estimate, so
+      // a page the reader passed through quickly still comes back with the height it had.
+      const fallback = meta.measuredHeight ? (meta.measuredHeight / meta.count) * cols : seed.current ?? estimateRowHeight;
+      let total = 0, measured = 0;
       for (let row = first; row <= last; row++) {
         const height = rowHeights.current.get(row);
-        if (height === undefined) { total = 0; break; }
-        total += height;
+        if (height !== undefined) measured++;
+        total += height ?? fallback;
       }
-      if (total > 0) current.reportPageHeight(page, total);
+      if (measured > 0) current.reportPageHeight(page, Math.round(total));
     }
-  }, [cols]);
+  }, [cols, estimateRowHeight]);
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined;
     // The anchor is read from the mounted rows, which describe the page only where the window is: when the
