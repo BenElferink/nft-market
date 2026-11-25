@@ -35,7 +35,9 @@ type IPFSProxy struct {
 	Transport http.RoundTripper
 	admission
 	breaker breaker
-	timeout time.Duration // whole-fetch budget; zero means 15 seconds
+	limits  ipfsLimits
+	timeout time.Duration    // whole-fetch budget; zero means 15 seconds
+	now     func() time.Time // negative-cache clock; nil means time.Now
 }
 
 // admission bounds concurrent upstream streams: 80 admitted, 16 fetching.
@@ -45,30 +47,48 @@ type admission struct {
 	slots     chan struct{}
 }
 
-// enter admits one request or writes the rejection. The release func must run
-// when the response is finished.
-func (a *admission) enter(w http.ResponseWriter, r *http.Request) (release func(), ok bool) {
+// admit counts one request against the 80 admitted or writes the 429. The
+// returned func must run when the response is finished.
+func (a *admission) admit(w http.ResponseWriter, r *http.Request) (leave func(), ok bool) {
 	if a.active.Add(1) > 80 {
 		a.active.Add(-1)
 		w.Header().Set("Retry-After", "1")
 		ipfsError(w, r, 429)
 		return nil, false
 	}
+	return func() { a.active.Add(-1) }, true
+}
+
+// enter admits one request and takes an upstream slot, or writes the rejection.
+// The release func must run when the response is finished.
+func (a *admission) enter(w http.ResponseWriter, r *http.Request) (release func(), ok bool) {
+	leave, ok := a.admit(w, r)
+	if !ok {
+		return nil, false
+	}
+	slot, ok := a.takeSlot(r)
+	if !ok {
+		leave()
+		ipfsError(w, r, 502)
+		return nil, false
+	}
+	return func() { slot(); leave() }, true
+}
+
+// takeSlot waits for one of the 16 upstream slots, held until the response is
+// finished. It reports false when the client went away first.
+func (a *admission) takeSlot(r *http.Request) (release func(), ok bool) {
 	a.slotsOnce.Do(func() { a.slots = make(chan struct{}, 16) })
 	select {
 	case a.slots <- struct{}{}:
 	case <-r.Context().Done():
-		a.active.Add(-1)
-		ipfsError(w, r, 502)
 		return nil, false
 	}
 	if r.Context().Err() != nil {
 		<-a.slots
-		a.active.Add(-1)
-		ipfsError(w, r, 502)
 		return nil, false
 	}
-	return func() { <-a.slots; a.active.Add(-1) }, true
+	return func() { <-a.slots }, true
 }
 
 // ValidIPFSReference validates original encoded paths and optional filenames
@@ -249,21 +269,58 @@ func (p *IPFSProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		ipfsError(w, r, 416)
 		return
 	}
-	release, admitted := p.enter(w, r)
-	if !admitted {
-		return
-	}
-	defer release()
 	content := strings.TrimPrefix(raw, "/ipfs/")
 	if r.URL.RawQuery != "" {
 		content += "?" + r.URL.RawQuery
 	}
+	cid, ident := ipfsContentID(content)
+	deadKey := ipfsDeadKey(ident)
+	// A CID/path that recently timed out is refused before it takes anything.
+	if p.limits.isDead(deadKey, p.clock()) {
+		ipfsError(w, r, 502)
+		return
+	}
+	leave, admitted := p.admit(w, r)
+	if !admitted {
+		return
+	}
+	defer leave()
+	// Wait for the per-CID fetch permit before taking a shared upstream slot,
+	// so waiting requests never hold one: a dead CID occupies at most one slot.
+	releaseCID, ok := p.limits.acquire(r.Context(), cid, ipfsPerCIDFetches)
+	if !ok {
+		ipfsError(w, r, 502)
+		return
+	}
+	released := false
+	releaseFetch := func() {
+		if !released {
+			released = true
+			releaseCID()
+		}
+	}
+	defer releaseFetch()
+	// Re-check: the fetch we waited behind may have just marked it dead.
+	if p.limits.isDead(deadKey, p.clock()) {
+		ipfsError(w, r, 502)
+		return
+	}
+	releaseSlot, ok := p.takeSlot(r)
+	if !ok {
+		ipfsError(w, r, 502)
+		return
+	}
+	defer releaseSlot()
 	revalidate := ""
 	if values := r.Header.Values("If-None-Match"); len(values) == 1 && validIPFSETag(values[0]) {
 		revalidate = values[0]
 	}
 	res, err := fetchUpstream(r, requested, upstreamSpec{url: publicIPFSUpstream + content, name: "ipfs", transport: p.Transport, timeout: p.fetchTimeout(), allowMIME: allowedIPFSMIME, ifNoneMatch: revalidate, breaker: &p.breaker})
+	releaseFetch()
 	if err != nil {
+		if deadFetch(r, res, err) {
+			p.limits.markDead(deadKey, p.clock())
+		}
 		if err == errUpstreamBreakerOpen {
 			ipfsError(w, r, 503)
 			return
@@ -481,6 +538,11 @@ func fetchUpstream(r *http.Request, requested ipfsRange, spec upstreamSpec) (res
 		if e != nil {
 			err = errUpstreamUnavailable
 			res.upstreamFailureKind = "body"
+			if ctx.Err() != nil && r.Context().Err() == nil {
+				// Headers arrived but the body stalled until the fetch budget.
+				err = errUpstreamTimeout
+				res.upstreamFailureKind = "timeout"
+			}
 		} else if len(res.first) == 0 {
 			bad("empty")
 		}
