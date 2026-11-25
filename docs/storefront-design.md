@@ -47,7 +47,9 @@ replaced in place. Initial and append errors offer Retry, and append failures
 preserve loaded history. Filter changes cancel stale requests. See
 [activity API](activity-api.md) for pagination, suppression, structured fields
 and deployment order. The activity drawer keeps
-its existing presentation. The server reads the first page for the address's
+its existing presentation; it reads the global feed from the browser when it first
+opens (a skeleton, then rows; Retry on failure) and reuses that read for 15 seconds,
+so the feed is never part of a page's HTML or awaited by the root layout. The server reads the first page for the address's
 filters, so the first rows are in the HTML for guests and crawlers
 (see Window feeds).
 

@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { hasPersistedWallet } from "@/lib/wallet-persistence";
 import { headers } from "next/headers";
 import { Geist, Geist_Mono } from "next/font/google";
-import { loadGlobalActivity, loadShellCatalog } from "@/lib/catalog-loaders";
+import { loadShellCatalog } from "@/lib/catalog-loaders";
 import {
   SITE_DESCRIPTION,
   SITE_HEADLINE,
@@ -89,10 +89,9 @@ export default async function RootLayout({ children }: LayoutProps<"/">) {
   const requestHeaders = await headers();
   const nonce = requestHeaders.get("x-nonce") ?? undefined;
   const restoreWallet = hasPersistedWallet(requestHeaders.get("cookie") ?? "");
-  const [catalog, events] = await Promise.all([
-    loadShellCatalog(),
-    loadGlobalActivity(),
-  ]);
+  // The global activity feed (about 430 KB) is read by the Activity drawer when
+  // it opens; awaiting it here delayed and bloated every page.
+  const catalog = await loadShellCatalog();
   const origin = await siteOrigin();
   const shell = catalogForShell(catalog);
   const renderedAt = requestTime();
@@ -117,7 +116,7 @@ export default async function RootLayout({ children }: LayoutProps<"/">) {
       </head>
       <body className="site-shell min-h-full flex flex-col bg-background text-foreground">
         <LiveClockProvider renderedAt={renderedAt}>
-          <Providers nonce={nonce} restoreWallet={restoreWallet} collections={shell.collections} events={events}>
+          <Providers nonce={nonce} restoreWallet={restoreWallet} collections={shell.collections}>
             <NavProgress />
             <div className="site-content">
               <Shell>{children}</Shell>
