@@ -65,6 +65,28 @@ describe("collection artwork", () => {
     it("passes the API url through the media source resolver unchanged", () => {
       expect(mediaSrc(api("thumb512"), "seed", "logo")).toBe(api("thumb512"));
     });
+    it("loads stored IPFS art by its own unit when the latest mint has none", () => {
+      const logoUnit = `${"a".repeat(56)}000de14002`, bannerUnit = `${"a".repeat(56)}000de14003`;
+      const stored = { ...base, logo: `ipfs://${cid}`, banner: `${P}${cid}`, logoUnit, bannerUnit } as CollectionRecord;
+      expect(collectionArt(stored)).toEqual({
+        logo: `https://api.aggro.pro/ipfs/asset/${logoUnit}/thumb512`,
+        banner: `https://api.aggro.pro/ipfs/asset/${bannerUnit}/large`,
+      });
+      // Owner-locked IPFS art keeps its own unit; the latest-mint unit still wins when derived.
+      expect(collectionArt({ ...stored, mediaOwnerSet: true } as CollectionRecord).banner).toBe(`https://api.aggro.pro/ipfs/asset/${bannerUnit}/large`);
+      expect(collectionArt({ ...stored, latestMintUnit: unit } as CollectionRecord)).toEqual({ logo: api("thumb512"), banner: api("large") });
+    });
+    it("keeps the stored or derived value when stored art has no usable unit", () => {
+      const other = `${"b".repeat(56)}000de14002`;
+      for (const record of [
+        { ...base, logo: `ipfs://${cid}`, banner: `ipfs://${cid}` },
+        { ...base, logo: `ipfs://${cid}`, banner: `ipfs://${cid}`, logoUnit: other, bannerUnit: "not-hex" },
+      ] as CollectionRecord[]) expect(collectionArt(record)).toEqual({ logo: `ipfs://${cid}`, banner: `ipfs://${cid}` });
+      // A unit names the stored art only: https art, an owner upload and mint-derived fallbacks keep their path.
+      const owner = "https://api.aggro.pro/media/" + "c".repeat(32);
+      expect(collectionArt({ ...base, logo: "https://cdn.example/logo.png", banner: owner, logoUnit: unit, bannerUnit: unit } as CollectionRecord)).toEqual({ logo: "https://cdn.example/logo.png", banner: owner });
+      expect(collectionArt({ ...base, logoUnit: unit, bannerUnit: unit } as CollectionRecord)).toEqual({ logo: "ipfs://QmHash", banner: "ipfs://QmHash" });
+    });
     it("uses the absolute thumb512 URL for OG images only when derived", () => {
       expect(collectionOgImage(withUnit)).toBe(api("thumb512"));
       // A crawler gets the API URL, never an ipfs:// reference or a gateway URL.
