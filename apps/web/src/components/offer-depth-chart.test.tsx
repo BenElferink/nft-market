@@ -43,6 +43,16 @@ describe("OfferDepthChart", () => {
     expect(chart.querySelector('path[data-segment="below"][stroke="var(--down)"]')).toBeTruthy();
   });
 
+  it("caps the markers on a long list while the curve and first and last levels stay", () => {
+    const offers = Array.from({ length: 900 }, (_, index) => offer({ id: `bid-${index}`, amountLovelace: String((index + 1) * 1_000_000) }));
+    render(<OfferDepthChart offers={offers} />);
+    const chart = screen.getByTestId("offer-depth-chart");
+    expect(chart.querySelectorAll("circle")).toHaveLength(60);
+    expect(chart.querySelector("circle title")?.textContent).toContain("₳1 ");
+    expect([...chart.querySelectorAll("circle title")].at(-1)?.textContent).toContain("₳900 ");
+    expect(chart.querySelector('path[data-segment="below"]')?.getAttribute("d")).toContain("L");
+  });
+
   it("stays down when there is no floor", () => {
     render(<OfferDepthChart offers={[offer({ id: "bid", amountLovelace: "35000000" })]} />);
     const chart = screen.getByTestId("offer-depth-chart");

@@ -153,6 +153,19 @@ const scrollOffers = Array.from({ length: 125 }, (_, index) => ({
   amountLovelace: String((1000 - index) * 1_000_000),
   venue: index < 100 ? "aggro" : "tokhun",
 }));
+// Opt-in 1,500-row desk (30+ pages of 48) for the window feed's DOM and Back budgets.
+const longListings = [...scrollListings, ...Array.from({ length: 1375 }, (_, offset) => {
+  const index = 125 + offset;
+  return {
+    ...scrollListings[0], id: `scroll-${index}`, name: `Scroll asset ${String(index).padStart(3, "0")}`,
+    priceLovelace: String((index + 1) * 1_000_000), venue: "aggro",
+    asset: { ...scrollListings[0].asset, assetName: index.toString(16).padStart(4, "0"), unit: scrollCollection.policyId + index.toString(16).padStart(4, "0") },
+  };
+})];
+const longOffers = [...scrollOffers, ...Array.from({ length: 1375 }, (_, offset) => ({
+  ...scrollOffers[0], id: `scroll-offer-${125 + offset}`, amountLovelace: String((2000 - 125 - offset) * 100_000), venue: "aggro",
+}))];
+let longDesk = false;
 
 // Cursor pages exercise the same public card contract without changing the
 // captured legacy drawer response. Opt-in long history spans more than 200 rows.
@@ -315,8 +328,10 @@ const server = createServer(async (req, res) => {
       return send(res, 200, { visible: releaseVisible });
     }
     if (path === "/__fixture/browse" && req.method === "POST") {
-      largeCatalog = (await body(req)).large === true;
-      return send(res, 200, { large: largeCatalog });
+      const input = await body(req);
+      largeCatalog = input.large === true;
+      longDesk = input.long === true;
+      return send(res, 200, { large: largeCatalog, long: longDesk });
     }
     if (path === "/__fixture/activity" && req.method === "POST") {
       const input = await body(req);
@@ -400,9 +415,9 @@ const server = createServer(async (req, res) => {
       }
       if (parts[3] === "mint-image") return send(res, 200, { image: "" });
       if (parts[3] === "desk") {
-        const allRows = (parts[2] === scrollCollection.policyId ? scrollListings : parts[2] === traitPolicy ? traitListings : catalog.listings.filter(row => row.collectionPolicyId === parts[2])).filter(nft);
+        const allRows = (parts[2] === scrollCollection.policyId ? (longDesk ? longListings : scrollListings) : parts[2] === traitPolicy ? traitListings : catalog.listings.filter(row => row.collectionPolicyId === parts[2])).filter(nft);
         const rows = url.searchParams.has("view") ? browseAssets([...allRows], url.searchParams) : allRows;
-        const offers = (parts[2] === scrollCollection.policyId ? scrollOffers : catalog.offers.filter(row => row.policyId === parts[2])).filter(row => row.kind === "collection" && sameVenue(row.venue, url.searchParams.get("venue")));
+        const offers = (parts[2] === scrollCollection.policyId ? (longDesk ? longOffers : scrollOffers) : catalog.offers.filter(row => row.policyId === parts[2])).filter(row => row.kind === "collection" && sameVenue(row.venue, url.searchParams.get("venue")));
         const offset = Number(url.searchParams.get("offset") ?? 0);
         const limit = Number(url.searchParams.get("limit") ?? 50);
         const facets = new Map();

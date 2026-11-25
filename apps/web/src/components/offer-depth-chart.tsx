@@ -23,6 +23,8 @@ function yAt(value: number, yMax: number): number {
   return PAD.t + (1 - value / max) * (H - PAD.t - PAD.b);
 }
 
+const MAX_MARKERS = 60;
+
 export function OfferDepthChart({
   offers,
   floorLovelace,
@@ -77,6 +79,14 @@ export function OfferDepthChart({
       prevY = point.y;
     }
     return parts.join(" ");
+  }, [plot]);
+
+  // The curve keeps every level; markers (and their tooltips) are capped so a long list stays light.
+  const markers = useMemo(() => {
+    const { points } = plot;
+    if (points.length <= MAX_MARKERS) return points;
+    const step = (points.length - 1) / (MAX_MARKERS - 1);
+    return Array.from({ length: MAX_MARKERS }, (_, index) => points[Math.round(index * step)]!);
   }, [plot]);
 
   const ticks = useMemo(() => {
@@ -198,7 +208,7 @@ export function OfferDepthChart({
               </text>
             </g>
           ) : null}
-          {plot.points.map((point) => {
+          {markers.map((point) => {
             const atFloor = offerMeetsFloor(point.level.priceLovelace, floorLovelace);
             return (
               <circle

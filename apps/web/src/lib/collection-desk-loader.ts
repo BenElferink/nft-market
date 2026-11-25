@@ -3,7 +3,9 @@ import { APIError } from "@aggro/api";
 import { loadCollectionActivity, loadCollectionByPolicy, loadCollectionDesk } from "./catalog-loaders";
 import type { ChainId } from "@aggro/types";
 
-export const COLLECTION_PAGE_SIZE = 50;
+import { DESK_PAGE_SIZE } from "./desk-page";
+
+export const COLLECTION_PAGE_SIZE = DESK_PAGE_SIZE;
 
 /** Settled result of one slow collection read, so a failure stays local to its panel. */
 export type Settled<T> = { ok: true; data: T } | { ok: false };

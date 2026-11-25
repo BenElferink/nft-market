@@ -45,7 +45,7 @@ describe("CollectionMarket", () => {
     expect(screen.getByTestId("assets-error")).toHaveAttribute("role", "alert");
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     await waitFor(() => expect(screen.queryByTestId("assets-error")).not.toBeInTheDocument());
-    expect(spy.mock.calls[0]?.[0]?.query).toMatchObject({ view: "all", limit: 50 });
+    expect(spy.mock.calls[0]?.[0]?.query).toMatchObject({ view: "all", limit: 48 });
     expect(screen.queryByTestId("assets-loading")).not.toBeInTheDocument();
   });
 

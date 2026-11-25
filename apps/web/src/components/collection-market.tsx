@@ -5,10 +5,11 @@ import type { CollectionRecord } from "@aggro/types";
 import type { ActivityEvent } from "@/lib/catalog-types";
 import { CollectionDiscovery } from "./collection-discovery";
 import { publicAPI } from "@/lib/public-api";
+import { DESK_PAGE_SIZE } from "@/lib/desk-page";
 
 type Desk = Awaited<ReturnType<typeof publicAPI.collectionDesk>>;
 type Status = "loading" | "error" | "ready";
-const PAGE_SIZE = 50;
+const PAGE_SIZE = DESK_PAGE_SIZE;
 const EMPTY_DESK = { collection: null, listings: [], offers: [], sales: [], latestMintImage: "", hasMore: false } as unknown as Desk;
 
 /** Header renders from the collection doc; the grid and activity each load, fail and retry on their own. */

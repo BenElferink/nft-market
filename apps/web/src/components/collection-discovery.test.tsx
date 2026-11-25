@@ -87,7 +87,7 @@ describe("collection discovery controls", () => {
     window.history.replaceState(null, "", `${path}?${params}&other=keep#assets`);
     desk();
     expect(screen.getByPlaceholderText("Search assets")).toHaveValue("Bravo");
-    expect(screen.getAllByTestId("listing-card")).toHaveLength(1);
+    await waitFor(() => expect(screen.getAllByTestId("listing-card")).toHaveLength(1));
     fireEvent.click(screen.getByTestId("asset-filters-open"));
     expect(await screen.findByTestId("asset-sort")).toHaveAttribute("data-value", "name");
     expect(screen.getByTestId("asset-sort-dir")).toHaveAttribute("data-dir", "desc");

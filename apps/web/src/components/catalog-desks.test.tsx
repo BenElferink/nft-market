@@ -243,14 +243,14 @@ describe("AssetExplorer", () => {
     expect(filter).toHaveAttribute("data-value", "");
     fireEvent.click(filter);
     fireEvent.click(screen.getByRole("option", { name: "Captain" }));
-    expect(screen.getByText("Selected asset")).toBeInTheDocument();
-    expect(screen.queryByText("Other asset")).not.toBeInTheDocument();
+    expect(await screen.findByText("Selected asset")).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByText("Other asset")).not.toBeInTheDocument());
     fireEvent.click(screen.getByRole("button", { name: "Done" }));
     await waitFor(() => expect(screen.queryByTestId("asset-filters-drawer")).not.toBeInTheDocument());
     fireEvent.click(screen.getByTestId("asset-filters-open"));
     fireEvent.click(screen.getByTestId(`asset-trait-${trait}`));
     fireEvent.click(screen.getByRole("option", { name: "All" }));
-    expect(screen.getByText("Other asset")).toBeInTheDocument();
+    expect(await screen.findByText("Other asset")).toBeInTheDocument();
     expect(screen.getByTestId(`asset-trait-${trait}`)).toHaveAttribute("data-value", "");
   });
 
@@ -277,6 +277,7 @@ describe("AssetExplorer", () => {
         </CartProvider>
       </ToastProvider>,
     );
+    await screen.findAllByTestId("listing-card");
     fireEvent.click(screen.getByTestId("asset-filters-open"));
     expect(screen.getByTestId("asset-filters-drawer")).toBeInTheDocument();
     expect(screen.getByTestId("asset-sort")).toHaveAttribute("data-value", "price");
@@ -296,12 +297,12 @@ describe("AssetExplorer", () => {
     fireEvent.click(screen.getByRole("button", { name: "Done" }));
     await waitFor(() => expect(screen.queryByTestId("asset-filters-drawer")).not.toBeInTheDocument());
     expect(screen.queryByTestId("asset-trait-Class")).not.toBeInTheDocument();
-    expect(screen.getByText("Bravo")).toBeInTheDocument();
-    expect(screen.queryByText("Alpha")).not.toBeInTheDocument();
+    expect(await screen.findByText("Bravo")).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByText("Alpha")).not.toBeInTheDocument());
     expect(screen.getByTestId("asset-filters-open")).toHaveAttribute("aria-label", "Filters, 1 active");
   });
 
-  it("virtualizes large asset grids instead of mounting every card", () => {
+  it("virtualizes large asset grids instead of mounting every card", async () => {
     const listings = Array.from({ length: 80 }, (_, i) =>
       listing({
         id: `${i}`,
@@ -316,9 +317,9 @@ describe("AssetExplorer", () => {
         </CartProvider>
       </ToastProvider>,
     );
-    const grid = screen.getByTestId("virtual-grid");
+    const grid = await screen.findByTestId("asset-feed");
+    await waitFor(() => expect(grid).toHaveAttribute("data-total", "80"));
     const mounted = Number(grid.getAttribute("data-mounted"));
-    expect(Number(grid.getAttribute("data-total"))).toBe(80);
     expect(mounted).toBeGreaterThan(0);
     expect(mounted).toBeLessThan(80);
     expect(screen.getAllByTestId("listing-card")).toHaveLength(mounted);
@@ -342,7 +343,7 @@ describe("AssetExplorer", () => {
       </ToastProvider>,
     );
     fireEvent.change(screen.getByPlaceholderText("Search assets"), { target: { value: "zzzz" } });
-    expect(screen.getByText("No assets match.")).toHaveClass("text-muted");
+    expect(await screen.findByText("No assets match.")).toHaveClass("text-muted");
     fireEvent.change(screen.getByPlaceholderText("Search assets"), { target: { value: "" } });
     fireEvent.click(screen.getByTestId("asset-filters-open"));
     await waitFor(() => expect(screen.getByTestId("asset-filters-drawer")).toBeInTheDocument());

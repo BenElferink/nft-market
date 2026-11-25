@@ -346,6 +346,8 @@ test("collection page shows assets first, offers on demand", async ({
   await expect(
     page.getByTestId("offer-row").first().getByTestId("offer-address"),
   ).toBeVisible();
+  // Rows scroll with the page and mount near the viewport: bring the last of them into view.
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
   await expect(
     page
       .getByTestId("offer-row")

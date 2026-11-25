@@ -23,7 +23,7 @@ for (const theme of ["light", "dark"] as const) for (const width of [320, 639, 6
     }
     await accessibleCardRoute(page, history);
     await openDesign(page, collectionPath(POLICY_HERO), theme);
-    const listings = page.getByTestId("virtual-grid").getByTestId("listing-card");
+    const listings = page.getByTestId("asset-feed").getByTestId("listing-card");
     const alpha = listings.filter({ hasText: "Alpha" });
     await assetCard(alpha);
     await expect(alpha).toContainText("Current ask");
@@ -32,8 +32,8 @@ for (const theme of ["light", "dark"] as const) for (const width of [320, 639, 6
     await expect(alpha.getByRole("button", { name: "Buy", exact: true })).toBeVisible();
     await expect(alpha.getByRole("link", { name: "Aggro Heroes", exact: true })).toHaveAttribute("href", collectionPath(POLICY_HERO));
     await expect(alpha.getByRole("link", { name: "Alpha", exact: true })).toHaveAttribute("href", assetPath(UNIT_ALPHA));
-    const grid = page.getByTestId("virtual-grid");
-    const columns = await grid.locator(":scope > div > [data-index]").first().evaluate(element => getComputedStyle(element).gridTemplateColumns.split(" ").length);
+    const grid = page.getByTestId("asset-feed-list");
+    const columns = await grid.locator(":scope > [data-index]").first().evaluate(element => getComputedStyle(element).gridTemplateColumns.split(" ").length);
     expect(columns).toBe(width < 640 ? 2 : width < 1024 ? 3 : 4);
     await pageFits(page);
     if (width === 320 || width === 1440) await alpha.screenshot({ path: testInfo.outputPath("collection-card.png"), animations: "disabled" });
@@ -73,20 +73,29 @@ for (const theme of ["light", "dark"] as const) for (const width of [320, 639, 6
 test("shared collection cards retain pagination and measured virtual rows", async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 900 });
   await openDesign(page, collectionPath("e".repeat(52) + "0000"));
-  const grid = page.getByTestId("virtual-grid");
-  await expect(grid).toHaveAttribute("data-total", "50");
-  await assetCard(grid.getByTestId("listing-card").first());
-  for (const total of [100, 125]) {
-    await grid.evaluate(element => { element.scrollTop = element.scrollHeight; });
-    await expect(grid).toHaveAttribute("data-total", String(total));
+  const feed = page.getByTestId("asset-feed");
+  const grid = page.getByTestId("asset-feed-list");
+  await expect(feed).toHaveAttribute("data-total", "48");
+  await assetCard(feed.getByTestId("listing-card").first());
+  for (const total of [96, 125]) {
+    await expect(async () => {
+      await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+      await expect(feed).toHaveAttribute("data-total", String(total), { timeout: 1000 });
+    }).toPass({ timeout: 30_000, intervals: [300] });
   }
-  await grid.evaluate(element => { element.scrollTop = element.scrollHeight; });
-  await expect(grid.getByText("Scroll asset 124", { exact: true })).toBeVisible();
-  expect(Number(await grid.getAttribute("data-mounted"))).toBeLessThan(40);
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  await expect(async () => {
+    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+    for (let step = 0; step < 6 && !(await feed.getByText("Scroll asset 124", { exact: true }).isVisible()); step++) {
+      await page.evaluate(() => window.scrollBy(0, -400));
+      await page.waitForTimeout(100);
+    }
+    await expect(feed.getByText("Scroll asset 124", { exact: true })).toBeVisible({ timeout: 500 });
+  }).toPass({ timeout: 15_000, intervals: [200] });
+  expect(Number(await feed.getAttribute("data-mounted"))).toBeLessThan(40);
   for (const width of [320, 640, 1024, 1440]) {
     await page.setViewportSize({ width, height: 900 });
-    await expect.poll(() => grid.locator(":scope > div > [data-index]").evaluateAll(rows => rows.every((row, index) => index === 0 || row.getBoundingClientRect().top >= rows[index - 1].getBoundingClientRect().bottom - 1))).toBe(true);
-    expect(await grid.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);
+    await expect.poll(() => grid.locator(":scope > [data-index]").evaluateAll(rows => rows.every((row, index) => index === 0 || row.getBoundingClientRect().top >= rows[index - 1].getBoundingClientRect().bottom - 1))).toBe(true);
     await pageFits(page);
   }
 });
