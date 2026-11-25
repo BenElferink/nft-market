@@ -76,6 +76,46 @@ size; neither ETag nor an unversioned key is authority. A complete SQL receipt a
 all pins commit only after every chunk and manifest upload succeeds. Lost
 acknowledgements or crashes may leave orphan objects, which are retained.
 
+### Manifest versions
+
+The writer still writes only version 1, which lists every source reference
+inline in `references` under the bounds above. Since #304 the reader also
+accepts version 2 (#249), so every image can restore v2 before any image writes
+it. A v2 manifest:
+
+- replaces `references` with `referenceSegments` (an array, `[]` when there are
+  no references), `referenceCount` and `referencesSha256`. A v2 manifest with a
+  `references` field, or any other unknown field, is refused;
+- must be byte-identical to Go's `json.Marshal` of `backup.ManifestV2`, so
+  whitespace, other key cases and duplicate keys are refused;
+- names its chunks `<run>/part-NNNNNN.dump` and its reference segments
+  `<run>/references-NNNNNN.ndjson` (0-based, in order), all in the manifest's
+  bucket and run directory, whose last path element is the manifest `id`. No
+  segment may also be a chunk or the manifest;
+- holds at most 10,000,000 references in at most 1,024 segments of at most
+  16 MiB each. These are reader ceilings: raising one needs a reader with the
+  new ceiling deployed before any writer uses it.
+
+Each segment is NDJSON: every line is exactly Go's `json.Marshal` of one
+locator followed by `\n`, with no blank lines and a final `\n`. Lines are
+strictly increasing by (bucket, key, versionId) in byte order across all
+segments, so a reference appears once. `referenceCount` is the number of lines
+and `referencesSha256` is the SHA-256 of all segment bytes concatenated in
+order (`cat references-* | sha256sum`).
+
+Reading a v2 restore point downloads each segment into one reused 16 MiB buffer
+and parses its lines only after the segment's own size and SHA-256 verify, then
+checks the count and the aggregate digest. Reconstruction verifies every
+segment before it creates the output file, so it downloads up to the segments'
+total size (about 330 MB at 1,000,000 references) before the chunks.
+Qualification reuse (`BACKUP_QUALIFICATION_ID`) refuses a v2 manifest with
+`qualification manifest version unsupported` until #305 defines v2 pins.
+
+Images from before #304 refuse every v2 manifest with `invalid backup
+manifest`. The v2 writer (#305) may ship only after the backup cron and any
+restore tooling run an image with this reader; after that, an image rollback to
+any image with this reader still restores v2 points.
+
 `operations.backup_runs` points to the manifest, not one raw dump object. The most
 recent seven successful daily restore points are:
 
@@ -220,7 +260,8 @@ For local archive reconstruction, run the same binary with no arguments and:
 - `BACKUP_RESTORE_OUTPUT_FILE`: absolute path to a **new** output file.
 - The backup S3/OIDC scope above. Reconstruction does not open a database.
 
-The tool verifies the exact manifest and every ordered chunk, checks the complete
+The tool verifies the exact manifest, every reference segment of a v2 manifest
+and every ordered chunk, checks the complete
 archive digest, and only then writes the new output with mode 0600. It refuses an
 existing output path. Keep this file private: it contains session and private
 transaction state. The operator can inspect it with PostgreSQL18 `pg_restore
