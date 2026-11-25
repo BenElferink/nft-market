@@ -57,8 +57,9 @@ NFT images, using units the API resolves and stores in the collection body:
 
 - `logoUnit` / `bannerUnit` on `CollectionRecord` (also inside `CollectionDesk.collection`):
   the unit of the newest ordinary NFT of the policy whose `image` is the logo / banner.
-  "Newest" is `latestMintOrderSQL`, so derived art (the latest mint's image) resolves to
-  `latestMintUnit`. Matching is on the value and its literal prefix-swapped twin
+  "Newest" is `latestMintOrderSQL`, so derived art (the latest mint's image, always an
+  NFT's while the policy has an imaged NFT) resolves to `latestMintUnit`. Matching is on
+  the value and its literal prefix-swapped twin
   (`https://gateway.pinata.cloud/ipfs/X` and `ipfs://X`), so it is exact for rows in either
   stored form before the #252 backfill. The key is absent for `/media/` uploads, other
   HTTPS values, an empty value, or an IPFS value no NFT carries; clients then keep the
@@ -329,12 +330,15 @@ path. A failed image shows the stock
 burned, a copy of the collection body that lags (home rollups, caches) can show stock
 art until it refreshes.
 
-The unit comes from the same row as the stored logo and banner (newest imaged asset,
-`created_at_slot`, then `fetched_at`, then `asset_name`, all descending, never a
-`000643b0` token), and is emitted only when that row is an ordinary NFT. A fungible
-(333), RFT (444) or quantity above 1 newest row omits it, so those units never reach
-nftcdn and the collection keeps its stored image URL. The storefront also ignores a
-unit that is outside the collection's policy, or whose latest-mint image is `data:`,
+The unit comes from the same row as the stored logo, banner and `latestMintImage`
+(`latestMintCTE` in `store/catalog.go`): the newest imaged ordinary NFT (`created_at_slot`,
+then `fetched_at`, then `asset_name`, all descending, never a `000643b0` token). A fungible
+(333), RFT (444) or quantity above 1 asset is never chosen over an imaged NFT, however
+new, so art and unit always name one NFT and no unit that nftcdn may not serve is sent
+(#282). Only a policy with no imaged NFT takes its art from the newest imaged asset of any
+kind; that row emits no unit, and the collection keeps its stored image URL.
+`GET /collections/{chain}/{policy}/mint-image` reads the same row, so its `image` is the
+`unit`'s own image. The storefront also ignores a unit that is outside the collection's policy, or whose latest-mint image is `data:`,
 relative or not an image, so on-chain SVG collections keep their inline art.
 
 The field is written into the stored collection body by `RefreshLockedCollection`
@@ -345,8 +349,31 @@ gets `latestMintUnit` only when it is next recomputed, until then its art keeps 
 legacy `/ipfs/{cid}` path. A recompute happens when its catalogue window or asset
 metadata refresh completes (`indexer/catalog.go`, `history_catalog.go`), when the
 history pipeline processes one of its mints or burns, or when a metadata repair touches
-one of its assets; an owner-signed resync forces a full catalogue pass. No migration or
-backfill job is needed, and a refresh that finds no imaged mint removes a stale unit.
+one of its assets; an owner-signed resync forces a full catalogue pass. A refresh that
+finds no imaged mint removes a stale unit.
+
+Collections last derived before the newest-NFT rule (#282) can still store a token's image
+with no unit. `BackfillCollectionArt`, run by the same periodic `market-start` job after the
+media-unit pass, re-derives at most 50 per pass: collections with art derived from assets (no
+`mediaOwnerSet`, no `/media/` logo or banner), an imaged `latestMintImage`, no `latestMintUnit`
+and no `mediaArtRule` marker. A row rule 1 derived from an NFT already carries
+`latestMintUnit` and is the same row under rule 2, so it is not selected. Each collection has
+its own short transaction (`FOR UPDATE SKIP LOCKED`, then `RefreshLockedCollectionMedia`
+with completeness flags untouched), so a writer holding the row is skipped until the next pass.
+The pass marks each row with body `mediaArtRule` (not in the API schema), so a policy with no
+imaged NFT is visited once and the backlog drains. No operator command or owner-DSN run is
+needed, and the pass can be removed once the pending count is 0. Each pass that settles rows
+logs `collection art pass settled=N`. Pending count, read-only:
+
+```sql
+SELECT count(*) AS pending
+FROM catalogue.collections
+WHERE chain='cardano' AND jsonb_typeof(body)='object'
+  AND NOT COALESCE(media_owner_set,false)
+  AND COALESCE(logo,'') NOT LIKE '%/media/%' AND COALESCE(banner,'') NOT LIKE '%/media/%'
+  AND NOT (body ? 'latestMintUnit') AND COALESCE(body->>'latestMintImage',' ')<>''
+  AND body->>'mediaArtRule' IS DISTINCT FROM '2';
+```
 
 ## NFT files through nftcdn: `/ipfs/asset/{unit}/files/{k}`
 
