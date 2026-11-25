@@ -33,7 +33,7 @@ History reprojection re-derives `assets.image` and `body` from
 wrote before #251. `historyAssetDocument` therefore canonicalizes `image` and every
 `files[].src` with `CanonicalMediaRef` on the way out (the raw `metadata` subtree is
 left as stored), and `store.UpsertAssetInserted` applies the same literal prefix
-swap as a last-line guard, so no writer can put the gateway form back after the
+swap as a last-line guard, so no assets writer can put the gateway form back after the
 #252 backfill (#289). Collection logo, banner and `latestMintImage` are derived from
 `assets.image`, so they follow. Regression tests reproject `ipfs://`,
 `ipfs://ipfs/`, raw-CID and legacy gateway-form history and assert the stored

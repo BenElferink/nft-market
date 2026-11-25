@@ -45,8 +45,14 @@ func TestReprojectionStoresIPFSReferenceNeverPinataGateway(t *testing.T) {
 		}
 	}
 	var logo, banner string
-	if err := e.DB.Pool.QueryRow(ctx, `SELECT logo,banner FROM collections WHERE policy_id=$1`, p).Scan(&logo, &banner); err == nil && (strings.Contains(logo, "pinata") || strings.Contains(banner, "pinata")) {
-		t.Fatal("collection media in gateway form", logo, banner)
+	if err := e.DB.WithTx(ctx, func(tx pgx.Tx) error { return store.RefreshCollection(ctx, tx, p) }); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.DB.Pool.QueryRow(ctx, `SELECT logo,banner FROM collections WHERE policy_id=$1`, p).Scan(&logo, &banner); err != nil {
+		t.Fatal("collection row missing", err)
+	}
+	if logo != "ipfs://"+cid || banner != "ipfs://"+cid {
+		t.Fatal("collection media not in ipfs form", logo, banner)
 	}
 }
 

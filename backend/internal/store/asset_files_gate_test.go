@@ -52,3 +52,22 @@ func TestAssetFilesGateReturnsFilesAndRawMetadataFiles(t *testing.T) {
 		t.Errorf("not catalogued: %+v err=%v", got, err)
 	}
 }
+
+// #289: the assets write never stores the Pinata gateway form.
+func TestUpsertAssetSwapsGatewayMediaToIPFSReference(t *testing.T) {
+	db, ctx := catalogDB(t), context.Background()
+	p := strings.Repeat("e", 56)
+	const gw = "https://gateway.pinata.cloud/ipfs/"
+	d := Document{"unit": p + "01", "policyId": p, "assetName": "01", "quantity": "1", "name": "n", "image": gw + "QmA/a%20b.png#f", "createdAtSlot": int64(1), "fetchedAt": int64(1), "complete": true,
+		"files": []Document{{"src": gw + "QmA/a%20b.png#f"}, {"src": "https://cdn.example/x.png"}}, "metadata": Document{"image": gw + "QmRaw"}}
+	if err := UpsertAsset(ctx, db.Pool, d); err != nil {
+		t.Fatal(err)
+	}
+	var image, src0, src1, raw string
+	if err := db.Pool.QueryRow(ctx, `SELECT image,body->'files'->0->>'src',body->'files'->1->>'src',body->'metadata'->>'image' FROM assets WHERE unit=$1`, p+"01").Scan(&image, &src0, &src1, &raw); err != nil {
+		t.Fatal(err)
+	}
+	if image != "ipfs://QmA/a%20b.png#f" || src0 != image || src1 != "https://cdn.example/x.png" || raw != gw+"QmRaw" {
+		t.Fatal(image, src0, src1, raw)
+	}
+}
