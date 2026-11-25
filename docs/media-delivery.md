@@ -195,6 +195,25 @@ validator and the immutable `Cache-Control`, no body. The asset route's whole
 fetch is bounded at 20 seconds, below the 25 second request deadline, so a slow
 nftcdn body is an upstream timeout and not a client cancel.
 
+**Dead-CID limits (`/ipfs/{content}` only).** Of the 80 admitted requests, 16 may
+stream from Pinata at once. Before a request takes one of those 16 slots it waits
+for its root CID's fetch permit, held only until the upstream's first body chunk
+(not while streaming): 1 concurrent upstream fetch per root CID, so a dead CID
+occupies at most one slot whatever paths are requested. Waiting requests hold no
+upstream slot and end with `502` if the client goes away. A CID/path whose fetch
+times out (including a body that stalls after headers until the 15 s budget) or
+gets an upstream `502` or `504` is then answered with an immediate `502` and
+`Cache-Control: no-store`, without any upstream call, for 60 seconds. The cache
+is keyed by a SHA-256 of CID and path (the filename query is excluded), holds at
+most 4096 entries, drops expired entries first and then the oldest, and is
+in-process (it resets on restart and is not shared between instances). Upstream
+`404`, `429`, `403`, network errors and client cancellations are not cached, and
+the breaker still counts only upstream-wide signals. Fresh random CIDs still each
+need a fetch: that flood is bounded only by the 16 upstream slots and the per-IP
+minute limit. A per-client concurrency cap needs trusted client identity (the
+API keys on the socket peer, which behind the proxy may be shared), so it is a
+follow-up.
+
 Both media routes reject `Sec-Fetch-Site: cross-site` requests whose Referer
 origin is not `https://aggro.pro` or accepted by the API's CORS origin allowlist
 (local and Vercel preview origins) with `403 no-store`; an unparseable, relative

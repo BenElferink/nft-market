@@ -325,7 +325,7 @@ func TestIPFSConcurrencyQueueAndCancellation(t *testing.T) {
 				go func() {
 					defer wg.Done()
 					w := httptest.NewRecorder()
-					p.ServeHTTP(w, ipfsRequest("GET", ""))
+					p.ServeHTTP(w, cidRequest(testCID(i), fmt.Sprint(i)))
 					statuses <- w.Code
 				}()
 			}
@@ -341,7 +341,7 @@ func TestIPFSConcurrencyQueueAndCancellation(t *testing.T) {
 			}
 			if count == 80 {
 				w := httptest.NewRecorder()
-				p.ServeHTTP(w, ipfsRequest("GET", ""))
+				p.ServeHTTP(w, cidRequest(testCID(900), "extra"))
 				if w.Code != 429 || w.Header().Get("Retry-After") != "1" || w.Header().Get("Cache-Control") != "no-store" || calls.Load() != 16 {
 					t.Fatal("81st request not rejected")
 				}
@@ -352,7 +352,7 @@ func TestIPFSConcurrencyQueueAndCancellation(t *testing.T) {
 				done := make(chan int, 1)
 				go func() {
 					w := httptest.NewRecorder()
-					p.ServeHTTP(w, ipfsRequest("GET", "").WithContext(ctx))
+					p.ServeHTTP(w, cidRequest(testCID(901), "extra").WithContext(ctx))
 					if w.Header().Get("Cache-Control") != "no-store" {
 						t.Error("queued cancellation was cacheable")
 					}

@@ -58,8 +58,12 @@ func newTestProxy(clock *fakeClock, st, calls *atomic.Int32) *IPFSProxy {
 	return p
 }
 
+// serve uses a fresh CID per call so the per-CID dead cache never hides an
+// upstream outcome from the breaker.
+var serveSeq atomic.Int32
+
 func serve(p *IPFSProxy, header http.Header) *httptest.ResponseRecorder {
-	req := ipfsRequest("GET", "")
+	req := cidRequest(testCID(int(serveSeq.Add(1))), "198.51.100.1")
 	for k, v := range header {
 		req.Header[k] = v
 	}
