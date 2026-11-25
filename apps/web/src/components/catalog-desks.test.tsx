@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { AssetExplorer, CollectionExplorer, ListingExplorer } from "./catalog-desks";
+import { AssetExplorer, CollectionExplorer } from "./catalog-desks";
 import { CartProvider } from "@/lib/cart";
 import { ToastProvider } from "@/components/toast";
 import { MockWalletSession } from "@/components/wallet-session";
@@ -266,58 +266,6 @@ function listing(overrides: Partial<Listing> & Pick<Listing, "id" | "name" | "pr
     ...overrides,
   };
 }
-
-describe("ListingExplorer", () => {
-  it("shows chain badges on All and hides them when a chain is selected", () => {
-    render(
-      <ToastProvider>
-        <CartProvider>
-          <ListingExplorer
-            listings={[
-              listing({ id: "1", name: "Alpha", priceLovelace: "40000000" }),
-              listing({ id: "2", name: "Ordinal", priceLovelace: "100000000", chain: "midnight" }),
-            ]}
-          />
-        </CartProvider>
-      </ToastProvider>,
-    );
-    expect(screen.getByText("Alpha")).toBeInTheDocument();
-    expect(screen.getByText("Ordinal")).toBeInTheDocument();
-    expect(screen.getAllByTestId("venue-badge")).toHaveLength(2);
-    expect(screen.getAllByTestId("venue-badge").every((node) => node.hasAttribute("data-chain"))).toBe(
-      true,
-    );
-    fireEvent.click(screen.getByTestId("listing-filters-open"));
-    fireEvent.click(screen.getByTestId("chain-filter-cardano"));
-    fireEvent.click(screen.getByRole("button", { name: "Done" }));
-    expect(screen.getByText("Alpha")).toBeInTheDocument();
-    expect(screen.queryByText("Ordinal")).not.toBeInTheDocument();
-    expect(screen.getByTestId("venue-badge")).toHaveAttribute("data-chain", "cardano");
-    expect(screen.queryByTestId("chain-badge")).not.toBeInTheDocument();
-  });
-
-  it("shows live listings regardless of listedAt age", () => {
-    render(
-      <ToastProvider>
-        <CartProvider>
-          <ListingExplorer
-            listings={[
-              listing({
-                id: "1",
-                name: "Stale ask",
-                priceLovelace: "40000000",
-                listedAt: "2025-01-01T00:00:00.000Z",
-              }),
-            ]}
-            tools={false}
-            title="Live listings"
-          />
-        </CartProvider>
-      </ToastProvider>,
-    );
-    expect(screen.getByText("Stale ask")).toBeInTheDocument();
-  });
-});
 
 describe("AssetExplorer", () => {
   it.each(["__proto__", "constructor", "toString"])("filters and clears metadata attribute %s", async (trait) => {

@@ -5,7 +5,6 @@ import {
   filterCollections,
   sortAssets,
   sortCollections,
-  sortListingsByRecent,
   traitFacets,
 } from "./catalog-sort";
 
@@ -122,14 +121,5 @@ describe("catalog sort", () => {
     ];
     expect(filterAssets(listings, { chain: "cardano" }).map((row) => row.name)).toEqual(["Alpha"]);
     expect(filterAssets(listings, {}).map((row) => row.name)).toEqual(["Alpha", "Ordinal"]);
-  });
-
-  it("orders listings by listedAt newest first", () => {
-    const rows = [
-      listing({ id: "1", name: "Alpha", priceLovelace: "40", listedAt: "2026-09-21T10:00:00.000Z" }),
-      listing({ id: "2", name: "Bravo", priceLovelace: "100", listedAt: "2026-09-21T12:00:00.000Z" }),
-      listing({ id: "3", name: "Charlie", priceLovelace: "50" }),
-    ];
-    expect(sortListingsByRecent(rows).map((row) => row.name)).toEqual(["Bravo", "Alpha", "Charlie"]);
   });
 });

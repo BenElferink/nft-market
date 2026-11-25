@@ -21,7 +21,9 @@ export type SavedFeed = { version: 1; key: string; scrollY: number; anchor?: Fee
 let traversedAt = Number.NEGATIVE_INFINITY;
 let checkedInitialLoad = false;
 if (typeof window !== "undefined") {
-  window.addEventListener("popstate", () => { traversedAt = Date.now(); });
+  // In the capture phase: the router handles popstate first and may render (and mount the feed) inside its
+  // own listener, before any bubbling listener added later has run.
+  window.addEventListener("popstate", () => { traversedAt = Date.now(); }, true);
 }
 
 function storage(): Storage | null {

@@ -5,6 +5,8 @@ import type { Venue } from "@aggro/types";
 import { VENUE_FILTER_ORDER } from "@aggro/types";
 import type { ActivityEvent } from "@/lib/catalog-types";
 import { publicAPI } from "@/lib/public-api";
+import { ACTIVITY_PAGE_SIZE, activityQueryKey } from "@/lib/home-activity";
+import type { CursorPage } from "@/lib/feed-page";
 import { useFeedPages } from "@/lib/use-feed-pages";
 import { replaceURLParam, useURLSearch } from "@/lib/feed-url-filters";
 import { feedRestoreKey } from "@/lib/scroll-restore";
@@ -13,17 +15,19 @@ import { ActivityCard } from "@/components/activity-card";
 import { VenueFilter } from "@/components/venue-filter";
 import { WindowFeed } from "@/components/window-feed";
 
-const PAGE_SIZE = 48;
 const getKey = (event: ActivityEvent) => `${event.chain || "cardano"}:${event.id}`;
 
-export function HomeActivityGrid() {
+export function HomeActivityGrid({ initial }: {
+  /** The server's first page for the address's filters; used while the feed is still on that key. */
+  initial?: { queryKey: string; page: CursorPage<ActivityEvent> };
+}) {
   const [chain] = useFeedChainFilter();
   const requested = useURLSearch().get("venue");
   const venue = VENUE_FILTER_ORDER.find(known => known === requested) as Venue | undefined;
   const section = useRef<HTMLElement>(null);
-  const loadPage = useCallback((cursor: string | undefined, signal: AbortSignal) => publicAPI.activityPage({ query: { chain, venue, cursor, limit: PAGE_SIZE }, signal }), [chain, venue]);
-  const queryKey = `${chain || "all"}:${venue || "all"}`;
-  const feed = useFeedPages({ queryKey, loadPage, getKey, label: "Activity", estimatedItemHeight: 107 });
+  const loadPage = useCallback((cursor: string | undefined, signal: AbortSignal) => publicAPI.activityPage({ query: { chain, venue, cursor, limit: ACTIVITY_PAGE_SIZE }, signal }), [chain, venue]);
+  const queryKey = activityQueryKey(chain, venue);
+  const feed = useFeedPages({ queryKey, loadPage, getKey, label: "Activity", estimatedItemHeight: 107, initialPage: initial?.queryKey === queryKey ? initial.page : null });
 
   // A changed filter starts a new list: bring its top back into view rather than leave the page mid-list.
   const first = useRef(queryKey);

@@ -91,8 +91,3 @@ export function useFeedRange() {
   return [range, setRange] as const;
 }
 
-export function useFeedRangeClear() {
-  const shared = useHomeFeedFilters();
-  const [, setRange] = useFeedRange();
-  return shared?.clearShared ?? (() => setRange(1));
-}

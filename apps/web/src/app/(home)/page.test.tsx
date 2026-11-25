@@ -6,8 +6,8 @@ import type { CollectionRecord, Sale } from "@aggro/types";
 import HomePage from "./page";
 import { HomeMarket } from "@/components/home-market";
 
-const io = vi.hoisted(() => ({ home: vi.fn(), collections: vi.fn(), mintImages: vi.fn() }));
-vi.mock("@/lib/catalog-loaders", () => ({ loadShellCatalog: io.home, loadCollections: io.collections, loadLatestMintImages: io.mintImages }));
+const io = vi.hoisted(() => ({ home: vi.fn(), collections: vi.fn(), mintImages: vi.fn(), activity: vi.fn() }));
+vi.mock("@/lib/catalog-loaders", () => ({ loadShellCatalog: io.home, loadActivityFirstPage: io.activity, loadCollections: io.collections, loadLatestMintImages: io.mintImages }));
 vi.mock("@/components/home-market", () => ({ HomeMarket: vi.fn(() => <div data-testid="market" />) }));
 vi.mock("@/components/home-page-feeds", () => ({ HomePageFeeds: ({ children }: { children: ReactNode }) => <>{children}</> }));
 vi.mock("@/components/home-activity-grid", () => ({ HomeActivityGrid: () => <div data-testid="activity-grid" /> }));
@@ -20,11 +20,12 @@ beforeEach(() => {
   io.home.mockResolvedValue(empty);
   io.collections.mockResolvedValue([collection]);
   io.mintImages.mockResolvedValue({});
+  io.activity.mockResolvedValue(null);
 });
 afterEach(cleanup);
 async function load(extra: Partial<Catalog> = {}) {
   io.home.mockResolvedValue({ ...empty, ...extra });
-  render(await HomePage());
+  render(await HomePage({}));
   return vi.mocked(HomeMarket).mock.calls[0]?.[0];
 }
 
@@ -36,6 +37,17 @@ describe("redesigned homepage data", () => {
     expect(props?.stats.collectionCount).toBe(23000);
     expect(io.mintImages).toHaveBeenCalledExactlyOnceWith([]);
     expect(screen.getByTestId("activity-grid")).toBeInTheDocument();
+  });
+  it("reads the first activity page for the chain and venue in the address", async () => {
+    io.home.mockResolvedValue(empty);
+    render(await HomePage({ searchParams: Promise.resolve({ chain: "cardano", venue: "aggro", extra: "x" }) }));
+    expect(io.activity).toHaveBeenCalledExactlyOnceWith("cardano", "aggro", 48);
+    io.activity.mockClear();
+    render(await HomePage({ searchParams: Promise.resolve({ chain: "nope", venue: ["jpg-v3", "aggro"] }) }));
+    expect(io.activity).toHaveBeenCalledExactlyOnceWith(undefined, "jpg-v3", 48);
+    io.activity.mockClear();
+    render(await HomePage({}));
+    expect(io.activity).toHaveBeenCalledExactlyOnceWith(undefined, undefined, 48);
   });
   it("loads artwork only for actual ranked candidates", async () => {
     const ranked = { ...collection, policyId: "bb", title: "Ranked collection" };

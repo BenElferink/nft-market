@@ -21,6 +21,12 @@ test.afterEach(async ({ request }) => {
   await request.post(`${apiURL}/__fixture/activity`, { data: { mode: "captured" } });
 });
 
+/** The server renders the first page for the address, so a feed reads its first page in the browser after the filters change. */
+async function chooseJpg(page: Page) {
+  await page.getByTestId("activity-venue").click();
+  await page.getByRole("option", { name: "JPG Store", exact: true }).click();
+}
+
 const feedTotal = (page: Page) => page.getByTestId("activity-feed").getAttribute("data-total").then(Number);
 const toBottom = (page: Page) => page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
 /** Scrolls the page until the feed holds at least `count` rows, using the checkpoint button when it appears. */
@@ -45,6 +51,9 @@ test("all event cards remain historical and pagination reaches beyond 200", asyn
   const host = page.getByTestId("home-activity-grid");
   const cards = host.getByTestId("activity-card");
   await expect.poll(() => feedTotal(page)).toBe(48);
+  // The first page is read by the server and arrives in the HTML; the browser requests only the rest.
+  const firstPage = await cards.evaluateAll(elements => elements.map(element => element.getAttribute("data-event-id") ?? ""));
+  expect(firstPage.length).toBeGreaterThan(0);
   for (const label of ["Listed", "Sold", "Price updated", "Unlisted", "Offer placed", "Offer accepted", "Offer rejected", "Offer cancelled"]) {
     await expect(host.getByTestId("activity-card-kind").filter({ hasText: new RegExp(`^${label}$`) }).first()).toBeVisible();
   }
@@ -57,8 +66,9 @@ test("all event cards remain historical and pagination reaches beyond 200", asyn
   await toBottom(page);
   await expect(host).toContainText("You’ve reached the end of recorded activity.");
   // Names are unique even where timestamps tie, so continuation must neither skip nor repeat.
-  await expect.poll(() => new Set(ids).size).toBe(245);
-  expect(ids).toHaveLength(245);
+  await expect.poll(() => new Set(ids).size).toBe(245 - 48);
+  expect(ids).toHaveLength(245 - 48);
+  expect(new Set([...firstPage, ...ids]).size).toBe(firstPage.length + ids.length);
   expect(ids).toContain("history-0243");
   // No rendered card repeats an event.
   const shown = await cards.evaluateAll(elements => elements.map(element => element.getAttribute("data-event-id")));
@@ -76,6 +86,9 @@ test("initial and append errors offer keyboard retry without losing loaded histo
   });
   await open(page);
   const host = page.getByTestId("home-activity-grid");
+  await expect.poll(() => feedTotal(page)).toBe(48);
+  await expect(host.getByRole("alert")).toHaveCount(0);
+  await chooseJpg(page);
   await expect(host.getByRole("alert")).toContainText("Activity could not be loaded");
   initialFailure = false;
   await host.getByRole("button", { name: "Retry", exact: true }).focus();
@@ -125,12 +138,18 @@ test("automatic page loading follows normal page scroll", async ({ page }) => {
   await expect.poll(() => feedTotal(page)).toBeGreaterThan(48);
 });
 
-test("loading activity exposes skeletons until the initial page arrives", async ({ page }) => {
+test("the first rows are in the server's HTML, and a changed filter exposes skeletons until its first page arrives", async ({ page, request }) => {
+  const html = await (await request.get("/")).text();
+  expect(html).toContain('role="feed"');
+  expect(html).toContain('data-testid="activity-card"');
+  expect(html).not.toContain("Loading activity");
   let release!: () => void;
   const ready = new Promise<void>(resolve => { release = resolve; });
   await page.route("**/activity/page?*", async route => { await ready; await route.continue(); });
   await open(page);
+  await expect.poll(() => feedTotal(page)).toBe(48);
   const host = page.getByTestId("home-activity-grid");
+  await chooseJpg(page);
   await expect(host.getByRole("status", { name: "Loading activity", exact: true })).toBeVisible();
   await expect(host.getByTestId("activity-card")).toHaveCount(0);
   release();

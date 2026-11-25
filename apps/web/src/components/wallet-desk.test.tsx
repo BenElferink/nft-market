@@ -101,7 +101,6 @@ describe("WalletDesk", () => {
     const mounted = Number(feed.getAttribute("data-mounted"));
     expect(mounted).toBeGreaterThan(0);
     expect(mounted).toBeLessThan(60);
-    expect(screen.queryByTestId("virtual-grid")).not.toBeInTheDocument();
   });
 
   it("lets anyone view listed asks without connecting", async () => {
@@ -123,7 +122,6 @@ describe("WalletDesk", () => {
     expect(screen.getByTestId("chain-badge")).toHaveTextContent("Cardano");
     expect(screen.getByTestId("wallet-asset").querySelector("[data-testid=chain-badge]")).toBeNull();
     expect(screen.getByTestId("wallet-feed")).toBeInTheDocument();
-    expect(screen.queryByTestId("virtual-grid")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Unlist" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "List" })).not.toBeInTheDocument();
   });

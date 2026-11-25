@@ -2,7 +2,7 @@ import "server-only";
 import { cache } from "react";
 import { connection } from "next/server";
 import { APIError, createAPIClient, type ActivityEvent, type Catalog, type operations } from "@aggro/api";
-import type { ChainId, CollectionRecord } from "@aggro/types";
+import type { ChainId, CollectionRecord, Venue } from "@aggro/types";
 import { collectionNeedsMintImage } from "@aggro/types";
 
 const base = process.env.NEXT_PUBLIC_API_URL ?? "https://api.aggro.pro";
@@ -12,6 +12,8 @@ const live = createAPIClient(base, { deadlineMs: 12_000 });
 const feedAPI = live;
 const collectionAPI = live;
 const mintAPI = createAPIClient(base, { deadlineMs: 5000 });
+// The first activity rows are an enhancement of the page: wait briefly, then let the browser read them.
+const activityAPI = createAPIClient(base, { deadlineMs: 2000 });
 export const EMPTY_CATALOG: Catalog = { listings: [], offers: [], collections: [], sales: [] };
 
 /** `connection` prevents API reads during builds. React cache shares reads with
@@ -23,6 +25,11 @@ export const loadShellCatalog = cache(async (): Promise<Catalog> => {
 });
 export const loadGlobalActivity = cache(async (): Promise<ActivityEvent[]> => {
   await connection(); try { return await feedAPI.activity(); } catch { return []; }
+});
+/** The first page of the homepage activity feed, for the server render; null when it could not be read (the client loads it). */
+export const loadActivityFirstPage = cache(async (chain: ChainId | undefined, venue: Venue | undefined, limit: number) => {
+  await connection();
+  try { return await activityAPI.activityPage({ query: { chain, venue, limit } }); } catch { return null; }
 });
 export const loadRecentListings = cache(async (limit = 240) => {
   await connection(); return (await feedAPI.listings()).slice(0, limit);

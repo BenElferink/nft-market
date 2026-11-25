@@ -57,6 +57,19 @@ describe("useDeskFeed", () => {
     expect(hook.result.current.key).toBe(first);
   });
 
+  it("renders the server's rows on the first pass, without reading them again", () => {
+    const { result, fetchPage } = setup();
+    expect(result.current.loaded).toBe(true);
+    expect(result.current.count).toBe(48);
+    expect(fetchPage).not.toHaveBeenCalled();
+  });
+
+  it("renders a local list on the first pass", () => {
+    const hook = renderHook(() => useDeskFeed<Row>({ infinite: false, queryKey: "local", seedKey: "", seed: [], seedHasMore: false, local: rows(0, 5), getKey: key, label: "Results" }));
+    expect(hook.result.current.loaded).toBe(true);
+    expect(hook.result.current.count).toBe(5);
+  });
+
   it("answers the first page from the server seed, then continues by offset", async () => {
     const { result, fetchPage } = setup();
     await waitFor(() => expect(result.current.count).toBe(48));

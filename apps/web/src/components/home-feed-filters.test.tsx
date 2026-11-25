@@ -3,7 +3,6 @@ import { cleanup, fireEvent, render, screen, within } from "@testing-library/rea
 import { HomePageFeeds } from "./home-page-feeds";
 import { TopSoldDesk } from "./top-sold-desk";
 import { TopCollectionsDesk } from "./top-collections-desk";
-import { ListingExplorer } from "./catalog-desks";
 import type { Sale } from "@aggro/types";
 
 afterEach(cleanup);
@@ -67,7 +66,6 @@ describe("HomePageFeeds", () => {
           filterTestIdPrefix="home-collections"
           listTestId="home-collections-list"
         />
-        <ListingExplorer listings={[]} tools={false} title="Live listings" />
       </HomePageFeeds>,
     );
 
@@ -82,13 +80,11 @@ describe("HomePageFeeds", () => {
     );
 
     fireEvent.click(screen.getByRole("button", { name: "Close drawer" }));
-    fireEvent.click(screen.getByTestId("listing-filters-open"));
-    expect(screen.queryByRole("radio", { name: "7d" })).not.toBeInTheDocument();
-
+    fireEvent.click(screen.getByTestId("top-sold-filters-open"));
     fireEvent.click(screen.getByTestId("chain-filter-cardano"));
     fireEvent.click(screen.getByRole("button", { name: "Done" }));
 
-    fireEvent.click(screen.getByTestId("top-sold-filters-open"));
+    fireEvent.click(screen.getByTestId("home-collections-filters-open"));
     expect(screen.getByTestId("chain-filter-cardano")).toHaveAttribute(
       "aria-checked",
       "true",
