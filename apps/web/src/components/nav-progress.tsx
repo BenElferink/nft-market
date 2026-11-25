@@ -23,7 +23,8 @@ export function NavProgress() {
   }
 
   useEffect(() => {
-    function onMouseDown(event: MouseEvent) {
+    // mousedown starts the bar early for pointers; click covers keyboard activation, which has no mousedown.
+    function onActivate(event: MouseEvent) {
       if (event.button !== 0) return;
       if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
       const anchor = (event.target as Element | null)?.closest("a");
@@ -32,8 +33,12 @@ export function NavProgress() {
       setPendingPath(new URL(anchor.href, window.location.href).pathname);
     }
 
-    document.addEventListener("mousedown", onMouseDown, true);
-    return () => document.removeEventListener("mousedown", onMouseDown, true);
+    document.addEventListener("mousedown", onActivate, true);
+    document.addEventListener("click", onActivate, true);
+    return () => {
+      document.removeEventListener("mousedown", onActivate, true);
+      document.removeEventListener("click", onActivate, true);
+    };
   }, [pathname]);
 
   if (pendingPath === null) return null;

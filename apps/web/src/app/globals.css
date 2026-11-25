@@ -1198,6 +1198,13 @@ html.dark .ranked-list-quote-chain {
   animation: nav-progress-slide 0.9s ease-in-out infinite;
 }
 
+/* Collection, asset and wallet pages resolve their id above any loading boundary, so a slow
+   navigation has no skeleton. Dim the page being left, after a short delay so fast navigations do not flicker. */
+body:has(.nav-progress) #main-content {
+  opacity: 0.5;
+  transition: opacity 0.15s ease 0.2s;
+}
+
 .nav-link:has([data-pending]) {
   opacity: 0.55;
   pointer-events: none;
