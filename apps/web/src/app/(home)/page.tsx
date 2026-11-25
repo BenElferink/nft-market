@@ -11,7 +11,7 @@ export const dynamic = "force-dynamic";
 type Search = Record<string, string | string[] | undefined>;
 const one = (value: string | string[] | undefined) => (Array.isArray(value) ? value[0] : value);
 
-export default async function HomePage({ searchParams }: { searchParams?: Promise<Search> } = {}) {
+export default async function HomePage({ searchParams }: { searchParams?: Promise<Search> }) {
   const search = (await searchParams) ?? {};
   // The same reading of the address as the feed's filters, so the server's rows answer the client's first key.
   const chain = CHAIN_ORDER.find(known => known === one(search.chain));

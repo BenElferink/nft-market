@@ -122,7 +122,7 @@ export function WindowFeed<T>({
       if (height <= 0) return estimateRowHeight;
       if (element.getAttribute("data-resident") === "1") {
         rowHeights.current.set(Number(element.getAttribute("data-index")), height);
-        if (seed.current === null) { seed.current = height; setSeeded(version => version + 1); }
+        if (seed.current === null) { seed.current = height; seededAtCols.current = cols; setSeeded(version => version + 1); }
       }
       return height;
     },
@@ -130,10 +130,11 @@ export function WindowFeed<T>({
 
   // A row measured at another column count says nothing about this one: the estimate is taken again.
   // (Rows rendered by the server are measured at the narrowest layout before the real one is known.)
-  const measuredCols = useRef(cols);
+  // Only an estimate taken from a measured row can go stale this way; one restored from a saved layout is kept.
+  const seededAtCols = useRef<number | null>(null);
   useIsomorphicLayoutEffect(() => {
-    if (measuredCols.current === cols) return;
-    measuredCols.current = cols;
+    if (seededAtCols.current === null || seededAtCols.current === cols) return;
+    seededAtCols.current = null;
     seed.current = null;
   }, [cols]);
 
@@ -167,6 +168,8 @@ export function WindowFeed<T>({
   // Bumped when a position is waiting, so the scroll effect looks again even if nothing it reads has changed.
   const [pendingTick, setPendingTick] = useState(0);
   const attempted = useRef(new Set<string>());
+  // The anchor last read from the mounted rows, or the restored one until the reader has scrolled.
+  const lastAnchor = useRef<FeedAnchor | undefined>(undefined);
   // Until this mount has decided what to restore, the saved state is not its to overwrite: a page the router
   // mounts and replaces at once (a loading boundary, then the page) must leave it for the one that stays.
   const settled = useRef(false);
@@ -189,6 +192,7 @@ export function WindowFeed<T>({
       // Rows above the anchor are estimates: reuse the estimate the saved layout used.
       if (saved.rowEstimate) seed.current = saved.rowEstimate;
       lastScrollY.current = saved.scrollY;
+      lastAnchor.current = saved.anchor;
       setPendingTick(tick => tick + 1);
     };
     if (consumeHistoryTraversal()) { apply(true); return; }
@@ -246,7 +250,6 @@ export function WindowFeed<T>({
     let timer: ReturnType<typeof setTimeout> | undefined;
     // The anchor is read from the mounted rows, which describe the page only where the window is: when the
     // router has already scrolled to the top by the time the feed unmounts, the last anchor read stands.
-    let lastAnchor: FeedAnchor | undefined;
     const persist = (y: number) => {
       if (!settled.current) return;
       flushHeights();
@@ -254,9 +257,9 @@ export function WindowFeed<T>({
         const { rows: mountedRows, cols: savedCols } = layoutRef.current;
         const visible = mountedRows.find(row => row.start + row.size > y + HEADER_CLEARANCE);
         const key = visible ? feedRef.current.getItemKey(visible.index * savedCols) : undefined;
-        lastAnchor = visible && key ? { key, cols: savedCols, offset: visible.start - y } : undefined;
+        lastAnchor.current = visible && key ? { key, cols: savedCols, offset: visible.start - y } : undefined;
       }
-      saveFeedState(restoreKey, feedRef.current.snapshot(), y, { anchor: lastAnchor, rowEstimate: seed.current ?? undefined });
+      saveFeedState(restoreKey, feedRef.current.snapshot(), y, { anchor: lastAnchor.current, rowEstimate: seed.current ?? undefined });
     };
     const onScroll = () => {
       clearTimeout(timer);

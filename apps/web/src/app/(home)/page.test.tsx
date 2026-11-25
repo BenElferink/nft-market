@@ -25,7 +25,7 @@ beforeEach(() => {
 afterEach(cleanup);
 async function load(extra: Partial<Catalog> = {}) {
   io.home.mockResolvedValue({ ...empty, ...extra });
-  render(await HomePage());
+  render(await HomePage({}));
   return vi.mocked(HomeMarket).mock.calls[0]?.[0];
 }
 
@@ -46,7 +46,7 @@ describe("redesigned homepage data", () => {
     render(await HomePage({ searchParams: Promise.resolve({ chain: "nope", venue: ["jpg-v3", "aggro"] }) }));
     expect(io.activity).toHaveBeenCalledExactlyOnceWith(undefined, "jpg-v3", 48);
     io.activity.mockClear();
-    render(await HomePage());
+    render(await HomePage({}));
     expect(io.activity).toHaveBeenCalledExactlyOnceWith(undefined, undefined, 48);
   });
   it("loads artwork only for actual ranked candidates", async () => {

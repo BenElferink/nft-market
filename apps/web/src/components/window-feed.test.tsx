@@ -120,6 +120,51 @@ describe("WindowFeed hydration", () => {
 });
 
 describe("WindowFeed restoration", () => {
+  const savedFeed = (anchor?: { key: string; cols: number; offset: number }) => {
+    const snapshot = { version: 1 as const, queryKey: "t", pages: [{ cursor: null, keys: ["i0", "i1", "i2", "i3", "i4", "i5", "i6", "i7"] }], nextCursor: null, endReason: "exhausted" as const, autoLoaded: 0 };
+    return JSON.stringify({ version: 1, key: "/test", scrollY: 1200, ...(anchor ? { anchor } : {}), snapshot, savedAt: Date.now() });
+  };
+  function Mount() {
+    const loadPage = useCallback(async () => page(0, 1), []);
+    const feed = useFeedPages<Item>({ queryKey: "t", loadPage, getKey: item => item.id, label: "Activity", initialPage: page(0, 1) });
+    return <WindowFeed feed={feed} label="Test feed" restoreKey="/test" renderItem={item => <a href={`#${item.id}`}>{item.id}</a>} />;
+  }
+
+  it("keeps the saved anchor when a restored mount is replaced before the reader scrolls", async () => {
+    const anchor = { key: "i3", cols: 2, offset: 40 };
+    sessionStorage.setItem("aggro:feed:/test", savedFeed(anchor));
+    window.dispatchEvent(new PopStateEvent("popstate"));
+    vi.spyOn(window, "scrollTo").mockImplementation(() => {});
+    const view = render(<Mount />);
+    await flush();
+    view.unmount();
+    const stored = JSON.parse(sessionStorage.getItem("aggro:feed:/test")!);
+    expect(stored.scrollY).toBe(1200);
+    expect(stored.anchor).toEqual(anchor);
+  });
+
+  it("does not restore on a fresh visit, and clears what an earlier visit saved", async () => {
+    sessionStorage.setItem("aggro:feed:/test", savedFeed());
+    const scrollTo = vi.spyOn(window, "scrollTo").mockImplementation(() => {});
+    render(<Mount />);
+    await flush();
+    expect(sessionStorage.getItem("aggro:feed:/test")).toBeNull();
+    expect(scrollTo).not.toHaveBeenCalledWith(0, 1200);
+    expect(screen.getByTestId("window-feed")).toHaveAttribute("data-total", String(PAGE));
+  });
+
+  it("does not restore for a popstate older than the traversal window", async () => {
+    sessionStorage.setItem("aggro:feed:/test", savedFeed());
+    window.dispatchEvent(new PopStateEvent("popstate"));
+    const now = Date.now();
+    vi.spyOn(Date, "now").mockReturnValue(now + 5000);
+    const scrollTo = vi.spyOn(window, "scrollTo").mockImplementation(() => {});
+    render(<Mount />);
+    await flush();
+    expect(sessionStorage.getItem("aggro:feed:/test")).toBeNull();
+    expect(scrollTo).not.toHaveBeenCalledWith(0, 1200);
+  });
+
   it("leaves the saved position alone when a mount is replaced before it has settled", async () => {
     const snapshot = { version: 1 as const, queryKey: "t", pages: [{ cursor: null, keys: ["i0", "i1"] }], nextCursor: null, endReason: "exhausted" as const, autoLoaded: 0 };
     const saved = JSON.stringify({ version: 1, key: "/test", scrollY: 900, snapshot, savedAt: Date.now() });
