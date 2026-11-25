@@ -18,6 +18,12 @@ export function feedSignature(text: string): string {
   return `${text.length.toString(36)}-${hash.toString(36)}`;
 }
 
+/** Resolves a row to the latest copy of it by key: a refreshed list under an unchanged feed key must not leave stale rows on screen. */
+export function latestByKey<T>(rows: readonly T[], getKey: (item: T) => string): (item: T) => T {
+  const latest = new Map(rows.map(row => [getKey(row), row] as const));
+  return item => latest.get(getKey(item)) ?? item;
+}
+
 /**
  * A desk list (assets, offers, collections, a wallet's holdings or favorites) on the window feed (NFT-457, NFT-456).
  *
@@ -47,7 +53,9 @@ export function useDeskFeed<T>({ infinite, queryKey, seedKey, seed, seedHasMore,
   const edge = (item: T | undefined) => (item === undefined ? "" : getKey(item));
   // A new server read (for example after a desk Retry) is a new seed and starts a new feed.
   const seedSig = `${seed.length}:${edge(seed[0])}:${edge(seed[seed.length - 1])}:${seedHasMore}`;
-  const feedKey = infinite ? `${queryKey}#${seedSig}` : `local:${queryKey}:${local.length}:${localSignature === undefined ? `${edge(local[0])}:${edge(local[local.length - 1])}` : feedSignature(localSignature)}`;
+  // Only the default list is answered by the seed, so only it restarts with a new server read; a filtered list
+  // keeps its key (and its restorable position) when the server's first page changes.
+  const feedKey = infinite ? (queryKey === seedKey ? `${queryKey}#${seedSig}` : queryKey) : `local:${queryKey}:${local.length}:${localSignature === undefined ? `${edge(local[0])}:${edge(local[local.length - 1])}` : feedSignature(localSignature)}`;
   // Each seed answers one first read; coming back to the default filters needs a fresh read.
   const seededFor = useRef<string | null>(null);
   const loadPage = useCallback(async (cursor: string | undefined, signal: AbortSignal): Promise<CursorPage<T>> => {

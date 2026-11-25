@@ -150,8 +150,10 @@ export function WindowFeed<T>({
   useIsomorphicLayoutEffect(() => {
     // Tried once per key: a wallet that settles after mount changes the chain filter, and with it the
     // key, while the traversal window is still open, so the new key gets its own attempt.
-    if (attempted.current.has(restoreKey)) return;
-    attempted.current.add(restoreKey);
+    // A list that settles after mount (a wallet's holdings) gets a new feed key; each pair is tried once.
+    const attempt = `${restoreKey}\u0000${feedRef.current.key}`;
+    if (attempted.current.has(attempt)) return;
+    attempted.current.add(attempt);
     const traversal = consumeHistoryTraversal();
     const saved = traversal ? loadFeedState(restoreKey) : null;
     if (!traversal) clearFeedState(restoreKey);
@@ -161,7 +163,7 @@ export function WindowFeed<T>({
       if (saved.rowEstimate) seed.current = saved.rowEstimate;
       lastScrollY.current = saved.scrollY;
     }
-  }, [restoreKey]);
+  }, [restoreKey, feed.key]);
   // The feed positions the page itself; the browser's own restoration would compete with it.
   useEffect(() => {
     if ("scrollRestoration" in history) history.scrollRestoration = "manual";

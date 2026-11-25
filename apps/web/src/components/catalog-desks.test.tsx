@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { AssetExplorer, CollectionExplorer, ListingExplorer } from "./catalog-desks";
 import { CartProvider } from "@/lib/cart";
@@ -8,6 +8,7 @@ import type { CollectionRecord, Listing } from "@aggro/types";
 
 afterEach(() => {
   cleanup();
+  vi.unstubAllGlobals();
   window.history.replaceState(null, "", "/");
 });
 
@@ -99,7 +100,7 @@ describe("CollectionExplorer", () => {
     );
     fireEvent.change(screen.getByPlaceholderText("Search collections"), { target: { value: "zzzz" } });
     expect(await screen.findByText("No collections match.")).toHaveClass("text-muted");
-    expect(window.location.search).toBe("?q=zzzz");
+    await waitFor(() => expect(window.location.search).toBe("?q=zzzz"));
   });
 
   it("keeps All selected by default and hides reserved-chain collections on Cardano", async () => {
@@ -172,6 +173,48 @@ describe("CollectionExplorer", () => {
     fireEvent.click(screen.getByRole("button", { name: "Done" }));
     expect(await screen.findByRole("heading", { name: "Ordinals" })).toBeInTheDocument();
     expect(window.location.search).toBe("?chain=all");
+  });
+
+  describe("paged by the API", () => {
+    const rows = (from: number, count: number) => Array.from({ length: count }, (_, i) => collection({ policyId: `p${from + i}`, title: `Paged ${from + i}`, volumeLovelace: String(1000 - from - i) }));
+    const json = (value: unknown) => new Response(JSON.stringify(value), { headers: { "content-type": "application/json" } });
+    const calls = () => vi.mocked(fetch).mock.calls.map(([url]) => new URL(String(url))).filter(url => url.pathname === "/collections");
+
+    it("uses the server's first page, then continues by offset", async () => {
+      vi.stubGlobal("fetch", vi.fn(async () => json(rows(4, 2))));
+      render(<CollectionExplorer collections={rows(0, 4)} hasMore />);
+      expect(await screen.findByRole("heading", { name: "Paged 0" })).toBeInTheDocument();
+      await waitFor(() => expect(screen.getByTestId("collection-feed")).toHaveAttribute("data-total", "6"));
+      const [only] = calls();
+      expect(calls()).toHaveLength(1);
+      expect(only.searchParams.get("offset")).toBe("4");
+      expect(only.searchParams.get("limit")).toBe("49");
+    });
+
+    it("reads a filtered list from the API, and nothing for a chain it does not serve", async () => {
+      vi.stubGlobal("fetch", vi.fn(async () => json(rows(0, 2))));
+      window.history.replaceState(null, "", "/collections?q=pag");
+      const { unmount } = render(<CollectionExplorer collections={rows(0, 4)} hasMore />);
+      await waitFor(() => expect(screen.getByTestId("collection-feed")).toHaveAttribute("data-total", "2"));
+      expect(calls()[0].searchParams.get("q")).toBe("pag");
+      expect(calls()[0].searchParams.get("offset")).toBe("0");
+      unmount();
+      vi.mocked(fetch).mockClear();
+      window.history.replaceState(null, "", "/collections?chain=midnight");
+      render(<CollectionExplorer collections={rows(0, 4)} hasMore />);
+      expect(await screen.findByText("No collections match.")).toBeInTheDocument();
+      expect(calls()).toHaveLength(0);
+    });
+
+    it("keeps its rows when a later page fails and retries it", async () => {
+      vi.stubGlobal("fetch", vi.fn().mockRejectedValueOnce(new Error("down")).mockImplementation(async () => json(rows(4, 2))));
+      render(<CollectionExplorer collections={rows(0, 4)} hasMore />);
+      expect(await screen.findByRole("alert")).toHaveTextContent("More results could not be loaded.");
+      expect(screen.getByTestId("collection-feed")).toHaveAttribute("data-total", "4");
+      fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+      await waitFor(() => expect(screen.getByTestId("collection-feed")).toHaveAttribute("data-total", "6"));
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    });
   });
 
   it("reads its filters from the address", async () => {

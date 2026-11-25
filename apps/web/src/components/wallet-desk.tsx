@@ -51,7 +51,7 @@ import { PageIntro } from "@/components/page-intro";
 import { TxConfirmDrawer } from "@/components/tx-confirm-drawer";
 import { StagedMigrationControl } from "@/components/staged-migration-control";
 import { WindowFeed } from "@/components/window-feed";
-import { useDeskFeed } from "@/lib/use-desk-feed";
+import { latestByKey, useDeskFeed } from "@/lib/use-desk-feed";
 import { feedRestoreKey } from "@/lib/scroll-restore";
 import { useWalletSession } from "@/components/wallet-session";
 import { shortAddr } from "@/lib/address";
@@ -226,6 +226,7 @@ export function WalletDesk({
     infinite: false, queryKey: `${requestKey}:${tab}`, seedKey: "", seed: [], seedHasMore: false,
     local: rows, localSignature: rowsSignature, getKey: inventoryKey, label: "Assets", estimatedItemHeight: 380,
   });
+  const current = latestByKey(rows, inventoryKey);
   const payoutAddress = pageAddresses.find((value) => /^(addr1|addr_test1)/i.test(value)) ?? "";
 
   return (
@@ -264,7 +265,7 @@ export function WalletDesk({
         feed={feed}
         label={tab === "listed" ? "Listed assets" : "Unlisted assets"}
         noun="assets"
-        restoreKey={feedRestoreKey(`/wallet/${deskChain}/${address}`, { tab, rows: feed.key })}
+        restoreKey={feedRestoreKey(`/wallet/${deskChain}/${address}`, { tab })}
         testId="wallet-feed"
         loadMoreTestId="wallet-load-more"
         estimateRowHeight={380}
@@ -277,9 +278,9 @@ export function WalletDesk({
                 : "No unlisted NFTs found in this wallet."}
           </p>
         }
-        renderItem={(item) => (
+        renderItem={(row) => (
           <WalletAsset
-            item={item}
+            item={current(row)}
             ownPage={ownPage}
             pageAddress={payoutAddress}
             collections={royaltyCollections}

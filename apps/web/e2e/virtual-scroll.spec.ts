@@ -206,9 +206,9 @@ test("collection queries and policy/sort controls find results outside the initi
     grid.getByRole("heading", { name: "Scroll collection 219", exact: true }),
   ).toBeVisible();
   // The filters live in the address, replaced rather than pushed.
-  expect(new URL(page.url()).searchParams.get("q")).toBe("Scroll collection 219");
+  await expect.poll(() => new URL(page.url()).searchParams.get("q")).toBe("Scroll collection 219");
   await search.fill("");
-  expect(new URL(page.url()).search).toBe("");
+  await expect.poll(() => new URL(page.url()).search).toBe("");
   await page.getByTestId("collection-filters-open").click();
   await page.getByTestId("collection-policy-filter").click();
   await page.getByRole("option", { name: "Open", exact: true }).click();

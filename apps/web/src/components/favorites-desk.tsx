@@ -11,7 +11,7 @@ import { resolveChain } from "@aggro/types";
 import { buyIntent, collectionRoyalty } from "@aggro/tx";
 import { ListingCard } from "@/components/listing-card";
 import { WindowFeed } from "@/components/window-feed";
-import { useDeskFeed } from "@/lib/use-desk-feed";
+import { latestByKey, useDeskFeed } from "@/lib/use-desk-feed";
 import { feedRestoreKey } from "@/lib/scroll-restore";
 import { PageIntro } from "@/components/page-intro";
 import { PageShell } from "@/components/page-shell";
@@ -79,6 +79,7 @@ export function FavoritesDesk() {
     infinite: false, queryKey: "favorites", seedKey: "", seed: [], seedHasMore: false,
     local: cards, localSignature: cards.map(cardKey).join("|"), getKey: cardKey, label: "Favorites", estimatedItemHeight: 428,
   });
+  const current = latestByKey(cards, cardKey);
   let intent: TxIntent | null = null;
   if (pending) {
     const royalty = collectionRoyalty(pending, collections);
@@ -113,10 +114,10 @@ export function FavoritesDesk() {
           feed={feed}
           label="Favorites"
           noun="favorites"
-          restoreKey={feedRestoreKey("/favorites", { rows: feed.key })}
+          restoreKey={feedRestoreKey("/favorites", {})}
           testId="favorites-grid"
           loadMoreTestId="favorites-load-more"
-          renderItem={(listing) => <ListingCard listing={listing} collectionTitle={collections.find(row => row.policyId === listing.collectionPolicyId && resolveChain(row.chain) === resolveChain(listing.chain))?.title} onBuy={setPending} />}
+          renderItem={(row) => { const listing = current(row); return <ListingCard listing={listing} collectionTitle={collections.find(entry => entry.policyId === listing.collectionPolicyId && resolveChain(entry.chain) === resolveChain(listing.chain))?.title} onBuy={setPending} />; }}
         />
       </>}
       <TxConfirmDrawer

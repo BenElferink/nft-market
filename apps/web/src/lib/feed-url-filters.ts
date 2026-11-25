@@ -29,7 +29,8 @@ export function replaceURLParams(changes: Record<string, string | undefined>) {
     if (value === undefined) url.searchParams.delete(name);
     else url.searchParams.set(name, value);
   }
-  window.history.replaceState(window.history.state, "", `${url.pathname}${url.search}${url.hash}`);
+  // Safari throws once a page replaces its address about 100 times in 30 seconds.
+  try { window.history.replaceState(window.history.state, "", `${url.pathname}${url.search}${url.hash}`); } catch { /* the filter still applies; the address just lags */ }
   window.dispatchEvent(new Event(CHANGED));
 }
 

@@ -155,6 +155,17 @@ export function CollectionExplorer({
 }) {
   // Filters live in the address bar (replaced, never pushed) so a reload or a shared link keeps them.
   const { query, policy, sort, dir, chain: urlChain } = parseCollectionListFilters(useURLSearch());
+  // The field keeps its own text; the address follows after a pause, so typing never waits on history writes.
+  const [text, setText] = useState(query);
+  const written = useRef(query);
+  useEffect(() => {
+    if (query !== written.current) { written.current = query; setText(query); }
+  }, [query]);
+  useEffect(() => {
+    if (text === written.current) return;
+    const timer = setTimeout(() => { written.current = text; replaceURLParams({ q: text || undefined }); }, 300);
+    return () => clearTimeout(timer);
+  }, [text]);
   const [walletChain, pickChain] = useChainFilter();
   const session = useWalletSession();
   // Only a choice that differs from what the page would show anyway (all chains, or the wallet's) is written down.
@@ -205,7 +216,7 @@ export function CollectionExplorer({
           />
         </div>
       </div>
-      <DeskTools query={query} onQuery={(next) => replaceURLParams({ q: next || undefined })} placeholder="Search collections" maxLength={COLLECTION_QUERY_MAX} />
+      <DeskTools query={text} onQuery={setText} placeholder="Search collections" maxLength={COLLECTION_QUERY_MAX} />
       <FilterDrawer
         open={filtersOpen}
         onClose={() => setFiltersOpen(false)}

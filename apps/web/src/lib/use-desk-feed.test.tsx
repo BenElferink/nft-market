@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
-import { feedSignature, offsetFromCursor, useDeskFeed } from "./use-desk-feed";
+import { feedSignature, latestByKey, offsetFromCursor, useDeskFeed } from "./use-desk-feed";
 
 afterEach(cleanup);
 
@@ -35,7 +35,28 @@ describe("feedSignature", () => {
   });
 });
 
+describe("latestByKey", () => {
+  it("answers a row with its refreshed copy, and an unknown row as it is", () => {
+    const stale = { id: "a", price: 1 };
+    const current = latestByKey([{ id: "a", price: 2 }], (row: { id: string; price: number }) => row.id);
+    expect(current(stale)).toEqual({ id: "a", price: 2 });
+    const other = { id: "b", price: 3 };
+    expect(current(other)).toBe(other);
+  });
+});
+
 describe("useDeskFeed", () => {
+  it("keeps a filtered list's key when the server's first page changes", async () => {
+    const hook = renderHook((props: { seed: Row[] }) => useDeskFeed<Row>({
+      infinite: true, queryKey: "filtered", seedKey: "default", seed: props.seed, seedHasMore: true, local: [],
+      fetchPage: async (offset, limit) => ({ items: rows(offset, limit), hasMore: false }), getKey: key, label: "Results",
+    }), { initialProps: { seed: rows(0, 48) } });
+    await waitFor(() => expect(hook.result.current.count).toBe(48));
+    const first = hook.result.current.key;
+    hook.rerender({ seed: rows(100, 48) });
+    expect(hook.result.current.key).toBe(first);
+  });
+
   it("answers the first page from the server seed, then continues by offset", async () => {
     const { result, fetchPage } = setup();
     await waitFor(() => expect(result.current.count).toBe(48));
