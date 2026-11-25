@@ -172,6 +172,27 @@ func TestUTxORPCReclaimConcurrentTakersReclaimOnce(t *testing.T) {
 	}
 }
 
+// The boundary is inclusive: expires_at+30 s<=now reclaims. The clock moves on
+// between the fixture write and the take, so exactly 30 s is reclaimed, and
+// 30 s less a margin smaller than any realistic statement gap is not.
+func TestUTxORPCReclaimAtExactlyThirtySeconds(t *testing.T) {
+	db, _, p := admissionFixture(t)
+	ctx := context.Background()
+	stale := takeSession(t, db, utxorpcRequest(p, 1))
+	expireUTxORPC(t, db, stale.Port, 30*time.Second-500*time.Millisecond)
+	if d, err := db.ProviderSession(ctx, "take", utxorpcRequest(p, 2)); err != nil || d.Allowed {
+		t.Fatal("reclaimed before 30 s", d, err)
+	}
+	expireUTxORPC(t, db, stale.Port, 30*time.Second)
+	d, err := db.ProviderSession(ctx, "take", utxorpcRequest(p, 2))
+	if err != nil || !d.Allowed || d.Token != stale.Token+1 {
+		t.Fatal("not reclaimed at exactly 30 s", d, err)
+	}
+	if got := reclaimReceipts(t, db, stale.Port); len(got) != 1 || got[0].Token != stale.Token {
+		t.Fatal("receipt at 30 s", got)
+	}
+}
+
 func seedReclaims(t *testing.T, db *DB, p AdmissionPort, from int64, n int, age time.Duration, role string) {
 	t.Helper()
 	_, err := db.Pool.Exec(context.Background(), `INSERT INTO provider_session_recoveries(network,provider,port_id,token,owner,confirmation_sha256,confirmed_at,confirming_role)
@@ -188,7 +209,7 @@ func TestUTxORPCReclaimBudget(t *testing.T) {
 		hour, day, foreign int
 		allowed            bool
 	}{
-		{"fifth in hour", 5, 0, 0, true},
+		{"sixth in hour", 5, 0, 0, true},
 		{"seventh in hour", 6, 0, 0, false},
 		{"other roles do not count", 0, 0, 30, true},
 		{"twenty-fourth in day", 5, 18, 0, true},
