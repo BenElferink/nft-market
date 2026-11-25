@@ -13,11 +13,11 @@ workspace and links the current technical references.
 - Update technical documentation when behavior, configuration or supported
   workflows change. Keep architecture, APIs, contracts and operator runbooks
   in this repository; keep plans, progress, audit evidence and handoffs in
-  Linear's **Aggro (NFT Market)** team. Verify the team mapping before writes,
-  preserve assignees and reuse existing issues and focused projects. Use the
-  [project directory](https://linear.app/yulegent/document/aggro-project-directory-and-organization-record-5530c931d106)
-  to locate them. [Mainnet Launch Readiness](https://linear.app/yulegent/project/mainnet-launch-readiness-923ba0f26fcb)
-  owns cross-feature release acceptance and operator activation.
+  GitHub Issues in this repository. Preserve assignees, reuse existing issues
+  and project issues (label `project`), and refer to issues only by `#n`. The
+  [project directory](https://github.com/BenElferink/linear-archive/blob/main/export/documents/5530c931d106.md) moved to the
+  private archive. Mainnet Launch Readiness (#199) owns cross-feature release
+  acceptance and operator activation.
 - Keep wallet signing, on-chain actions, destructive operations, publication,
   merging and production deployment within the explicitly authorized scope.
   Never expose keys or credentials, bypass safeguards or use real funds for QA.
