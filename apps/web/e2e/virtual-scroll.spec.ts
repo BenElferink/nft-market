@@ -74,6 +74,36 @@ async function noOverflow(page: Page, scroller: Locator) {
     .toBe(false);
 }
 
+/** The window feed has no scroll box: the page must fit its width and the mounted rows must not overlap. */
+async function feedFits(page: Page, list: Locator) {
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(await page.evaluate(() => window.innerWidth));
+  await expect(list).toHaveCSS("overflow-y", "visible");
+  await expect.poll(() => list.locator(":scope > [data-index]").evaluateAll(rows => {
+    const boxes = rows.map(row => row.getBoundingClientRect()).sort((a, b) => a.top - b.top);
+    return boxes.slice(1).some((box, index) => box.top < boxes[index].bottom - 1);
+  }), { timeout: 2000 }).toBe(false);
+}
+
+/** The last rows sit above the end block and footer: walk up from the page bottom until one mounts. */
+async function expectInReach(page: Page, row: Locator) {
+  await expect(async () => {
+    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+    for (let step = 0; step < 6 && !(await row.isVisible()); step++) {
+      await page.evaluate(() => window.scrollBy(0, -400));
+      await page.waitForTimeout(100);
+    }
+    await expect(row).toBeVisible({ timeout: 500 });
+  }).toPass({ timeout: 15_000, intervals: [200] });
+}
+
+/** Scroll the window to the end of the feed until it holds `count` rows. */
+async function pageTo(page: Page, feed: Locator, count: number) {
+  await expect(async () => {
+    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+    await expect(feed).toHaveAttribute("data-total", String(count), { timeout: 1000 });
+  }).toPass({ timeout: 30_000, intervals: [300] });
+}
+
 test("collections viewport height settles across breakpoints, search recovery, and scrolling", async ({
   page,
 }) => {
@@ -155,37 +185,29 @@ test("collection assets, offers, and activity keep stable virtual windows", asyn
   await expect(
     page.getByRole("navigation", { name: "Collection pages" }),
   ).toHaveCount(0);
-  const grid = page.getByTestId("virtual-grid");
-  await expect(grid).toHaveAttribute("data-total", "50");
+  const grid = page.getByTestId("asset-feed");
+  const gridList = page.getByTestId("asset-feed-list");
+  await expect(grid).toHaveAttribute("data-total", "48");
   for (const width of [320, 768, 1440]) {
     await page.setViewportSize({ width, height: 900 });
-    await stableGeometry(grid);
-    await noOverflow(page, grid);
+    await feedFits(page, gridList);
   }
-  await continueTo(grid, 100);
-  await continueTo(grid, 125);
-  await grid.evaluate((el) => {
-    el.scrollTop = el.scrollHeight;
-  });
-  await expect(
-    grid.getByText("Scroll asset 124", { exact: true }),
-  ).toBeVisible();
+  await pageTo(page, grid, 96);
+  await pageTo(page, grid, 125);
+  await expectInReach(page, grid.getByText("Scroll asset 124", { exact: true }));
   expect(Number(await grid.getAttribute("data-mounted"))).toBeLessThan(40);
-  await noOverflow(page, grid);
+  await feedFits(page, gridList);
   await page.getByRole("tab", { name: "Offers", exact: true }).click();
-  const list = page.getByTestId("virtual-list");
-  await expect(list).toHaveAttribute("data-total", "50");
+  const list = page.getByTestId("offer-feed");
+  const listRows = page.getByTestId("offer-feed-list");
+  await expect(list).toHaveAttribute("data-total", "48");
   expect(Number(await list.getAttribute("data-mounted"))).toBeLessThan(50);
-  await continueTo(list, 100);
-  await continueTo(list, 125);
-  await list.evaluate((el) => {
-    el.scrollTop = el.scrollHeight;
-  });
-  await expect(list.locator('[data-index="124"]')).toBeVisible();
-  await stableGeometry(list);
-  await noOverflow(page, list);
+  await pageTo(page, list, 96);
+  await pageTo(page, list, 125);
+  await expectInReach(page, listRows.locator('[data-index="124"]'));
+  await feedFits(page, listRows);
   await page.setViewportSize({ width: 320, height: 720 });
-  await noOverflow(page, list);
+  await feedFits(page, listRows);
 
   await page.goto("/");
   await page.getByRole("button", { name: "Menu", exact: true }).click();
@@ -237,7 +259,7 @@ test("asset query, global traits, sorting and offer venue span every batch", asy
   page,
 }) => {
   await openDesign(page, collectionPath(policy));
-  const grid = page.getByTestId("virtual-grid");
+  const grid = page.getByTestId("asset-feed");
   const search = page.getByPlaceholder("Search assets", { exact: true });
   await search.fill("Scroll asset 124");
   await expect(grid).toHaveAttribute("data-total", "1");
@@ -268,11 +290,11 @@ test("asset query, global traits, sorting and offer venue span every batch", asy
   await page.getByTestId("venue-filter").click();
   await page.getByRole("option", { name: "Tokhun", exact: true }).click();
   await page.getByRole("button", { name: "Close drawer" }).click();
-  await expect(page.getByTestId("virtual-list")).toHaveAttribute(
+  await expect(page.getByTestId("offer-feed")).toHaveAttribute(
     "data-total",
     "25",
   );
-  await noOverflow(page, page.getByTestId("virtual-list"));
+  await feedFits(page, page.getByTestId("offer-feed-list"));
 });
 
 test("failed continuation and failed global search offer retry without false empty results", async ({
@@ -321,7 +343,6 @@ test("card catalogs share a taller responsive viewport, including both wallet vi
   page.on("pageerror", (error) => errors.push(error.message));
   for (const path of [
     "/collections",
-    collectionPath(policy),
     `/wallet/cardano/${SEED_SELLER_STAKE}`,
   ]) {
     await openDesign(page, path);

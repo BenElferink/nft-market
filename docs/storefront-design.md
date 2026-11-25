@@ -49,6 +49,16 @@ preserve loaded history. Filter changes cancel stale requests. See
 and deployment order. The activity drawer keeps
 its existing presentation.
 
+The collection page's asset grid and offers list use the same window feed, in
+pages of 48 (`lib/use-desk-feed.ts`): the grid keeps its 2/3/4 columns, the offers
+list is one column beside a sticky depth chart on wide screens, and neither owns
+a scroll box. Filters and sort stay in the URL and a changed filter returns to
+the top of the list. The desk still pages by offset, so the feed carries the
+offset as its cursor until the keyset contract (NFT-446) replaces it. The
+first page reuses the server's read while the filters are the defaults; a failed
+first or later page shows an error with Retry rather than an empty list. The
+depth chart plots at most 60 markers however many offers are loaded.
+
 Hero, ranking cards and activity cards share the common glass recipe:
 translucent white (60%) in light mode and charcoal violet (50%) in dark mode,
 with a light 4px backdrop blur so pointer and click responses remain visible

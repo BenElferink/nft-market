@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useDeferredValue, useEffect, useMemo, useState } from "react";
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import type { CollectionRecord, Listing, Venue } from "@aggro/types";
 import { matchesChain, matchesVenue } from "@aggro/types";
 import type { ActivityEvent } from "@/lib/catalog-types";
@@ -15,6 +15,9 @@ import { FilterButton, FilterDrawer, FilterDrawerSection } from "@/components/fi
 import { VirtualGrid } from "@/components/virtual-grid";
 import { publicAPI } from "@/lib/public-api";
 import { useInfiniteResults } from "@/lib/use-infinite-results";
+import { useDeskFeed } from "@/lib/use-desk-feed";
+import { feedRestoreKey } from "@/lib/scroll-restore";
+import { WindowFeed } from "@/components/window-feed";
 import { InfiniteResultsStatus } from "@/components/infinite-results-status";
 import { isAggroFeeReceiptPolicy, isAggroFeeReceiptUnit } from "@/lib/fee-receipts";
 import { collectionTraitsError, defaultCollectionFilters, type CollectionDiscovery, type CollectionFilters } from "@/lib/collection-discovery";
@@ -253,6 +256,9 @@ export function CollectionExplorer({
   );
 }
 
+const listingKey = (listing: Listing) => listing.projectionId ?? listing.id;
+const withoutReceipts = (items: Listing[]) => items.filter(item => !isAggroFeeReceiptUnit(item.asset.unit));
+
 export function AssetExplorer({
   listings,
   collectionTitle,
@@ -296,22 +302,33 @@ export function AssetExplorer({
   const deferred = useDeferredValue(query);
   const facets = useMemo(() => infinite?.facets ?? traitFacets(listings), [infinite?.facets, listings]);
   const queryKey = JSON.stringify({ policy: infinite?.policy, q: deferred.trim(), sort, dir, venue, traits });
-  const loadPage = useCallback(async (offset: number, signal: AbortSignal) => {
+  const fetchPage = useCallback(async (offset: number, limit: number, signal: AbortSignal) => {
     const { policy, traits, ...query } = JSON.parse(queryKey);
     const page = await publicAPI.collectionDesk({ path: { chain: "cardano", policy }, query: {
-      ...query, view: "assets", limit: 50, offset,
+      ...query, view: "assets", limit, offset,
       traits: JSON.stringify(Object.entries(traits).filter(([, value]) => value).map(([trait, value]) => ({ trait, value }))),
     }, signal });
     return { items: page.listings, hasMore: page.hasMoreAssets ?? false };
   }, [queryKey]);
-  const results = useInfiniteResults({ enabled: infinite !== undefined, queryKey,
-    initialKey: JSON.stringify({ policy: infinite?.policy, q: "", sort: "price", dir: "asc", venue: undefined, traits: {} }),
-    initialItems: listings, initialHasMore: infinite?.hasMore ?? false, pageSize: 50, loadPage,
-    getKey: (listing: Listing) => listing.id });
-  const visible = useMemo(
-    () => infinite ? results.items.filter(item => !isAggroFeeReceiptUnit(item.asset.unit)) : sortAssets(filterAssets(results.items, { query: deferred, traits }), sort, dir),
-    [infinite, results.items, deferred, traits, sort, dir],
+  const localListings = useMemo(
+    () => infinite ? [] : sortAssets(filterAssets(listings, { query: deferred, traits }), sort, dir),
+    [infinite, listings, deferred, traits, sort, dir],
   );
+  const feed = useDeskFeed({
+    infinite: infinite !== undefined, queryKey,
+    seedKey: JSON.stringify({ policy: infinite?.policy, q: "", sort: "price", dir: "asc", venue: undefined, traits: {} }),
+    seed: listings, seedHasMore: infinite?.hasMore ?? false, local: localListings,
+    fetchPage, select: withoutReceipts, getKey: listingKey, label: "Results", estimatedItemHeight: 360,
+  });
+  // A changed filter starts a new list: bring its top back into view rather than leave the page mid-list.
+  const feedTop = useRef<HTMLDivElement>(null);
+  const shownKey = useRef(queryKey);
+  useEffect(() => {
+    if (shownKey.current === queryKey) return;
+    shownKey.current = queryKey;
+    const node = feedTop.current;
+    if (node && node.getBoundingClientRect().top < 0) node.scrollIntoView({ block: "start" });
+  }, [queryKey]);
   const traitCount = Object.values(traits).filter(Boolean).length;
   const activeFilters = [
     discovery && query.trim() !== "",
@@ -427,21 +444,21 @@ export function AssetExplorer({
           <SortDirToggle value={dir} onChange={(dir) => updateFilters({ dir })} testId="asset-sort-dir" stacked />
         </FilterDrawerSection>
       </FilterDrawer>
-      <div aria-busy={results.loading}>
-      <VirtualGrid
-        key={queryKey}
-        items={visible}
-        getKey={(listing) => listing.projectionId ?? listing.id}
-        estimateRowHeight={360}
-        columns={{ min: 2, mid: 3, max: 4 }}
-        onEndReached={results.loadMore}
-        empty={!results.loading && !results.error ? <p className="text-sm text-muted">No assets match.</p> : null}
-        render={(listing) => (
-          <ListingCard listing={listing} collectionTitle={collectionTitle} showMigrate={showMigrate} onBuy={onBuy} />
-        )}
-      />
+      <div ref={feedTop} className="scroll-mt-20">
+        <WindowFeed
+          feed={feed}
+          label="Assets"
+          noun="assets"
+          restoreKey={feedRestoreKey(`/collections/${infinite?.policy ?? "local"}/assets`, { q: deferred.trim(), sort, dir, venue, traits: traitCount > 0 ? JSON.stringify(traits) : undefined })}
+          testId="asset-feed"
+          loadMoreTestId="asset-load-more"
+          estimateRowHeight={360}
+          renderItem={(listing) => (
+            <ListingCard listing={listing} collectionTitle={collectionTitle} showMigrate={showMigrate} onBuy={onBuy} />
+          )}
+          empty={<p className="text-sm text-muted">No assets match.</p>}
+        />
       </div>
-      <InfiniteResultsStatus loading={results.loading} error={results.error} retry={results.retry} />
     </div>
   );
 }

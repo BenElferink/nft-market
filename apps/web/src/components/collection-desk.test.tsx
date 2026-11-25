@@ -2,7 +2,7 @@ import { beforeEach } from "vitest";
 import { mockBaseLoyalty } from "@/test/loyalty-fixtures";
 beforeEach(mockBaseLoyalty);
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { CollectionDesk } from "./collection-desk";
 import { CartProvider } from "@/lib/cart";
 import { ToastProvider } from "@/components/toast";
@@ -83,29 +83,35 @@ function listing(overrides: Partial<Listing> = {}): Listing {
   };
 }
 
-function renderDesk(offers: Offer[], listings: Listing[] = []) {
-  return render(
+/** Lets the window feed take its first page. */
+async function settleFeeds() { await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); }); }
+async function openTab(name: string) { fireEvent.click(screen.getByRole("tab", { name })); await settleFeeds(); }
+
+async function renderDesk(offers: Offer[], listings: Listing[] = []) {
+  const view = render(
     <ToastProvider>
       <CartProvider>
         <CollectionDesk collection={collection()} listings={listings} offers={offers} events={events} />
       </CartProvider>
     </ToastProvider>,
   );
+  await settleFeeds();
+  return view;
 }
 
 describe("CollectionDesk", () => {
-  it("excludes persistent receipts from wallet offer-fill selectors", () => {
+  it("excludes persistent receipts from wallet offer-fill selectors", async () => {
     const key = "ab".repeat(28), policyId = legacyFeePolicy(key), unit = policyId + "01".repeat(32);
     vi.spyOn(approved, "approvedFeeAuthorizationKeys").mockReturnValue([key]);
     render(<ToastProvider><CartProvider><MockWalletSession address="addr_alex" chain="cardano" networkId={1} heldUnits={[unit]}><CollectionDesk collection={collection({ policyId })} listings={[]} offers={[offer({ id: "receipt-bid", kind: "collection", amountLovelace: "1000000", policyId })]} events={[]} /></MockWalletSession></CartProvider></ToastProvider>);
-    fireEvent.click(screen.getByRole("tab", { name: "Offers" }));
+    await openTab("Offers");
     expect(screen.queryByRole("combobox", { name: "NFT to sell" })).not.toBeInTheDocument();
     expect(screen.queryByTestId("offer-form")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Accept" })).not.toBeInTheDocument();
   });
 
   it("lists collection offers only, charts depth, and opens activity in a drawer", async () => {
-    renderDesk([
+    await renderDesk([
       offer({
         id: "col",
         kind: "collection",
@@ -117,7 +123,7 @@ describe("CollectionDesk", () => {
     expect(screen.getByTestId("chain-badge")).toHaveAttribute("data-chain", "cardano");
     expect(screen.getByTestId("chain-badge")).toHaveTextContent("Cardano");
     expect(screen.queryByTestId("chain-filter")).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("tab", { name: "Offers" }));
+    await openTab("Offers");
     expect(screen.getByTestId("offer-row")).toHaveTextContent("₳35");
     expect(screen.getByTestId("offer-address")).toHaveTextContent("addr1q9k…lm56p9");
     expect(screen.getByTestId("venue-badge")).toHaveTextContent("Aggro");
@@ -137,8 +143,8 @@ describe("CollectionDesk", () => {
     expect(screen.queryByTestId("market-activity")).not.toBeInTheDocument();
   });
 
-  it("shows chain on the header and a merged venue badge on asset cards", () => {
-    renderDesk([], [listing()]);
+  it("shows chain on the header and a merged venue badge on asset cards", async () => {
+    await renderDesk([], [listing()]);
     expect(screen.getByTestId("chain-badge")).toHaveAttribute("data-chain", "cardano");
     expect(screen.getByTestId("listing-card").querySelector("[data-testid=chain-badge]")).toBeNull();
     expect(screen.queryByTestId("chain-filter")).not.toBeInTheDocument();
@@ -149,7 +155,7 @@ describe("CollectionDesk", () => {
   });
 
   it("uses one filters drawer on assets with venue, sort, and attributes together", async () => {
-    renderDesk(
+    await renderDesk(
       [],
       [
         listing({
@@ -174,7 +180,7 @@ describe("CollectionDesk", () => {
     expect(screen.queryByTestId("collection-venue-filters-drawer")).not.toBeInTheDocument();
   });
 
-  it("shows the X button only when the collection handle is not the platform default", () => {
+  it("shows the X button only when the collection handle is not the platform default", async () => {
     render(
       <ToastProvider>
         <CartProvider>
@@ -190,8 +196,8 @@ describe("CollectionDesk", () => {
     expect(screen.getByTestId("collection-x")).toHaveAttribute("href", "https://x.com/CoolDrop");
   });
 
-  it("names the third-party venue on collection offers", () => {
-    renderDesk([
+  it("names the third-party venue on collection offers", async () => {
+    await renderDesk([
       offer({
         id: "jpg",
         venue: "jpg-v3",
@@ -199,14 +205,14 @@ describe("CollectionDesk", () => {
         amountLovelace: "18000000",
       }),
     ]);
-    fireEvent.click(screen.getByRole("tab", { name: "Offers" }));
+    await openTab("Offers");
     expect(screen.getByTestId("venue-badge")).toHaveTextContent("JPG Store");
     expect(screen.queryByText(/third-party/i)).not.toBeInTheDocument();
   });
 
   it("shows seller, royalties, and service on a collection offer checkout", async () => {
-    renderDesk([]);
-    fireEvent.click(screen.getByRole("tab", { name: "Offers" }));
+    await renderDesk([]);
+    await openTab("Offers");
     fireEvent.change(screen.getByLabelText("Amount"), { target: { value: "35" } });
     fireEvent.click(screen.getByRole("button", { name: "Offer" }));
     await screen.findByTestId("fee-breakdown");
@@ -231,7 +237,7 @@ describe("CollectionDesk", () => {
         </CartProvider>
       </ToastProvider>,
     );
-    fireEvent.click(screen.getByRole("tab", { name: "Offers" }));
+    await openTab("Offers");
     expect(screen.queryByRole("button", { name: "Accept" })).not.toBeInTheDocument();
     fireEvent.change(screen.getByRole("combobox", { name: "NFT to sell" }), { target: { value: "ask:aa#0" } });
     expect(screen.getByRole("button", { name: "Accept" })).toHaveClass("btn-up");
@@ -242,7 +248,7 @@ describe("CollectionDesk", () => {
     );
     fireEvent.click(screen.getByRole("button", { name: "Accept" }));
     await waitFor(() => expect(screen.getByTestId("tx-confirm")).toHaveTextContent("Confirm accept"));
-    expect(screen.getByTestId("fee-breakdown")).toHaveTextContent("Seller");
+    expect(await screen.findByTestId("fee-breakdown")).toHaveTextContent("Seller");
     expect(screen.getByTestId("fee-breakdown")).toHaveTextContent("Collection royalties");
     expect(screen.getByTestId("tx-breakdown-receive")).toHaveTextContent("₳33.25");
     expect(screen.getByTestId("tx-breakdown-total")).toHaveTextContent("₳7");
@@ -263,7 +269,7 @@ describe("CollectionDesk", () => {
         </CartProvider>
       </ToastProvider>,
     );
-    fireEvent.click(screen.getByRole("tab", { name: "Offers" }));
+    await openTab("Offers");
     expect(screen.queryByRole("button", { name: "Accept" })).not.toBeInTheDocument();
     fireEvent.change(screen.getByRole("combobox", { name: "NFT to sell" }), { target: { value: `unit:${policy}416c706861` } });
     expect(await screen.findByRole("button", { name: "Accept" })).toHaveClass("btn-up");
@@ -277,7 +283,7 @@ describe("CollectionDesk", () => {
     const external = offer({ id: "foreign-col", kind: "collection", venue: "jamonbread", marketProfile: "jab-offer", marketAddress: VENUE_ADDRESSES["jamonbread-offer"], amountLovelace: "35000000" });
     const prepare = vi.spyOn(publicAPI, "prepareTransaction").mockImplementation(async ({ body }) => ({ ...body.intent, payouts: [{ address: "addr_alex", label: "Seller", lovelace: "32500000", side: "credit" }] }));
     render(<ToastProvider><CartProvider><MockWalletSession address="addr_alex" chain="cardano" networkId={1} heldUnits={[selectedUnit]}><CollectionDesk collection={collection()} listings={[]} offers={[external]} events={events} /></MockWalletSession></CartProvider></ToastProvider>);
-    fireEvent.click(screen.getByRole("tab", { name: "Offers" }));
+    await openTab("Offers");
     expect(screen.queryByRole("button", { name: "Accept" })).not.toBeInTheDocument();
     fireEvent.change(screen.getByRole("combobox", { name: "NFT to sell" }), { target: { value: `unit:${selectedUnit}` } });
     fireEvent.click(await screen.findByRole("button", { name: "Accept" }));
@@ -298,7 +304,7 @@ describe("CollectionDesk", () => {
       return { ...body.intent, build: { ...body.intent.build, offer: { ...external, marketTerms: terms }, listing: { ...source, marketTerms: { ...terms, sellerLovelace: "0", venueFeeLovelace: "0", escrowLovelace: "3000000", depositLovelace: "3000000", nftDepositLovelace: "0" } } }, payouts: [{ address: source.seller, label: "Seller", lovelace: "32500000", side: "credit" }] };
     });
     render(<ToastProvider><CartProvider><MockWalletSession address="addr_seller" chain="cardano" networkId={1}><CollectionDesk collection={collection()} listings={[source, listing({ id: "aggro", utxo: { txHash: "aggro", index: 0 } })]} offers={[external]} events={[]} /></MockWalletSession></CartProvider></ToastProvider>);
-    fireEvent.click(screen.getByRole("tab", { name: "Offers" }));
+    await openTab("Offers");
     expect(screen.queryByRole("button", { name: "Accept" })).not.toBeInTheDocument();
     const picker = screen.getByRole("combobox", { name: "NFT to sell" });
     fireEvent.change(picker, { target: { value: "ask:aggro#0" } });
@@ -313,12 +319,12 @@ describe("CollectionDesk", () => {
     expect(screen.getAllByTestId("order-review")).toHaveLength(2);
   });
 
-  it("does not silently select a new outref when a chosen listed NFT changes", () => {
+  it("does not silently select a new outref when a chosen listed NFT changes", async () => {
     const source = listing();
     const bid = offer({ id: "col", kind: "collection", amountLovelace: "35000000", utxo: { txHash: "offer", index: 0 } });
     const view = (item: Listing) => <ToastProvider><CartProvider><MockWalletSession address="addr_seller" chain="cardano" networkId={1}><CollectionDesk collection={collection()} listings={[item]} offers={[bid]} events={[]} /></MockWalletSession></CartProvider></ToastProvider>;
     const { rerender } = render(view(source));
-    fireEvent.click(screen.getByRole("tab", { name: "Offers" }));
+    await openTab("Offers");
     fireEvent.change(screen.getByRole("combobox", { name: "NFT to sell" }), { target: { value: "ask:aa#0" } });
     expect(screen.getByRole("button", { name: "Accept" })).toBeInTheDocument();
     rerender(view({ ...source, utxo: { txHash: "replacement", index: 1 } }));
@@ -339,7 +345,7 @@ describe("CollectionDesk", () => {
       return { ...body.intent, build: { ...body.intent.build, offer: { ...external, marketTerms: terms }, listing: { ...source, marketTerms: { ...terms, sellerLovelace: "0", venueFeeLovelace: "0", escrowLovelace: "3000000", depositLovelace: "3000000", nftDepositLovelace: "0" } } }, payouts: [{ address: wallet, label: "Seller", lovelace: "32500000", side: "credit" }] };
     });
     render(<ToastProvider><CartProvider><MockWalletSession address={wallet} addresses={[wallet]} chain="cardano" networkId={1}><CollectionDesk collection={collection()} listings={[wayup, source]} offers={[external]} events={[]} /></MockWalletSession></CartProvider></ToastProvider>);
-    fireEvent.click(screen.getByRole("tab", { name: "Offers" }));
+    await openTab("Offers");
     expect(screen.getByRole("option", { name: /Wayup first/ })).toBeInTheDocument();
     fireEvent.change(screen.getByRole("combobox", { name: "NFT to sell" }), { target: { value: "ask:jpg#1" } });
     fireEvent.click(screen.getByRole("button", { name: "Accept" }));
@@ -348,7 +354,7 @@ describe("CollectionDesk", () => {
   });
 
   it("opens the buy checkout drawer from an asset card", async () => {
-    renderDesk([], [listing()]);
+    await renderDesk([], [listing()]);
     fireEvent.click(screen.getByRole("button", { name: "Buy" }));
     await screen.findByTestId("fee-breakdown");
     expect(screen.getByTestId("tx-confirm")).toHaveTextContent("Confirm buy");
@@ -358,8 +364,8 @@ describe("CollectionDesk", () => {
     expect(screen.queryByRole("link", { name: "Buy" })).not.toBeInTheDocument();
   });
 
-  it("overlaps the logo on the shared collection surface and keeps the policy id from wrapping", () => {
-    renderDesk([]);
+  it("overlaps the logo on the shared collection surface and keeps the policy id from wrapping", async () => {
+    await renderDesk([]);
     expect(screen.getByRole("heading", { name: "Aggro Heroes" }).closest("section")).toHaveClass(
       "surface-panel",
       "collection-profile",
@@ -371,8 +377,8 @@ describe("CollectionDesk", () => {
     expect(screen.getByRole("tab", { name: "Assets" }).parentElement).toHaveClass("seg-accent");
   });
 
-  it("links panels to tabs and switches with arrow keys", () => {
-    renderDesk([]);
+  it("links panels to tabs and switches with arrow keys", async () => {
+    await renderDesk([]);
     const assets = screen.getByRole("tab", { name: "Assets" });
     const offers = screen.getByRole("tab", { name: "Offers" });
     expect(screen.getByRole("tabpanel")).toHaveAttribute("id", assets.getAttribute("aria-controls"));
@@ -385,20 +391,20 @@ describe("CollectionDesk", () => {
     expect(offers).toHaveAttribute("aria-selected", "true");
   });
 
-  it("shows empty offer copy until an amount is entered", () => {
-    renderDesk([]);
-    fireEvent.click(screen.getByRole("tab", { name: "Offers" }));
+  it("shows empty offer copy until an amount is entered", async () => {
+    await renderDesk([]);
+    await openTab("Offers");
     expect(screen.getByText("No collection offers yet.")).toHaveClass("text-muted");
     expect(screen.getByLabelText("Amount")).toHaveValue("");
     expect(screen.getByRole("button", { name: "Offer" })).toBeDisabled();
   });
 
-  it("shows multiple collection offers from one offeror at different price targets", () => {
-    renderDesk([
+  it("shows multiple collection offers from one offeror at different price targets", async () => {
+    await renderDesk([
       offer({ id: "low", kind: "collection", amountLovelace: "25000000" }),
       offer({ id: "high", kind: "collection", amountLovelace: "40000000" }),
     ]);
-    fireEvent.click(screen.getByRole("tab", { name: "Offers" }));
+    await openTab("Offers");
 
     const rows = screen.getAllByTestId("offer-row");
     expect(rows).toHaveLength(2);
