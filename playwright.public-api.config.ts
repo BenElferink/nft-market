@@ -21,6 +21,7 @@ export default defineConfig({
   // Keep them runnable there; the ordinary fixture app cannot satisfy them.
   testIgnore: [
     "**/storefront-experience.spec.ts",
+    "**/favorites-window-feed.spec.ts",
     "**/market-reference.spec.ts",
     "**/foreign-venues.spec.ts",
     "**/native-venues.spec.ts",

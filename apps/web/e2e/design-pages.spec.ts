@@ -51,7 +51,7 @@ test.describe("page geometry", () => {
     await expect(page.getByTestId("chain-filter-all")).toHaveAttribute("aria-checked", "true");
     await expect(page.getByTestId("chain-filter-midnight")).toBeDisabled();
     await expect(page.getByTestId("chain-badge").first()).toHaveAttribute("data-chain", "cardano");
-    const quotes = page.getByTestId("virtual-grid").getByTestId("collection-quotes").first();
+    const quotes = page.getByTestId("collection-feed").getByTestId("collection-quotes").first();
     const box = await quotes.boundingBox();
     expect(box?.width).toBeGreaterThan(120);
     await expect(quotes.locator("[data-quote=floor]")).toBeVisible();

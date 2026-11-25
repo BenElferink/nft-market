@@ -1,24 +1,26 @@
 "use client";
 
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
-import type { CollectionRecord, Listing, Venue } from "@aggro/types";
+import type { ChainId, CollectionRecord, Listing, Venue } from "@aggro/types";
 import { matchesChain, matchesVenue } from "@aggro/types";
 import type { ActivityEvent } from "@/lib/catalog-types";
 import { CollectionCard } from "@/components/collection-card";
 import { ListingCard } from "@/components/listing-card";
 import { ActivityFeed } from "@/components/activity-feed";
 import { ChainFilter, ChainFilterScope, useChainFilter } from "@/components/chain-filter";
+import { useWalletSession } from "@/components/wallet-session";
 import { useFeedChainFilter, useFeedRangeClear } from "@/components/home-feed-filters";
 import { VenueFilter } from "@/components/venue-filter";
 import { DeskTools, SearchField, SortDirToggle, ToolSelect } from "@/components/desk-tools";
 import { FilterButton, FilterDrawer, FilterDrawerSection } from "@/components/filter-drawer";
 import { VirtualGrid } from "@/components/virtual-grid";
 import { publicAPI } from "@/lib/public-api";
-import { useInfiniteResults } from "@/lib/use-infinite-results";
 import { useDeskFeed } from "@/lib/use-desk-feed";
+import { useFeedTopOnChange } from "@/lib/use-feed-top";
+import { replaceURLParams, useURLSearch } from "@/lib/feed-url-filters";
+import { COLLECTION_QUERY_MAX, parseCollectionListFilters } from "@/lib/collection-list-filters";
 import { feedRestoreKey } from "@/lib/scroll-restore";
 import { WindowFeed } from "@/components/window-feed";
-import { InfiniteResultsStatus } from "@/components/infinite-results-status";
 import { isAggroFeeReceiptPolicy, isAggroFeeReceiptUnit } from "@/lib/fee-receipts";
 import { collectionTraitsError, defaultCollectionFilters, type CollectionDiscovery, type CollectionFilters } from "@/lib/collection-discovery";
 import {
@@ -32,9 +34,6 @@ import {
   sortListingsByRecent,
   traitFacets,
   type AssetSort,
-  type CollectionSort,
-  type PolicyFilter,
-  type SortDir,
 } from "@/lib/catalog-sort";
 
 export function ListingExplorer({
@@ -138,6 +137,9 @@ export function ListingExplorer({
   );
 }
 
+const collectionKey = (collection: CollectionRecord) => collection.policyId;
+const withoutReceiptPolicies = (items: CollectionRecord[]) => items.filter(item => !isAggroFeeReceiptPolicy(item.policyId));
+
 export function CollectionExplorer({
   collections,
   mintImages = {},
@@ -151,36 +153,52 @@ export function CollectionExplorer({
   description?: string;
   hasMore?: boolean;
 }) {
-  const [query, setQuery] = useState("");
-  const [sort, setSort] = useState<CollectionSort>("volume");
-  const [dir, setDir] = useState<SortDir>("desc");
-  const [policy, setPolicy] = useState<PolicyFilter>("all");
-  const [chain, setChain] = useChainFilter();
+  // Filters live in the address bar (replaced, never pushed) so a reload or a shared link keeps them.
+  const { query, policy, sort, dir, chain: urlChain } = parseCollectionListFilters(useURLSearch());
+  // The field keeps its own text; the address follows after a pause, so typing never waits on history writes.
+  const [text, setText] = useState(query);
+  const written = useRef(query);
+  useEffect(() => {
+    if (query !== written.current) { written.current = query; setText(query); }
+  }, [query]);
+  useEffect(() => {
+    if (text === written.current) return;
+    const timer = setTimeout(() => { written.current = text; replaceURLParams({ q: text || undefined }); }, 300);
+    return () => clearTimeout(timer);
+  }, [text]);
+  const [walletChain, pickChain] = useChainFilter();
+  const session = useWalletSession();
+  // Only a choice that differs from what the page would show anyway (all chains, or the wallet's) is written down.
+  const followedChain = session.isConnected ? session.connectedChain ?? undefined : undefined;
+  const chain: ChainId | undefined = urlChain === "all" ? undefined : urlChain ?? walletChain;
+  const chainParam = useCallback((next?: ChainId) => next === followedChain ? undefined : next ?? "all", [followedChain]);
+  const setChain = useCallback((next?: ChainId) => {
+    pickChain(next);
+    replaceURLParams({ chain: chainParam(next) });
+  }, [pickChain, chainParam]);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const deferred = useDeferredValue(query);
   const activeFilters = [chain !== undefined, policy !== "all", sort !== "volume", dir !== "desc"].filter(
     Boolean,
   ).length;
   const queryKey = JSON.stringify({ q: deferred.trim(), policy, sort, dir, chain });
-  const loadPage = useCallback(async (offset: number, signal: AbortSignal) => {
+  const fetchPage = useCallback(async (offset: number, limit: number, signal: AbortSignal) => {
     const query = JSON.parse(queryKey);
     if (query.chain && query.chain !== "cardano") return { items: [], hasMore: false };
-    const rows = await publicAPI.collections({ query: { ...query, chain: undefined, limit: 101, offset }, signal });
-    return { items: rows.slice(0, 100), hasMore: rows.length > 100 };
+    const rows = await publicAPI.collections({ query: { ...query, chain: undefined, limit: limit + 1, offset }, signal });
+    return { items: rows.slice(0, limit), hasMore: rows.length > limit };
   }, [queryKey]);
-  const results = useInfiniteResults({ enabled: hasMore !== undefined, queryKey,
-    initialKey: JSON.stringify({ q: "", policy: "all", sort: "volume", dir: "desc", chain: undefined }),
-    initialItems: collections, initialHasMore: hasMore ?? false, pageSize: 100, loadPage,
-    getKey: (collection: CollectionRecord) => collection.policyId });
-  const visible = useMemo(
-    () =>
-      hasMore !== undefined ? results.items.filter(item => !isAggroFeeReceiptPolicy(item.policyId)) : sortCollections(
-        filterCollections(results.items, { query: deferred, policy, chain }),
-        sort,
-        dir,
-      ),
-    [hasMore, results.items, deferred, policy, sort, dir, chain],
+  const localCollections = useMemo(
+    () => hasMore !== undefined ? [] : sortCollections(filterCollections(collections, { query: deferred, policy, chain }), sort, dir),
+    [hasMore, collections, deferred, policy, sort, dir, chain],
   );
+  const feed = useDeskFeed({
+    infinite: hasMore !== undefined, queryKey,
+    seedKey: JSON.stringify({ q: "", policy: "all", sort: "volume", dir: "desc", chain: undefined }),
+    seed: collections, seedHasMore: hasMore ?? false, local: localCollections,
+    fetchPage, select: withoutReceiptPolicies, getKey: collectionKey, label: "Results", estimatedItemHeight: 280,
+  });
+  const feedTop = useFeedTopOnChange(queryKey);
 
   return (
     <ChainFilterScope chain={chain} setChain={setChain}>
@@ -198,24 +216,22 @@ export function CollectionExplorer({
           />
         </div>
       </div>
-      <DeskTools query={query} onQuery={setQuery} placeholder="Search collections" maxLength={200} />
+      <DeskTools query={text} onQuery={setText} placeholder="Search collections" maxLength={COLLECTION_QUERY_MAX} />
       <FilterDrawer
         open={filtersOpen}
         onClose={() => setFiltersOpen(false)}
         testId="collection-filters-drawer"
         clearDisabled={activeFilters === 0}
         onClear={() => {
-          setChain(undefined);
-          setSort("volume");
-          setDir("desc");
-          setPolicy("all");
+          pickChain(undefined);
+          replaceURLParams({ chain: chainParam(undefined), sort: undefined, dir: undefined, policy: undefined });
         }}
       >
         <ChainFilter value={chain} onChange={setChain} stacked />
         <ToolSelect
           label="Policy"
           value={policy}
-          onChange={(value) => setPolicy(value as PolicyFilter)}
+          onChange={(value) => replaceURLParams({ policy: value === "all" ? undefined : value })}
           options={POLICY_FILTERS}
           testId="collection-policy-filter"
           stacked
@@ -224,33 +240,33 @@ export function CollectionExplorer({
           <ToolSelect
             label="Sort"
             value={sort}
-            onChange={(value) => setSort(value as CollectionSort)}
+            onChange={(value) => replaceURLParams({ sort: value === "volume" ? undefined : value })}
             options={COLLECTION_SORTS}
             testId="collection-sort"
             stacked
           />
-          <SortDirToggle value={dir} onChange={setDir} testId="collection-sort-dir" stacked />
+          <SortDirToggle value={dir} onChange={(value) => replaceURLParams({ dir: value === "desc" ? undefined : value })} testId="collection-sort-dir" stacked />
         </FilterDrawerSection>
       </FilterDrawer>
-      <div aria-busy={results.loading}>
-      <VirtualGrid
-        key={queryKey}
-        items={visible}
-        getKey={(collection) => collection.policyId}
-        estimateRowHeight={280}
-        columns={{ min: 2, mid: 3, max: 4 }}
-        onEndReached={results.loadMore}
-        empty={!results.loading && !results.error ? <p className="text-sm text-muted">No collections match.</p> : null}
-        render={(collection) => (
-          <CollectionCard
-            collection={collection}
-            latestMintImage={mintImages[collection.policyId]}
-            showChain={!chain}
-          />
-        )}
-      />
+      <div ref={feedTop} className="scroll-mt-20">
+        <WindowFeed
+          feed={feed}
+          label="Collections"
+          noun="collections"
+          restoreKey={feedRestoreKey("/collections", { q: deferred.trim(), policy, sort, dir, chain })}
+          testId="collection-feed"
+          loadMoreTestId="collection-load-more"
+          estimateRowHeight={280}
+          renderItem={(collection) => (
+            <CollectionCard
+              collection={collection}
+              latestMintImage={mintImages[collection.policyId]}
+              showChain={!chain}
+            />
+          )}
+          empty={<p className="text-sm text-muted">No collections match.</p>}
+        />
       </div>
-      <InfiniteResultsStatus loading={results.loading} error={results.error} retry={results.retry} />
       </section>
     </ChainFilterScope>
   );

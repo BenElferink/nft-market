@@ -49,8 +49,9 @@ for (const theme of ["light", "dark"] as const) {
     const card = catalog.locator(".collection-card").first();
     for (const width of [320, 390, 432, 495, 496, 497, 639, 640, 733, 734, 735, 1023, 1024, 1440]) {
       await page.setViewportSize({ width, height: 900 });
-      await card.scrollIntoViewIfNeeded();
-      const geometry = await card.evaluate(node => {
+      // The window feed remounts its rows when the column count changes: measure once the card has settled.
+      let geometry!: Awaited<ReturnType<typeof measure>>;
+      const measure = () => card.evaluate(node => {
         const quotes = node.querySelector('[data-testid="collection-quotes"]')!;
         const title = node.querySelector("h2")!;
         const style = getComputedStyle(node);
@@ -64,6 +65,10 @@ for (const theme of ["light", "dark"] as const) {
           })),
         };
       });
+      await expect(async () => {
+        await card.scrollIntoViewIfNeeded();
+        geometry = await measure();
+      }).toPass({ timeout: 10_000 });
       expect(geometry.columns, `${width}px quote columns`).toBe(geometry.width < 224 ? 1 : 3);
       if (geometry.width < 224) expect(geometry.titleFits, `${width}px collection title`).toBe(true);
       for (const line of geometry.statistics) {
