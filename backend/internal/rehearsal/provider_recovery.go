@@ -144,7 +144,11 @@ func seedProviderRecovery(ctx context.Context, p *pgxpool.Pool) error {
 				}
 			}
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO provider_admission_ports(network,provider,port_id,lease_owner,lease_token,sessions_admitted,usable_until,expires_at) VALUES('mainnet','utxorpc',repeat('c',64),repeat('9',32),12,12,now()-interval '5 seconds',now()-interval '2 seconds')`); err != nil {
+		// An unexpired UTxORPC holder: a restore must not replace it. An expired
+		// holder is reclaimed 30 s past expiry (utxorpc-expiry-reclaim-v1), and
+		// the time from seed to take is unbounded here, so that rule is covered
+		// by the store tests with fixed expiry offsets instead.
+		if _, err := tx.Exec(ctx, `INSERT INTO provider_admission_ports(network,provider,port_id,lease_owner,lease_token,sessions_admitted,usable_until,expires_at) VALUES('mainnet','utxorpc',repeat('c',64),repeat('9',32),12,12,now()+interval '1 hour',now()+interval '1 hour 2 seconds')`); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, `INSERT INTO provider_admission_waiters(network,provider,port_id,owner,work_class,expires_at) SELECT 'mainnet','ogmios',port_id,repeat('4',32),4,now()-interval '1 second' FROM provider_admission_ports WHERE port_id=$1`, port.ID); err != nil {

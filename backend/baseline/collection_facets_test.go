@@ -2,6 +2,7 @@ package baseline_test
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/benelferink/nft-market/backend/baseline"
@@ -35,6 +36,15 @@ func TestCollectionTraitFacetsUpgradeEqualsFreshInstall(t *testing.T) {
 		if applied, err := baseline.ApplyCollectionTraitFacets(ctx, c); err != nil || applied != want {
 			t.Fatal(applied, err)
 		}
+	}
+	// The facet upgrade itself writes no receipt; the reclaim receipt below is
+	// the fresh install's separate third forward artifact.
+	before := receipts(t, c)
+	if applied, err := baseline.ApplyUTxORPCReclaim(ctx, c); err != nil || !applied {
+		t.Fatal(applied, err)
+	}
+	if strings.Count(receipts(t, c), "\n") != strings.Count(before, "\n")+1 {
+		t.Fatal("facet upgrade wrote a receipt", before)
 	}
 	if got := catalogFacts(t, c, false); got != fresh {
 		t.Fatalf("catalogs differ:\n%s", factsDiff(fresh, got))
