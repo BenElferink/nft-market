@@ -152,7 +152,7 @@ func (e *Engine) spaceBudzSoleSaleSpend(ctx context.Context, m provider.Match) (
 	self := false
 	for key, redeemer := range redeemers {
 		index, err := strconv.Atoi(key)
-		if err != nil || index < 0 || index >= len(inputs) {
+		if err != nil || strconv.Itoa(index) != key || index < 0 || index >= len(inputs) {
 			return false, nil
 		}
 		input, ok := retained[inputs[index]]
