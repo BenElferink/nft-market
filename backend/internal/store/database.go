@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/url"
 	"os"
@@ -231,6 +232,9 @@ func startPool(ctx context.Context, c config.Config, pc *pgxpool.Config, verify 
 			db.Close()
 			return nil, fmt.Errorf("database lease connection unavailable: %w", admissionFailure(err))
 		}
+		// Operators confirm from this line that source-lease renewal and Ogmios
+		// admission have their own connection (#334).
+		slog.Info("database reserved connection ready", "workload", c.Runtime.Workload, "uses", "source-lease,ogmios-admission", "shared_pool_max", pc.MaxConns)
 	}
 	return db, nil
 }

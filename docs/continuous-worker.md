@@ -10,9 +10,25 @@ only the broker owns provider credentials. See [private broker](private-chain-br
 
 The broker workload pool is bounded to four connections, plus one reserved
 connection (`DB.LeasePool`, a one-connection pool built from the same
-configuration) used only for source-lease renewal and release. Lease renewal
-therefore never waits for a free shared-pool connection when pipeline
-transactions hold all four. Two overlapping revisions use 2 x (4 + 1) = ten
+configuration) used for source-lease renewal and release and for Ogmios
+session admission (take, check, release, cancel, outcome and the per-call
+Ogmios metric and cooldown). Neither waits for a free shared-pool connection
+when pipeline transactions hold all four. Ogmios admission moved there after
+#334: on 26 Nov, slow history commits held the shared pool, the 2 s Ogmios
+ownership check timed out, and each fenced session opened a recovery episode
+that spent the replacement budget until every Ogmios take was refused. Kupo,
+UTxO RPC and stream-frame admission stay on the shared pool because they are
+high-rate. Ogmios statements are short single-row autocommit statements, but
+they are frequent: each waiting caller polls `take` every 100-250 ms, and each
+Ogmios protocol call adds an ownership check and a metric write. Renewal queues
+behind them; at normal millisecond latency that costs nothing, but if these
+statements slow to around a second each, renewal can exceed its 10 s attempt
+and retries within its 40 s budget. A statement canceled by its 2 s client
+bound makes pgx discard the reserved connection, and the next statement
+redials it (at a two-revision overlap that redial counts against the
+zero-headroom login cap). The reserved connection keeps its
+`application_name=aggro:worker-lease` for both uses. Startup logs `database reserved connection ready` with
+`uses=source-lease,ogmios-admission` when the connection exists. Two overlapping revisions use 2 x (4 + 1) = ten
 connections, exactly the broker login cap of ten. We accept zero headroom at a
 two-revision overlap: any extra broker-login session during an overlap is
 refused with 53300, and raising the cap to 12 is a later operator option. The

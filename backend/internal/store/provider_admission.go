@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // AdmissionPort is private backend state. ID is an opaque SHA256 digest of the
@@ -30,6 +32,22 @@ type ProviderSessionDecision struct {
 var ErrProviderSessionOutcomeStale = errors.New("provider session outcome lost ownership")
 var ErrProviderSessionOutcomeInvalid = errors.New("invalid provider session outcome")
 
+// ogmiosPool is where Ogmios session admission runs: take, check, release,
+// cancel, outcome and its per-call metric. Every Ogmios protocol call checks
+// ownership under a 2 s client bound; queued behind slow pipeline
+// transactions on the shared Pool, that check fails, fences a healthy
+// session as possibly half-open and opens a budget-charged recovery
+// episode (#334). The broker's reserved lease connection keeps these short
+// statements off the shared Pool. Other workloads have no reserved
+// connection and keep using Pool. UTxO RPC, Kupo and stream-frame statements
+// stay on Pool: they are high-rate and would queue lease renewal.
+func (db *DB) ogmiosPool(provider string) *pgxpool.Pool {
+	if provider == "ogmios" && db.LeasePool != nil {
+		return db.LeasePool
+	}
+	return db.Pool
+}
+
 func (db *DB) ReserveProviderRequest(ctx context.Context, p AdmissionPort, class int16, limit int) (AdmissionDecision, error) {
 	var d AdmissionDecision
 	var ms int
@@ -43,7 +61,7 @@ func (db *DB) ProviderSession(ctx context.Context, action string, r ProviderSess
 	args := []any{action, r.Port.Network, r.Port.Provider, r.Port.ID, r.Owner, r.Class, r.Token, r.Wait.Milliseconds(), r.Hold.Milliseconds(), r.Grace.Milliseconds()}
 	var err error
 	if r.Port.Provider == "ogmios" {
-		err = db.Pool.QueryRow(ctx, `SELECT allowed,token,usable_ms,retry_after_ms,recovery FROM provider_ogmios_session_admit($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, args...).Scan(&d.Allowed, &d.Token, &usable, &retry, &d.Recovering)
+		err = db.ogmiosPool(r.Port.Provider).QueryRow(ctx, `SELECT allowed,token,usable_ms,retry_after_ms,recovery FROM provider_ogmios_session_admit($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, args...).Scan(&d.Allowed, &d.Token, &usable, &retry, &d.Recovering)
 	} else {
 		err = db.Pool.QueryRow(ctx, `SELECT allowed,token,usable_ms,retry_after_ms FROM provider_session_admit($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, args...).Scan(&d.Allowed, &d.Token, &usable, &retry)
 	}
@@ -65,7 +83,7 @@ func (db *DB) ProviderSessionOutcome(ctx context.Context, r ProviderSessionReque
 		return ErrProviderSessionOutcomeInvalid
 	}
 	var allowed bool
-	if err := db.Pool.QueryRow(ctx, `SELECT provider_ogmios_session_outcome($1,$2,$3,$4,$5,$6)`, r.Port.Network, r.Port.Provider, r.Port.ID, r.Owner, r.Token, kind).Scan(&allowed); err != nil {
+	if err := db.ogmiosPool(r.Port.Provider).QueryRow(ctx, `SELECT provider_ogmios_session_outcome($1,$2,$3,$4,$5,$6)`, r.Port.Network, r.Port.Provider, r.Port.ID, r.Owner, r.Token, kind).Scan(&allowed); err != nil {
 		return err
 	}
 	if !allowed {
@@ -94,11 +112,11 @@ func (db *DB) RecordProviderStreamFrame(ctx context.Context, r ProviderSessionRe
 }
 
 func (db *DB) RecordProviderMetric(ctx context.Context, p AdmissionPort, kind string, count int) error {
-	_, err := db.Pool.Exec(ctx, `SELECT provider_admission_record($1,$2,$3,$4,$5)`, p.Network, p.Provider, p.ID, kind, count)
+	_, err := db.ogmiosPool(p.Provider).Exec(ctx, `SELECT provider_admission_record($1,$2,$3,$4,$5)`, p.Network, p.Provider, p.ID, kind, count)
 	return err
 }
 func (db *DB) ProviderCooldown(ctx context.Context, p AdmissionPort, d time.Duration) error {
-	_, err := db.Pool.Exec(ctx, `SELECT provider_admission_cooldown($1,$2,$3,$4)`, p.Network, p.Provider, p.ID, d.Milliseconds())
+	_, err := db.ogmiosPool(p.Provider).Exec(ctx, `SELECT provider_admission_cooldown($1,$2,$3,$4)`, p.Network, p.Provider, p.ID, d.Milliseconds())
 	return err
 }
 
