@@ -1389,6 +1389,8 @@ export interface components {
             hasMore: boolean;
             hasMoreAssets?: boolean;
             hasMoreOffers?: boolean;
+            /** @description Opaque cursor of the next asset page; present exactly when hasMoreAssets is true. Pass it back as `cursor` with the same filters. Pages are keyset pages: a listing created or ended between pages can show twice or be skipped. */
+            nextAssetCursor?: string;
             /** @description Whole-collection facets for view=all; independent of current query. */
             facets?: {
                 trait: string;
@@ -2621,7 +2623,10 @@ export interface operations {
         parameters: {
             query?: {
                 limit?: number;
+                /** @description Legacy offset paging, at most 10000. Assets page by `cursor` instead; offers still use offset. */
                 offset?: number;
+                /** @description Opaque nextAssetCursor of the previous asset page, for the same sort, dir, q, venue and traits. Excludes offset and view=offers. */
+                cursor?: string;
                 q?: string;
                 sort?: "price" | "name";
                 dir?: "asc" | "desc";

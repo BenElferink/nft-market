@@ -67,8 +67,11 @@ The collection page's asset grid and offers list use the same window feed, in
 pages of 48 (`lib/use-desk-feed.ts`): the grid keeps its 2/3/4 columns, the offers
 list is one column beside a sticky depth chart on wide screens, and neither owns
 a scroll box. Filters and sort stay in the URL and a changed filter returns to
-the top of the list. The desk still pages by offset, so the feed carries the
-offset as its cursor until the keyset contract (#267) replaces it. The
+the top of the list. The asset grid continues with the desk's keyset cursor
+(`nextAssetCursor`, see the [catalogue API](catalogue-api.md#collection-desk-pages)),
+so a deep page costs what the first does. Against a desk API without cursors it
+falls back to offsets, carried as numeric cursors. The offers list pages by
+offset, carried as the feed's cursor. The
 first page reuses the server's read while the filters are the defaults; a failed
 first or later page shows an error with Retry rather than an empty list. The
 depth chart plots at most 60 markers however many offers are loaded and keeps
@@ -230,7 +233,8 @@ any other page.
 
 - **Pattern.** `components/window-feed.tsx` virtualizes rows against the window
   (`useWindowVirtualizer`) over a page store (`lib/use-feed-pages.ts`).
-  `lib/use-desk-feed.ts` adapts the desk's offset paging to it. The list is
+  `lib/use-desk-feed.ts` adapts the desk's keyset cursor (assets) and offset
+  paging (offers, collections) to it. The list is
   `role="feed"` with `article` items and a "Skip past list" link. New lists use
   these; do not add another virtualizer or list scroller.
 - **Server render.** A feed starts loaded when it is given its first page

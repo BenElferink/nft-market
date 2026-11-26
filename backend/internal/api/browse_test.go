@@ -12,7 +12,7 @@ import (
 )
 
 func TestBrowseOptionsRejectMalformedFilters(t *testing.T) {
-	for _, raw := range []string{"sort=price%3BDROP", "dir=sideways", "venue=unknown", "view=secret", "traits={}", "traits=[1]", `traits=[{"trait":"x","value":1}]`, `traits=[{"trait":"x","value":"y","extra":true}]`, "q=" + strings.Repeat("a", 201), "q=%00", "offset=500001", "offset=-1", "offset=bad"} {
+	for _, raw := range []string{"sort=price%3BDROP", "dir=sideways", "venue=unknown", "view=secret", "traits={}", "traits=[1]", `traits=[{"trait":"x","value":1}]`, `traits=[{"trait":"x","value":"y","extra":true}]`, "q=" + strings.Repeat("a", 201), "q=%00", "offset=500001", "offset=10001", "offset=-1", "offset=bad", "cursor=", "cursor=x&offset=0", "view=offers&cursor=x"} {
 		q, err := url.ParseQuery(raw)
 		if err != nil {
 			t.Fatal(err)
@@ -86,6 +86,35 @@ func TestBrowseHTTPUsesGlobalQueriesAndProjectsContinuationMetadata(t *testing.T
 			}
 		} else if len(page.Listings) != 1 || page.HasMoreAssets || store.String(page.Listings[0], "name") != "Asset 064" {
 			t.Fatalf("global asset HTTP: %s", w.Body.String())
+		}
+	}
+	// Keyset pages (#267): a cursor alone selects the desk, and continues the list.
+	get := func(query string) (int, struct {
+		Listings        []store.Document
+		HasMoreAssets   bool
+		NextAssetCursor string
+	}) {
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, httptest.NewRequest("GET", "/collections/cardano/"+p+"/desk?"+query, nil))
+		var page struct {
+			Listings        []store.Document
+			HasMoreAssets   bool
+			NextAssetCursor string
+		}
+		_ = json.Unmarshal(w.Body.Bytes(), &page)
+		return w.Code, page
+	}
+	code, first := get("view=assets&limit=40")
+	if code != 200 || !first.HasMoreAssets || first.NextAssetCursor == "" {
+		t.Fatalf("first keyset page: %d %+v", code, first)
+	}
+	code, second := get("limit=40&cursor=" + url.QueryEscape(first.NextAssetCursor))
+	if code != 200 || len(second.Listings) != 25 || second.HasMoreAssets || second.NextAssetCursor != "" || store.String(second.Listings[0], "name") != "Asset 040" {
+		t.Fatalf("second keyset page: %d %+v", code, second)
+	}
+	for _, query := range []string{"cursor=bogus", "sort=name&cursor=" + url.QueryEscape(first.NextAssetCursor), "q=asset&cursor=" + url.QueryEscape(first.NextAssetCursor), "offset=40&cursor=" + url.QueryEscape(first.NextAssetCursor)} {
+		if code, _ := get(query); code != 400 {
+			t.Errorf("%s: %d", query, code)
 		}
 	}
 }

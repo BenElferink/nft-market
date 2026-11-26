@@ -60,6 +60,17 @@ func browseOptions(q url.Values, collections bool) (store.BrowseOptions, error) 
 		if o.View != "all" && o.View != "assets" && o.View != "offers" {
 			return o, invalid("Invalid collection view.")
 		}
+		// Assets page by nextAssetCursor (#267); offset stays for offers and for
+		// storefront builds that still send it, bounded by the feed's ceiling.
+		if o.Offset > store.MaxDeskOffset {
+			return o, invalid("Invalid browse offset.")
+		}
+		if q.Has("cursor") {
+			o.Cursor = q.Get("cursor")
+			if o.Cursor == "" || q.Has("offset") || o.View == "offers" {
+				return o, invalid("Invalid desk cursor.")
+			}
+		}
 		switch o.Venue {
 		case "", "aggro", "jpg-v2", "jpg-v3", "wayup", "flipr", "jamonbread", "crashr", "tokhun", "cnftio", "genesishouse", "tokenriot":
 		default:

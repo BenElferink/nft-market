@@ -46,6 +46,9 @@ func TestCollectionTraitFacetsUpgradeEqualsFreshInstall(t *testing.T) {
 	if strings.Count(receipts(t, c), "\n") != strings.Count(before, "\n")+1 {
 		t.Fatal("facet upgrade wrote a receipt", before)
 	}
+	if applied, err := baseline.InstallAssetsDeskNameIndex(context.Background(), c); err != nil || !applied {
+		t.Fatal("desk index install", applied, err)
+	}
 	if got := catalogFacts(t, c, false); got != fresh {
 		t.Fatalf("catalogs differ:\n%s", factsDiff(fresh, got))
 	}

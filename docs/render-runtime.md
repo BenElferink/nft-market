@@ -85,7 +85,9 @@ with the temporary-owner `operator install-metadata-datum-index-v1` command as
 described in [history metadata operations](ogmios-history.md); standby and
 request-only serving do not require it. The API and active broker also verify the
 [trait facet tables](render-database-baseline.md#collection-trait-facets-upgrade)
-at startup; install those before deploying either. Never mark qualification flags true merely
+at startup; install those before deploying either. The API also checks the
+[assets desk name index](render-database-baseline.md#assets-desk-name-index),
+but only logs a warning without it. Never mark qualification flags true merely
 to start a service. Switching back to standby stops provider-dependent service
 and ingestion after the prior revision drains; it does not prove remote session
 retirement or undo previously committed projections.

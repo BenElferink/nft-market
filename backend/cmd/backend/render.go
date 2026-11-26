@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"os"
 	"strings"
@@ -79,6 +80,11 @@ func runRender(ctx context.Context, command string, c config.Config) (result err
 	if command == "api" {
 		if err := baseline.VerifyCollectionTraitFacets(startup, db.Pool); err != nil {
 			return err
+		}
+		// The desk is correct without its keyset index, only slow on large
+		// collections, and a cancelled build leaves an invalid index: warn, never block.
+		if err := baseline.VerifyAssetsDeskNameIndex(startup, db.Pool); err != nil {
+			slog.Warn("collection desk index missing; large collections page slowly until install-assets-desk-name-index-v1 runs", "index", baseline.AssetsDeskNameIndex)
 		}
 	}
 	role := serviceauth.API

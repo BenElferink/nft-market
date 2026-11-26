@@ -133,10 +133,13 @@ func (s *Server) desk(r *http.Request) (any, error) {
 		return nil, err
 	}
 	q := r.URL.Query()
-	if q.Has("view") || q.Has("q") || q.Has("sort") || q.Has("venue") || q.Has("traits") || q.Has("dir") {
+	if q.Has("view") || q.Has("q") || q.Has("sort") || q.Has("venue") || q.Has("traits") || q.Has("dir") || q.Has("cursor") {
 		o, err := browseOptions(q, false)
 		if err != nil {
 			return nil, err
+		}
+		if store.ValidateDeskCursor(p, o) != nil {
+			return nil, invalid("Invalid desk cursor.")
 		}
 		return s.DB.BrowseDesk(r.Context(), p, o)
 	}

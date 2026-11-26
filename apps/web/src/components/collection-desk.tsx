@@ -109,7 +109,7 @@ export function CollectionDesk({
   offers: Offer[];
   events: ActivityEvent[];
   latestMintImage?: string;
-  infinite?: { hasMoreAssets: boolean; hasMoreOffers: boolean; facets: { trait: string; values: string[] }[] };
+  infinite?: { hasMoreAssets: boolean; hasMoreOffers: boolean; nextAssetCursor: string | null; facets: { trait: string; values: string[] }[] };
   discovery?: CollectionDiscovery;
   /** Set while the asset/offer desk is loading or has failed. */
   deskState?: PanelState;
@@ -350,7 +350,7 @@ export function CollectionDesk({
           discovery={discovery}
           collectionTitle={collection.title}
           listings={infinite ? listings : filteredListings}
-          infinite={infinite ? { policy: collection.policyId, hasMore: infinite.hasMoreAssets, facets: infinite.facets } : undefined}
+          infinite={infinite ? { policy: collection.policyId, hasMore: infinite.hasMoreAssets, nextCursor: infinite.nextAssetCursor, facets: infinite.facets } : undefined}
           showMigrate
           venue={venue}
           onVenueChange={setVenue}

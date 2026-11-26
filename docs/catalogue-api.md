@@ -20,6 +20,39 @@ members, payment assets and amounts. A raw order containing a coin never makes
 that coin an NFT. Wallet recovery and the internal asset ledger are not filtered
 as discovery lists. See [activity and feed contracts](activity-api.md).
 
+## Collection desk pages
+
+`GET /collections/{chain}/{policy}/desk` lists a collection's NFTs in keyset
+pages (#267). An asset page carries `nextAssetCursor` exactly when
+`hasMoreAssets` is true. Pass it back as `cursor`, with the same `sort`, `dir`,
+`q`, `venue` and `traits`, for the next page. A malformed cursor, one from
+another policy, sort, direction or filter set, and one combined with `offset` or
+`view=offers` are rejected with 400. A cursor holds a position only and grants
+no access.
+
+- **Price sort** lists listed rows first, by price in `dir`, then by display
+  name, asset name and listing id. Rows that are not listed follow: unlisted NFTs
+  count as priced 0, and a listing that fails the listed rule keeps its price.
+- **Name sort** orders by the lower-cased display name, then the asset name and
+  id, all ascending or all descending. A missing name sorts as an empty one.
+
+A page reads the collection's listing-backed rows (cost grows with its
+listings) and, through the `assets_desk_name` index, only as many unlisted NFTs
+as the page needs, so a deep page costs what the first does. Pages are not a
+snapshot: an NFT listed or delisted between two pages can appear twice (as the
+unlisted NFT and as the listing) or be skipped.
+
+Search and trait filters are checked while the index is read in order, so a
+filter that matches few NFTs of a huge collection reads more of it before a page
+fills. Traits have no index of their own. `offset` (at most 10,000) remains for
+offers and for storefront builds from before cursors. An offset page reads
+offset + limit rows of each kind.
+
+Without the index, before `install-assets-desk-name-index-v1` has run (see
+[operator maintenance](operator-maintenance.md#collection-desk-keyset-index-267)),
+pages are the same, but each one sorts the whole collection. The API then logs a
+warning at startup and still starts.
+
 ## Collection trait facets
 
 The collection desk's `view=all` response lists the trait filters of the whole
