@@ -218,7 +218,7 @@ describe("buy settlement conservation", () => {
   });
 
   it("refuses foreign buys that omit the reviewed script profile", () => {
-    const venues: Venue[] = ["flipr", "cnftio", "jpg-v2", "jpg-v3", "wayup", "jamonbread", "crashr", "tokhun", "genesishouse", "tokenriot"];
+    const venues: Venue[] = ["flipr", "cnftio", "jpg-v2", "jpg-v3", "wayup", "jamonbread", "crashr", "tokhun", "genesishouse", "tokenriot", "spacebudz"];
     for (const venue of venues) expect(() => buyIntent([listing({ venue })], 200n, "addr_relic")).toThrow(/verified contract profile|awaiting verification/);
   });
 

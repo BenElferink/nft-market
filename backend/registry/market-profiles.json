@@ -703,6 +703,62 @@
         "ticket": "NFT-164",
         "reason": "First-party published mainnet address and V1 program independently hash to 46940c. Qualified existing Auction/Escrow collect, close and emergency-close only, through exact original programs, complete source allocations, ordered percentage payouts, bound BidMinter burns and Activity escrow mint checks. Existing progression is service-free and requires an independently reviewed transaction. No new auctions, bids, listings or offers; no live historical settlement vector is claimed."
       }
+    },
+    {
+      "id": "spacebudz-v1-launch",
+      "venue": "spacebudz",
+      "network": "mainnet",
+      "paymentHash": "aba3c2914116298a146af57d8156b1583f183fc05c0aa48ee95bec71",
+      "language": "PlutusV1",
+      "role": "market",
+      "abi": "spacebudz-v1",
+      "actions": {
+        "buy": false,
+        "unlist": false,
+        "migrate": false,
+        "acceptOffer": false,
+        "cancelOffer": false
+      },
+      "migration": "none",
+      "composition": "single-order",
+      "evidence": {
+        "source": "https://github.com/Berry-Pool/spacebudz/blob/3c5dd2b2dfb905d7649c9312563a2ab530867892/src/cardano/market/contract.hs",
+        "revision": "3c5dd2b2dfb905d7649c9312563a2ab530867892",
+        "vectors": [],
+        "ticket": "#338",
+        "reason": "Indexing only: SpaceBudz.io launch instance (10-18 Oct 2021), bid-token policy 6bec713b. Offer/Bid datums, Buy and Sell spends are recorded as listings, bids and proven sales. Its per-input value check allowed one payment to cover two buys, so a sale is proven only as the transaction's sole Buy/Sell spend beside nothing but SpaceBudz Cancel spends. No trading action is exposed."
+      },
+      "maxOrders": 1
+    },
+    {
+      "id": "spacebudz-v1",
+      "venue": "spacebudz",
+      "network": "mainnet",
+      "paymentHash": "0449932f9da0258d220c39f803ceb8e2c45fdc605e8dd42f35558b58",
+      "language": "PlutusV1",
+      "role": "market",
+      "abi": "spacebudz-v1",
+      "actions": {
+        "buy": false,
+        "unlist": false,
+        "migrate": false,
+        "acceptOffer": false,
+        "cancelOffer": false
+      },
+      "migration": "none",
+      "composition": "single-order",
+      "evidence": {
+        "source": "https://github.com/Berry-Pool/spacebudz/blob/9b6402fc94b287d0cbb7cabbac3205a430fc5cb1/src/cardano/market/contract.hs",
+        "revision": "9b6402fc94b287d0cbb7cabbac3205a430fc5cb1",
+        "vectors": [
+          "e603f5ba48d389aba21c92e102f6004331f24cb6ad64fc5020e29e4e2f03d201",
+          "1ce6c5eef1d51022d0bb7f15c99dcc7ab4ef89c3e9d8f95cde4299922f681767",
+          "4ccf8824c8b4286f7c7c2218cbfea65a933a97f212ba4cd36897e14c33d9f5e7"
+        ],
+        "ticket": "#338",
+        "reason": "Indexing only: SpaceBudz.io marketplace from 18 Oct 2021, bid-token policy 800df05a. Label-405 metadata datums are admitted by hash; Buy and Sell spends are recorded as sales only with the sole body signer, SpaceBud delivery and the validator's fee split. No trading action is exposed."
+      },
+      "maxOrders": 1
     }
   ]
 }

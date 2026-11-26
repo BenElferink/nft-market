@@ -32,7 +32,7 @@ const (
 
 // protocolVenues lists every value of the OpenAPI Venue enum, in enum order. A
 // test keeps it equal to the contract.
-var protocolVenues = []string{"aggro", "jpg-v2", "jpg-v3", "wayup", "flipr", "jamonbread", "crashr", "tokhun", "cnftio", "genesishouse", "tokenriot"}
+var protocolVenues = []string{"aggro", "jpg-v2", "jpg-v3", "wayup", "flipr", "jamonbread", "crashr", "tokhun", "cnftio", "genesishouse", "tokenriot", "spacebudz"}
 
 // protocolActionOrder is the canonical order of market actions in responses.
 var protocolActionOrder = []string{"buy", "unlist", "migrate", "acceptOffer", "cancelOffer", "settleAuction"}

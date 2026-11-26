@@ -238,7 +238,7 @@ function activityPage(query) {
   const chain = query.get("chain");
   const venue = query.get("venue");
   const limit = Number(query.get("limit") ?? 36);
-  if ((chain && !["cardano", "midnight"].includes(chain)) || (venue && !["aggro", "jpg-v2", "jpg-v3", "tokhun", "wayup", "crashr", "jamonbread", "cnftio", "genesishouse", "flipr", "tokenriot"].includes(venue)) || !Number.isInteger(limit) || limit < 1 || limit > 100) throw new Error("Invalid activity filter.");
+  if ((chain && !["cardano", "midnight"].includes(chain)) || (venue && !["aggro", "jpg-v2", "jpg-v3", "tokhun", "wayup", "crashr", "jamonbread", "cnftio", "genesishouse", "flipr", "tokenriot", "spacebudz"].includes(venue)) || !Number.isInteger(limit) || limit < 1 || limit > 100) throw new Error("Invalid activity filter.");
   const rows = (activityMode === "empty" ? [] : activityMode === "history" ? historyActivity : activityMode === "long" ? longActivity : activity.map(activityCard))
     .filter(row => (!chain || (row.chain ?? "cardano") === chain) && sameVenue(row.venue, venue))
     .sort((a, b) => b.at - a.at || a.id.localeCompare(b.id));

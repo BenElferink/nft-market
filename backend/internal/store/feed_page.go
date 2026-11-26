@@ -56,7 +56,7 @@ func feedScope(kind string, o FeedPageOptions) (feedCursor, int, error) {
 		c.Venue = "jpg-v2"
 	}
 	switch c.Venue {
-	case "", "aggro", "jpg-v2", "wayup", "flipr", "jamonbread", "crashr", "tokhun", "cnftio", "genesishouse", "tokenriot":
+	case "", "aggro", "jpg-v2", "wayup", "flipr", "jamonbread", "crashr", "tokhun", "cnftio", "genesishouse", "tokenriot", "spacebudz":
 	default:
 		return c, 0, ErrFeedPage
 	}

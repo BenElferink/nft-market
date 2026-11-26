@@ -74,6 +74,9 @@ func (e *Engine) marketSpendEvidence(ctx context.Context, m provider.Match, venu
 		if venue == "tokenriot" {
 			return e.tokenRiotSaleEvidence(ctx, m, outputs)
 		}
+		if venue == "spacebudz" {
+			return e.spaceBudzSaleEvidence(ctx, m, u, branch, len(fields), outputs)
+		}
 		if venue == "cnftio" {
 			return e.cnftSaleEvidence(ctx, m, outputs)
 		}

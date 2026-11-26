@@ -30,7 +30,7 @@ function profile(value: unknown): value is MarketProfile {
     ["open", "same-script", "single-order"].includes(String(value.composition)) &&
     Number.isInteger(value.maxOrders) && Number(value.maxOrders) >= 1 && (Number(value.maxOrders) <= 10 || value.id === "cnft-v3-escrow" && Number(value.maxOrders) <= 16) &&
     Object.keys(gates).every(action => actions.some(known => known === action) && typeof gates[action] === "boolean") && coreActions.every(action => typeof gates[action] === "boolean") &&
-    typeof value.evidence.ticket === "string" && /^NFT-[0-9]+$/.test(value.evidence.ticket) &&
+    typeof value.evidence.ticket === "string" && /^(?:NFT-|#)[0-9]+$/.test(value.evidence.ticket) &&
     typeof value.evidence.reason === "string" && value.evidence.reason.length > 0 &&
     Array.isArray(value.evidence.vectors) && value.evidence.vectors.every(vector => typeof vector === "string" && /^[a-f0-9]{64}$/.test(vector));
 }

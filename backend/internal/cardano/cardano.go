@@ -508,6 +508,9 @@ func DecodeMarket(venue string, u UTxO, network string, release *config.Release)
 	if venue == "tokenriot" {
 		return TokenRiotMarketDocuments(u, nil, network)
 	}
+	if venue == "spacebudz" {
+		return SpaceBudzMarketDocuments(u, network)
+	}
 	var seller, policy, name string
 	var price *big.Int
 	if venue == "aggro" {

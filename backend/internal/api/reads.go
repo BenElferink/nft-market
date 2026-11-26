@@ -196,7 +196,7 @@ func (s *Server) activityPage(r *http.Request) (any, error) {
 		return nil, invalid("Invalid activity chain.")
 	}
 	switch o.Venue {
-	case "", "aggro", "jpg-v2", "jpg-v3", "wayup", "flipr", "jamonbread", "crashr", "tokhun", "cnftio", "genesishouse", "tokenriot":
+	case "", "aggro", "jpg-v2", "jpg-v3", "wayup", "flipr", "jamonbread", "crashr", "tokhun", "cnftio", "genesishouse", "tokenriot", "spacebudz":
 	default:
 		return nil, invalid("Invalid activity venue.")
 	}

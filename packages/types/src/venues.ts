@@ -12,7 +12,8 @@ export type Venue =
   | "tokhun"
   | "cnftio"
   | "genesishouse"
-  | "tokenriot";
+  | "tokenriot"
+  | "spacebudz";
 
 export const VENUE_LABEL: Record<Venue, string> = {
   aggro: "Aggro",
@@ -26,6 +27,7 @@ export const VENUE_LABEL: Record<Venue, string> = {
   cnftio: "CNFT.io",
   genesishouse: "Genesis House",
   tokenriot: "Token Riot",
+  spacebudz: "SpaceBudz",
 };
 
 /**
@@ -41,6 +43,7 @@ export const VENUE_LABEL: Record<Venue, string> = {
  * forms of the same payment credential; watch enterprise plus known bases.
  * CNFT.io V1–V3 and Genesis House: published enterprise marketplace scripts.
  * Token Riot: marketplace script hash 38775688… (Strica registry).
+ * SpaceBudz: SpaceBudz.io V1 launch (aba3c291…) and V1 (0449932f…) market scripts; indexing only.
  */
 export const VENUE_ADDRESSES = {
   "jpg-v2":
@@ -76,6 +79,8 @@ export const VENUE_ADDRESSES = {
   "genesishouse-v4": "addr1w8wluwhuyjy3sa5q5qrgqpr46aupxste82c5x2lhlman00c8yu5p2",
   tokenriot: "addr1wyu8w45g3uqpdk7d7ksaw7qk4j58uenqqgr4eu3zrfsje0cu7alse",
   "tokenriot-base": "addr1xyu8w45g3uqpdk7d7ksaw7qk4j58uenqqgr4eu3zrfsje06nazx36k8xtuv03fk4sqmyxse0rxmjxkhtrpv0feywkw4sfm7c0v",
+  "spacebudz-v1-launch": "addr1wx468s53gytznzs5dt6hmq2kk9vr7xplcpwq4fywa9d7cug7fd0ed",
+  spacebudz: "addr1wyzynye0nksztrfzpsulsq7whr3vgh7uvp0gm4p0x42ckkqqq6kxq",
 } as const;
 
 /** Jam on Bread InstantBuy (script hash ceb5d9e9…) + each published stake credential. */
@@ -118,6 +123,7 @@ export const CNFTIO_ADDRESSES = [
 ] as const;
 export const GENESISHOUSE_ADDRESSES = [VENUE_ADDRESSES.genesishouse, VENUE_ADDRESSES["genesishouse-v1"], VENUE_ADDRESSES["genesishouse-v3"], VENUE_ADDRESSES["genesishouse-v4"]] as const;
 export const TOKENRIOT_ADDRESSES = [VENUE_ADDRESSES.tokenriot, VENUE_ADDRESSES["tokenriot-base"]] as const;
+export const SPACEBUDZ_ADDRESSES = [VENUE_ADDRESSES.spacebudz, VENUE_ADDRESSES["spacebudz-v1-launch"]] as const;
 export const JAMONBREAD_ADDRESSES = [
   VENUE_ADDRESSES.jamonbread,
   ...JAMONBREAD_INSTANT_BUY_ADDRESSES,
@@ -157,6 +163,7 @@ const ADDRESS_VENUE: Array<[Set<string>, Venue]> = [
   [new Set(CNFTIO_ADDRESSES), "cnftio"],
   [new Set(GENESISHOUSE_ADDRESSES), "genesishouse"],
   [new Set(TOKENRIOT_ADDRESSES), "tokenriot"],
+  [new Set(SPACEBUDZ_ADDRESSES), "spacebudz"],
 ];
 
 /** True when `address` is a known marketplace script, not a wallet lister. */
@@ -254,6 +261,7 @@ export const VENUE_CAPABILITIES: Record<Venue, VenueCapabilities> = {
   cnftio: caps({ buy: false, unlist: false, migrate: false }),
   genesishouse: caps({ buy: false, unlist: false, migrate: false }),
   tokenriot: caps({ buy: false, unlist: false, migrate: false }),
+  spacebudz: caps({ buy: false, unlist: false, migrate: false }),
 };
 
 export function venueCan(venue: Venue, action: VenueAction): boolean {
@@ -275,6 +283,7 @@ export const VENUE_FILTER_ORDER: Venue[] = [
   "cnftio",
   "genesishouse",
   "tokenriot",
+  "spacebudz",
 ];
 
 /** @deprecated Prefer `VENUE_FILTER_ORDER` for filter menus. */

@@ -4,7 +4,7 @@ import "testing"
 
 func TestMarketProfileIdentityAndDependencies(t *testing.T) {
 	profiles := MarketProfilesList()
-	if len(profiles) != 26 {
+	if len(profiles) != 28 {
 		t.Fatalf("deployment inventory changed: %d", len(profiles))
 	}
 	for _, p := range profiles {

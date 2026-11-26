@@ -1308,7 +1308,7 @@ export interface components {
         /** @enum {string} */
         ChainId: "cardano" | "midnight";
         /** @enum {string} */
-        Venue: "aggro" | "jpg-v2" | "jpg-v3" | "wayup" | "flipr" | "jamonbread" | "crashr" | "tokhun" | "cnftio" | "genesishouse" | "tokenriot";
+        Venue: "aggro" | "jpg-v2" | "jpg-v3" | "wayup" | "flipr" | "jamonbread" | "crashr" | "tokhun" | "cnftio" | "genesishouse" | "tokenriot" | "spacebudz";
         /** @enum {string} */
         MetadataStandard: "cip-25" | "cip-68";
         Activity: {
@@ -2634,7 +2634,7 @@ export interface operations {
                 q?: string;
                 sort?: "price" | "name";
                 dir?: "asc" | "desc";
-                venue?: "aggro" | "jpg-v2" | "jpg-v3" | "wayup" | "flipr" | "jamonbread" | "crashr" | "tokhun" | "cnftio" | "genesishouse" | "tokenriot";
+                venue?: "aggro" | "jpg-v2" | "jpg-v3" | "wayup" | "flipr" | "jamonbread" | "crashr" | "tokhun" | "cnftio" | "genesishouse" | "tokenriot" | "spacebudz";
                 view?: "all" | "assets" | "offers";
                 traits?: string;
             };

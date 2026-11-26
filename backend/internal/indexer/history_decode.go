@@ -234,6 +234,7 @@ func decodeHistoryTransaction(raw store.Document, b Block, network string) (hist
 			t.Metadata[key] = value
 		}
 	}
+	historySpaceBudzDatums(&t, labels, network)
 	return t, nil
 }
 
