@@ -34,7 +34,8 @@ no access.
   name, asset name and listing id. Rows that are not listed follow: unlisted NFTs
   count as priced 0, and a listing that fails the listed rule keeps its price.
 - **Name sort** orders by the lower-cased display name, then the asset name and
-  id, all ascending or all descending. A missing name sorts as an empty one.
+  id, all ascending or all descending. A missing name sorts as an empty one,
+  and names compare on their first 256 characters.
 
 A page reads the collection's listing-backed rows (cost grows with its
 listings) and, through the `assets_desk_name` index, only as many unlisted NFTs

@@ -281,11 +281,14 @@ before starting a current API or active broker.
 
 ## Assets desk name index
 
-`upgrades/assets-desk-name-index-v1.sql` adds one partial index, `catalogue.assets_desk_name`
-on `(policy_id, lower(COALESCE(NULLIF(name,''),asset_name)), asset_name)` for
-Cardano quantity-one assets that are not CIP-68 reference, fungible or rich
-fungible tokens. It orders a collection's unlisted NFTs for the desk's keyset
-pages ([catalogue API](catalogue-api.md#collection-desk-pages)). It changes no
+`upgrades/assets-desk-name-index-v1.sql` adds one partial index,
+`catalogue.assets_desk_name`, on
+`(policy_id, left(lower(COALESCE(NULLIF(name,''),asset_name)),256), asset_name)`
+for Cardano quantity-one assets that are not CIP-68 reference, fungible or rich
+fungible tokens. The name is cut to 256 characters because a btree entry over
+2,704 bytes would fail the asset write. The index orders a collection's unlisted
+NFTs for the desk's keyset pages
+([catalogue API](catalogue-api.md#collection-desk-pages)). It changes no
 existing object, adds no privilege and writes **no** forward-upgrade receipt, so
 a code rollback needs nothing.
 

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math/rand"
 	"os"
 	"strings"
 	"testing"
@@ -13,11 +14,11 @@ import (
 )
 
 // deskOracle is the pre-keyset desk (browseAssetRows, its filters and ORDER BY)
-// with the two intended order changes: a missing name sorts as ” and name
-// DESC reverses its whole key.
+// with the intended order changes: a missing name sorts as an empty one, names
+// compare on their first 256 characters, and name DESC reverses its whole key.
 func deskOracle(t *testing.T, db *DB, policy string, o BrowseOptions) []Document {
 	t.Helper()
-	name := `COALESCE(lower(body->>'name'),'')`
+	name := `left(COALESCE(lower(body->>'name'),''),256)`
 	order := `listed DESC,price ASC,` + name + `,unit,body->>'id'`
 	switch {
 	case o.Sort == "name" && o.Direction == "desc":
@@ -69,6 +70,18 @@ func deskEdgeFixture(t *testing.T, db *DB) string {
 			t.Fatal(err)
 		}
 		units = append(units, p+name)
+	}
+	// Two names past any btree entry size that differ only after 256 characters:
+	// the index must still accept them, and they tie on the name key.
+	random := rand.New(rand.NewSource(267))
+	long := make([]byte, 8000)
+	for i := range long {
+		long[i] = "0123456789abcdef"[random.Intn(16)]
+	}
+	for j, suffix := range []string{"b", "a"} {
+		if err := UpsertAsset(ctx, db.Pool, Document{"unit": p + fmt.Sprintf("%02x", 0x60+j), "quantity": "1", "name": "Long " + string(long[:300]) + suffix + string(long[300:])}); err != nil {
+			t.Fatal("long name", err)
+		}
 	}
 	for _, extra := range []Document{
 		{"unit": p + "000643b0aa", "quantity": "1", "name": "Reference"},
@@ -192,10 +205,10 @@ func TestBrowseDeskKeysetPagesEqualTheWholeOrderedDesk(t *testing.T) {
 			}
 		}
 	}
-	// The whole desk lists every row once: 40 NFTs and the user token, an extra
+	// The whole desk lists every row once: 42 NFTs and the user token, an extra
 	// row for the unit with two asks, and the two listing-only units.
 	all := deskPages(t, db, p, BrowseOptions{View: "assets", Sort: "price", Direction: "asc", Limit: 5, Traits: []Document{}})
-	if len(all) != 44 {
+	if len(all) != 46 {
 		t.Fatalf("rows %d: %s", len(all), ids(all))
 	}
 }
@@ -283,7 +296,7 @@ func TestBrowseDeskListsAMislabelledListingsAssetOnce(t *testing.T) {
 			seen++
 		}
 	}
-	if seen != 1 || len(all) != 44 {
+	if seen != 1 || len(all) != 46 {
 		t.Fatalf("unit listed %d times in %d rows", seen, len(all))
 	}
 }
