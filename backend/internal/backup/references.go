@@ -37,10 +37,12 @@ const referenceQuery = `SELECT kind,bucket,object_key,version_id,sha256,size_byt
  UNION ALL SELECT 2,bucket,manifest_object,manifest_version_id,sha256,octet_length(body)::bigint,NULL FROM operations.evidence_archive_manifests
 ) r ORDER BY r.bucket COLLATE "C",r.object_key COLLATE "C",r.version_id COLLATE "C"`
 
-// pinCursor lists every pin of a complete backup in the same order, flagging the
-// rows of backup $1. Its snapshot is fixed when declared, so pins inserted while
-// it is open never feed back into the merge.
-const pinCursor = `DECLARE backup_pins NO SCROLL CURSOR FOR SELECT v.bucket,v.object_key,v.version_id,v.sha256,v.backup_id=$1::uuid FROM operations.backup_object_versions v JOIN operations.backup_runs b ON b.id=v.backup_id AND b.state='complete' ORDER BY v.bucket COLLATE "C",v.object_key COLLATE "C",v.version_id COLLATE "C"`
+// pinCursor lists every version pinned by a complete backup once, in the same
+// order, with the lowest and highest digest pinned for it and whether backup $1
+// pins it. v1 days pinned every reference again, so grouping first sorts one row
+// per version, not one per day. Its snapshot is fixed when declared, so pins
+// inserted while it is open never feed back into the merge.
+const pinCursor = `DECLARE backup_pins NO SCROLL CURSOR FOR SELECT v.bucket COLLATE "C",v.object_key COLLATE "C",v.version_id COLLATE "C",min(v.sha256),max(v.sha256),bool_or(v.backup_id=$1::uuid) FROM operations.backup_object_versions v JOIN operations.backup_runs b ON b.id=v.backup_id AND b.state='complete' GROUP BY 1,2,3 ORDER BY 1,2,3`
 
 var errConflictingPin = errors.New("conflicting backup pin")
 
@@ -204,8 +206,10 @@ func writeReferences(ctx context.Context, tx sqlTx, w *segmentWriter) (manifestR
 
 type pinMatch struct{ pinned, own bool }
 
+// pinRow is one pinned version: l.SHA256 is its lowest pinned digest, max its highest.
 type pinRow struct {
 	l   objectstore.Locator
+	max string
 	own bool
 }
 
@@ -235,7 +239,7 @@ func (p *pinStream) peek() (*pinRow, error) {
 	p.batch, p.i = p.batch[:0], 0
 	for rows.Next() {
 		var r pinRow
-		if rows.Scan(&r.l.Bucket, &r.l.Key, &r.l.VersionID, &r.l.SHA256, &r.own) != nil {
+		if rows.Scan(&r.l.Bucket, &r.l.Key, &r.l.VersionID, &r.l.SHA256, &r.max, &r.own) != nil {
 			return nil, errors.New("backup pins unavailable")
 		}
 		if p.seen && compareReferences(r.l, p.prev) < 0 {
@@ -280,7 +284,7 @@ func mergePins(ctx context.Context, tx sqlTx, objects Objects, m manifestRecord,
 				break
 			}
 			if c == 0 {
-				if pin.l.SHA256 != l.SHA256 {
+				if pin.l.SHA256 != l.SHA256 || pin.max != l.SHA256 {
 					return errConflictingPin
 				}
 				match.pinned = true

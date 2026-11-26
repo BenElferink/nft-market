@@ -90,8 +90,10 @@ retained. A version is retained once any complete backup pins it, and pins are
 never deleted, so a version 2 run pins only the references that no complete
 backup pins yet, plus its own chunks, reference segments and manifest. Its own
 rows are therefore not its reference set: its segments are. The run finds those
-references by merging its sorted segments with the sorted pin table (one cursor,
-`COLLATE "C"`, no per-batch join), first inside the snapshot before the dump and
+references by merging its sorted segments with the pin table, grouped to one row
+per pinned version and sorted `COLLATE "C"` (one cursor, no per-batch join; the
+grouping matters because version 1 days pinned every reference again), first
+inside the snapshot before the dump and
 again in the receipt transaction, where it inserts them in batches of 10,000. The
 advisory lock and insert-only pins make both merges identical; the receipt fails
 closed if they differ. A pinned version whose digest differs from the snapshot's

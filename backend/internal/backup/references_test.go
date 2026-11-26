@@ -67,8 +67,12 @@ func (r *fakePinRows) Next() bool {
 	return ok
 }
 func (r *fakePinRows) Scan(d ...any) error {
-	*d[0].(*string), *d[1].(*string), *d[2].(*string), *d[3].(*string) = r.cur.l.Bucket, r.cur.l.Key, r.cur.l.VersionID, r.cur.l.SHA256
-	*d[4].(*bool) = r.cur.own
+	high := r.cur.max
+	if high == "" {
+		high = r.cur.l.SHA256
+	}
+	*d[0].(*string), *d[1].(*string), *d[2].(*string), *d[3].(*string), *d[4].(*string) = r.cur.l.Bucket, r.cur.l.Key, r.cur.l.VersionID, r.cur.l.SHA256, high
+	*d[5].(*bool) = r.cur.own
 	return nil
 }
 func (r *fakePinRows) Err() error { return nil }
@@ -375,6 +379,8 @@ func TestMergePinsMatchesSortedPins(t *testing.T) {
 		want string
 	}{
 		"other digest":   {[]pinRow{{l: a}, {l: other}}, "conflicting backup pin"},
+		"other highest":  {[]pinRow{{l: c, max: other.SHA256}}, "conflicting backup pin"},
+		"other lowest":   {[]pinRow{{l: other, max: c.SHA256}}, "conflicting backup pin"},
 		"one of many":    {[]pinRow{{l: c}, {l: other}, {l: c}}, "conflicting backup pin"},
 		"pins unordered": {[]pinRow{{l: c}, {l: a}}, "backup pins out of order"},
 	} {
