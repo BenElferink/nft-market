@@ -561,6 +561,11 @@ func (db *DB) Home(ctx context.Context) (Document, error) {
 	refreshHomePolicyLocks(map[string]any(home), time.Now())
 	return home, nil
 }
+
+// assetSearchBudget bounds the asset half of Search so a slow name scan cannot
+// turn a collection hit into a 503.
+var assetSearchBudget = 300 * time.Millisecond
+
 func (db *DB) Search(ctx context.Context, query string) ([]Document, error) {
 	ctx, cancel := context.WithTimeout(ctx, 750*time.Millisecond)
 	defer cancel()
@@ -578,8 +583,9 @@ func (db *DB) Search(ctx context.Context, query string) ([]Document, error) {
 	if !regexp.MustCompile(`^[a-f0-9]{8,120}$`).MatchString(id) {
 		id = "!invalid-identifier!"
 	}
-	like := "%" + strings.NewReplacer("\\", "\\\\", "%", "\\%", "_", "\\_").Replace(q) + "%"
-	collections, e := db.Documents(ctx, `SELECT `+collectionBodySQL("body", "policy_locked")+` FROM collections WHERE chain='cardano' AND COALESCE(nft_count,0)>0 AND (policy_id=$1 OR policy_id LIKE $2 OR title ILIKE $3 ESCAPE '\') ORDER BY (policy_id=$1) DESC,title,policy_id LIMIT 12`, id, id+"%", like)
+	escaped := strings.NewReplacer("\\", "\\\\", "%", "\\%", "_", "\\_").Replace(q)
+	like, prefix := "%"+escaped+"%", escaped+"%"
+	collections, e := db.Documents(ctx, `SELECT `+collectionBodySQL("body", "policy_locked")+` FROM collections WHERE chain='cardano' AND COALESCE(nft_count,0)>0 AND (policy_id=$1 OR policy_id LIKE $2 OR title ILIKE $3 ESCAPE '\') ORDER BY (policy_id=$1) DESC,(lower(title)=lower($4)) DESC,(title ILIKE $5 ESCAPE '\') DESC,COALESCE(nft_count,0) DESC,title,policy_id LIMIT 12`, id, id+"%", like, q, prefix)
 	if e != nil {
 		return nil, e
 	}
@@ -592,8 +598,17 @@ func (db *DB) Search(ctx context.Context, query string) ([]Document, error) {
 		}
 		out = append(out, Document{"kind": "collection", "title": title, "hint": p[:min(8, len(p))], "href": "/collections/cardano/" + p})
 	}
-	assets, e := db.Documents(ctx, `SELECT body FROM assets WHERE chain='cardano' AND `+nftSQL+` AND (unit=$1 OR unit LIKE $2 OR name ILIKE $3 ESCAPE '\') ORDER BY (unit=$1) DESC,name,unit LIMIT 8`, id, id+"%", like)
+	// The asset name search is best effort. It goes through a trigram index that
+	// can match millions of rows for a common term, and an ORDER BY would have to
+	// gather every match first. Collections already answered the query, so cap the
+	// asset work to its own short budget and drop it rather than fail the request.
+	actx, acancel := context.WithTimeout(ctx, assetSearchBudget)
+	defer acancel()
+	assets, e := db.Documents(actx, `SELECT body FROM assets WHERE chain='cardano' AND `+nftSQL+` AND (unit=$1 OR unit LIKE $2 OR name ILIKE $3 ESCAPE '\') LIMIT 8`, id, id+"%", like)
 	if e != nil {
+		if errors.Is(e, context.DeadlineExceeded) {
+			return out, nil
+		}
 		return nil, e
 	}
 	for _, a := range assets {
