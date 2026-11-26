@@ -7,6 +7,7 @@ import {
   useFeedRange,
   HomeRankingFilters,
   type FeedRange,
+  type FeedWindows,
 } from "@/components/home-feed-filters";
 import { ChainFilter, ChainFilterScope } from "@/components/chain-filter";
 import {
@@ -19,7 +20,13 @@ export type RankedViewMode = "carousel" | "list";
 
 const ROTATE_MS = 5500;
 
+/** The all-time window names what it covers: the recorded sales, up to the latest one we hold. */
+export function allTimePhrase(through?: string): string {
+  return `All recorded sales${through ? ` (through ${through})` : ""}`;
+}
+
 export function rangePhrase(days: FeedRange): string {
+  if (days === 0) return "all recorded sales";
   if (days === 1) return "the last 24 hours";
   if (days === 7) return "the last 7 days";
   if (days === 30) return "the last 30 days";
@@ -67,6 +74,7 @@ export function RankedDesk<T>({
   testId,
   title,
   describeRange,
+  dataThrough,
   windows,
   defaultView,
   filterItem,
@@ -85,8 +93,10 @@ export function RankedDesk<T>({
 }: {
   testId: string;
   title: string;
-  describeRange: (range: FeedRange) => string;
-  windows: Record<FeedRange, T[]>;
+  describeRange: (range: FeedRange, through?: string) => string;
+  /** The date the latest recorded sale is from, for the all-time label. */
+  dataThrough?: string;
+  windows: FeedWindows<T>;
   defaultView: RankedViewMode;
   filterItem: (item: T, chain?: ChainId) => boolean;
   getKey: (item: T) => string;
@@ -185,7 +195,7 @@ export function RankedDesk<T>({
       <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div className="min-w-0">
           <h2 className="text-xl font-semibold tracking-tight">{title}</h2>
-          <p className="mt-1 max-w-lg text-sm text-muted">{describeRange(range)}</p>
+          <p className="mt-1 max-w-lg text-sm text-muted">{describeRange(range, dataThrough)}</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {headerExtra}

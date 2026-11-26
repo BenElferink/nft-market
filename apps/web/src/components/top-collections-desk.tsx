@@ -12,8 +12,9 @@ import { NftMedia } from "@/components/nft-media";
 import {
   RankedDesk,
   rangePhrase,
+  allTimePhrase,
 } from "@/components/ranked-desk";
-import type { FeedRange } from "@/components/home-feed-filters";
+import type { FeedWindows } from "@/components/home-feed-filters";
 import { collectionArt } from "@/lib/collection-art";
 
 function nonnegativeLovelace(value?: string): bigint {
@@ -64,8 +65,10 @@ export function TopCollectionsDesk({
   filterTestIdPrefix = "top-collections",
   listTestId,
   homepage = false,
+  dataThrough,
 }: {
-  windows: Record<FeedRange, RankedCollection[]>;
+  windows: FeedWindows<RankedCollection>;
+  dataThrough?: string;
   mintImages?: Record<string, LatestMint>;
   showAllLink?: boolean;
   testId?: string;
@@ -77,7 +80,8 @@ export function TopCollectionsDesk({
     <RankedDesk
       testId={testId}
       title="Top 10 collections"
-      describeRange={(range) => `Top 10 by volume in ${rangePhrase(range)}.`}
+      dataThrough={dataThrough}
+      describeRange={(range, through) => range === 0 ? `Top 10 by volume. ${allTimePhrase(through)}.` : `Top 10 by volume in ${rangePhrase(range)}.`}
       windows={windows}
       defaultView="list"
       presentation="collections"

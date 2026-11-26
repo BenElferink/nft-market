@@ -62,11 +62,11 @@ describe("redesigned homepage data", () => {
     const topSold = { 1: [rankedSale], 7: [], 30: [], 90: [] };
     const props = await load({ topSold, sales: [{ ...rankedSale, id: "recent", name: "Recent asset" }] });
     expect(props?.salesWindows).toEqual(topSold);
-    expect(props?.stats).toEqual({ volume24hLovelace: null, offerTvlLovelace: null, listingCount: null, collectionCount: null });
+    expect(props?.stats).toEqual({ volume24hLovelace: null, offerTvlLovelace: null, listingCount: null, collectionCount: null, lastSaleAt: null });
   });
   it("preserves real zero stats", async () => {
-    const props = await load({ volume24hLovelace: "0", offerTvlLovelace: "0", listingCount: 0, collectionCount: 0 });
-    expect(props?.stats).toEqual({ volume24hLovelace: "0", offerTvlLovelace: "0", listingCount: 0, collectionCount: 0 });
+    const props = await load({ volume24hLovelace: "0", offerTvlLovelace: "0", listingCount: 0, collectionCount: 0, lastSaleAt: null });
+    expect(props?.stats).toEqual({ volume24hLovelace: "0", offerTvlLovelace: "0", listingCount: 0, collectionCount: 0, lastSaleAt: null });
   });
   it("stops on a home load error without querying catalog or mint providers", async () => {
     await load({ loadError: "Home unavailable" });

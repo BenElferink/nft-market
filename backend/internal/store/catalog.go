@@ -842,18 +842,26 @@ func (db *DB) RefreshHome(ctx context.Context) error {
 		stats["collectionCount"] = collections
 		stats["offerTvlLovelace"] = tvl
 		stats["volume24hLovelace"] = volume
+		var lastSale int64
+		if e = tx.QueryRow(ctx, `SELECT COALESCE(max(sold_at_ms),0) FROM sales WHERE chain='cardano'`).Scan(&lastSale); e != nil {
+			return e
+		}
+		if lastSale > 0 {
+			stats["lastSaleAt"] = lastSale
+		}
 		stats["updatedAt"] = time.Now().UnixMilli()
 		sold := Document{}
 		ranked := Document{}
 		unique := map[string]Document{}
-		for _, days := range []int{1, 7, 30, 90} {
+		// Window 0 is all time: the last resort when no rolling window has a sale.
+		for _, days := range []int{1, 7, 30, 90, 0} {
 			key := fmt.Sprint(days)
-			rows, e := Documents(ctx, tx, `SELECT body FROM (SELECT DISTINCT ON(s.unit) s.body,s.price_lovelace,s.sold_at_ms,s.id FROM sales s LEFT JOIN assets a ON a.chain=s.chain AND a.unit=s.unit WHERE s.chain='cardano' AND COALESCE(s.body->>'priceScope','')<>'order' AND `+ordinaryNFTDiscoverySQL("s.body", "a.quantity", "COALESCE(a.asset_name,NULLIF(substring(s.unit from 57),''),s.body->'asset'->>'assetName')")+` AND s.sold_at_ms>EXTRACT(EPOCH FROM now()-make_interval(days=>$1))*1000 ORDER BY s.unit,s.price_lovelace::numeric DESC,s.sold_at_ms DESC,s.id) highest ORDER BY price_lovelace::numeric DESC,sold_at_ms DESC,id LIMIT 100`, days)
+			rows, e := Documents(ctx, tx, `SELECT body FROM (SELECT DISTINCT ON(s.unit) s.body,s.price_lovelace,s.sold_at_ms,s.id FROM sales s LEFT JOIN assets a ON a.chain=s.chain AND a.unit=s.unit WHERE s.chain='cardano' AND COALESCE(s.body->>'priceScope','')<>'order' AND `+ordinaryNFTDiscoverySQL("s.body", "a.quantity", "COALESCE(a.asset_name,NULLIF(substring(s.unit from 57),''),s.body->'asset'->>'assetName')")+` AND ($1=0 OR s.sold_at_ms>EXTRACT(EPOCH FROM now()-make_interval(days=>$1))*1000) ORDER BY s.unit,s.price_lovelace::numeric DESC,s.sold_at_ms DESC,s.id) highest ORDER BY price_lovelace::numeric DESC,sold_at_ms DESC,id LIMIT 100`, days)
 			if e != nil {
 				return e
 			}
 			sold[key] = rows
-			rows, e = Documents(ctx, tx, `SELECT jsonb_build_object('collection',`+collectionBodySQL("c.body", "c.policy_locked")+`,'volumeLovelace',s.volume::text,'salesCount',s.count) FROM collections c JOIN(SELECT collection_policy_id,sum(price_lovelace::numeric) volume,count(*) count FROM sales WHERE chain='cardano' AND sold_at_ms>EXTRACT(EPOCH FROM now()-make_interval(days=>$1))*1000 GROUP BY collection_policy_id) s ON s.collection_policy_id=c.policy_id WHERE c.chain='cardano' AND c.nft_count>0 ORDER BY s.volume DESC,c.policy_id LIMIT 100`, days)
+			rows, e = Documents(ctx, tx, `SELECT jsonb_build_object('collection',`+collectionBodySQL("c.body", "c.policy_locked")+`,'volumeLovelace',s.volume::text,'salesCount',s.count) FROM collections c JOIN(SELECT collection_policy_id,sum(price_lovelace::numeric) volume,count(*) count FROM sales WHERE chain='cardano' AND ($1=0 OR sold_at_ms>EXTRACT(EPOCH FROM now()-make_interval(days=>$1))*1000) GROUP BY collection_policy_id) s ON s.collection_policy_id=c.policy_id WHERE c.chain='cardano' AND c.nft_count>0 ORDER BY s.volume DESC,c.policy_id LIMIT 100`, days)
 			if e != nil {
 				return e
 			}

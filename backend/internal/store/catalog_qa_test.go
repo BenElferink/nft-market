@@ -150,7 +150,7 @@ func TestTopSoldUsesHighestSalePerUnitWithinEachWindow(t *testing.T) {
 	for _, sale := range []struct {
 		id, name, price string
 		age             time.Duration
-	}{{"recent-a", "01", "10", time.Hour}, {"high-a", "01", "9007199254740993", 3 * 24 * time.Hour}, {"older-a", "01", "9007199254740994", 40 * 24 * time.Hour}, {"recent-b", "02", "100", time.Hour}} {
+	}{{"recent-a", "01", "10", time.Hour}, {"high-a", "01", "9007199254740993", 3 * 24 * time.Hour}, {"older-a", "01", "9007199254740994", 40 * 24 * time.Hour}, {"recent-b", "02", "100", time.Hour}, {"ancient-c", "03", "5", 400 * 24 * time.Hour}} {
 		at := now.Add(-sale.age)
 		body := Document{"id": sale.id, "chain": "cardano", "venue": "aggro", "asset": Document{"unit": p + sale.name, "policyId": p, "assetName": sale.name, "quantity": "1"}, "name": sale.name, "image": "", "collectionPolicyId": p, "priceLovelace": sale.price, "soldAt": at.Format(time.RFC3339Nano)}
 		if _, err := db.Pool.Exec(ctx, "INSERT INTO sales(chain,id,collection_policy_id,unit,price_lovelace,sold_at_ms,body) VALUES('cardano',$1,$2,$3,$4,$5,$6::jsonb)", sale.id, p, p+sale.name, sale.price, at.UnixMilli(), JSON(body)); err != nil {
@@ -169,11 +169,12 @@ func TestTopSoldUsesHighestSalePerUnitWithinEachWindow(t *testing.T) {
 		TopSold        map[string][]Document `json:"topSold"`
 		TopCollections map[string][]Document `json:"topCollections"`
 		Volume24       string                `json:"volume24hLovelace"`
+		LastSaleAt     int64                 `json:"lastSaleAt"`
 	}
 	if err = json.Unmarshal(encoded, &wire); err != nil {
 		t.Fatal(err)
 	}
-	for days, want := range map[string][]string{"1": {"recent-b", "recent-a"}, "7": {"high-a", "recent-b"}, "30": {"high-a", "recent-b"}, "90": {"older-a", "recent-b"}} {
+	for days, want := range map[string][]string{"1": {"recent-b", "recent-a"}, "7": {"high-a", "recent-b"}, "30": {"high-a", "recent-b"}, "90": {"older-a", "recent-b"}, "0": {"older-a", "recent-b", "ancient-c"}} {
 		rows := wire.TopSold[days]
 		if len(rows) != len(want) {
 			t.Errorf("window %s rows=%v", days, rows)
@@ -184,6 +185,9 @@ func TestTopSoldUsesHighestSalePerUnitWithinEachWindow(t *testing.T) {
 				t.Errorf("window %s position %d got=%s want=%s", days, i, String(rows[i], "id"), id)
 			}
 		}
+	}
+	if wire.LastSaleAt < now.Add(-2*time.Hour).UnixMilli() || len(wire.TopCollections["0"]) != 1 || Number(wire.TopCollections["0"][0], "salesCount") != 5 {
+		t.Fatalf("all-time window or last sale wrong: %s", encoded)
 	}
 	if wire.Volume24 != "110" || String(wire.TopSold["7"][0], "priceLovelace") != "9007199254740993" || Number(wire.TopCollections["7"][0], "salesCount") != 3 {
 		t.Fatalf("rollup amounts/counts changed: %s", encoded)
