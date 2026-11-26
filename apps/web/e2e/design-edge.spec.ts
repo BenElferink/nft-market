@@ -186,10 +186,15 @@ test.describe("rare desks and overflow", () => {
     await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
     const nav = page.getByRole("contentinfo").getByRole("navigation", { name: "Footer" });
     const brand = page.getByRole("contentinfo").getByRole("link", { name: "Aggro PRO home" });
-    const navBox = await nav.boundingBox();
-    const brandBox = await brand.boundingBox();
-    expect(navBox && brandBox).toBeTruthy();
-    expect(navBox!.y).toBeGreaterThan(brandBox!.y);
+    // Both tops come from one layout read: the feed above the footer is still measuring rows, so two
+    // separate boundingBox calls can straddle a resize and compare positions from different layouts.
+    const [navHandle, brandHandle] = [await nav.elementHandle(), await brand.elementHandle()];
+    expect(navHandle && brandHandle).toBeTruthy();
+    const [navTop, brandTop] = await page.evaluate(
+      ([navEl, brandEl]) => [navEl.getBoundingClientRect().top, brandEl.getBoundingClientRect().top],
+      [navHandle!, brandHandle!],
+    );
+    expect(navTop).toBeGreaterThan(brandTop);
     await expect(nav.getByRole("link")).toHaveCount(5);
     for (const [label, href] of [["Market", "/"], ["Collections", "/collections"], ["Protocol", "/protocol"], ["Favorites", "/favorites"], ["Fee benefits", "/discounts"]]) {
       await expect(nav.getByRole("link", { name: label, exact: true })).toHaveAttribute("href", href);

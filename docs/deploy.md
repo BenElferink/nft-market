@@ -18,9 +18,12 @@ and `/sitemap/page`. It includes eligible catalog NFTs, uncataloged active NFTs
 and nonempty collections, beyond the recent market feed. Pages use ordered key
 ranges (5,000 entries when the index is generated), so deleting a boundary row
 does not skip the next page. Each page permits growth up to 50,000 URLs, then
-returns a retryable failure; backend failures also return 503 rather than a
-successful truncated sitemap. URLs use the versioned canonical origin. No API
-request is required during the production build.
+returns a retryable failure; a page whose backend read fails also returns 503
+rather than a successful truncated sitemap. The API serves ranges from a
+background-refreshed cache, and the index always lists the static page
+(`/sitemap-page.xml?static=1`, no API read): when `/sitemap/ranges` has no ranges
+to give, the index is the static page alone with status 200. URLs use the
+versioned canonical origin. No API request is required during the production build.
 
 ## Vercel runtime
 
