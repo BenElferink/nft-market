@@ -78,7 +78,7 @@ describe("CollectionCard", () => {
     const images = [...document.querySelectorAll("img")];
     expect(images).toHaveLength(2);
     for (const image of images) {
-      expect(image.getAttribute("src")).toMatch(new RegExp(`/ipfs/asset/${unit}/(thumb512|large)$`));
+      expect(image.getAttribute("src")).toMatch(new RegExp(`/ipfs/asset/${unit}/(thumb512|still)$`));
       expect(image).toHaveAttribute("loading", "lazy");
     }
     expect(fetcher).not.toHaveBeenCalled();
