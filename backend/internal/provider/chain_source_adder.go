@@ -125,6 +125,12 @@ type adderStream struct {
 	deadline     time.Time
 	delivered    map[Point]int64
 	acknowledged *Checkpoint
+	// lastDelivered is the newest forward block, the only point a successor
+	// may open from. successor streams must adopt their consumer's fence once.
+	lastDelivered *Point
+	successor     bool
+	adopted       bool
+	sqlTime       time.Duration
 }
 
 func validateSourceCheckpoint(cp Checkpoint, network string) error {
@@ -182,6 +188,28 @@ func (c *Client) VerifyChainCheckpoint(ctx context.Context, cp Checkpoint) error
 		}
 	}
 	return nil
+}
+
+// OpenSuccessor implements SuccessorChainSource. It skips only the opening
+// checkpoint proof, and only at the last block prev delivered.
+func (a *AdderSource) OpenSuccessor(ctx context.Context, cp Checkpoint, prev ChainStream) (ChainStream, error) {
+	p, ok := prev.(*adderStream)
+	if !ok || p.client != a.Client || cp.Point == nil {
+		return nil, ErrChainSourceEvidence
+	}
+	p.mu.Lock()
+	last, delivered := p.lastDelivered, p.delivered[*cp.Point]
+	initial := p.initial
+	p.mu.Unlock()
+	if last == nil || *last != *cp.Point || delivered != cp.Height || cp.Network != initial.Network || cp.WatchHash != initial.WatchHash || cp.SchemaVersion != initial.SchemaVersion {
+		return nil, ErrChainSourceEvidence
+	}
+	s, err := a.open(ctx, cp, false)
+	if err != nil {
+		return nil, err
+	}
+	s.(*adderStream).successor = true
+	return s, nil
 }
 
 func (a *AdderSource) Open(ctx context.Context, cp Checkpoint) (ChainStream, error) {
@@ -347,14 +375,20 @@ func (s *adderStream) Next(ctx context.Context) (ChainEvent, error) {
 	if time.Until(s.deadline) < 500*time.Millisecond {
 		return ChainEvent{}, ErrChainSourceYield
 	}
-	if err := s.lease.Check(ctx); err != nil {
+	sqlStart := time.Now()
+	err := s.lease.Check(ctx)
+	s.sqlTime += time.Since(sqlStart)
+	if err != nil {
 		return ChainEvent{}, errors.Join(ErrChainSourceYield, err)
 	}
 	f, err := s.exchange(ctx, bridgeCommand{Op: "next"})
 	if err != nil {
 		return ChainEvent{}, err
 	}
-	if err = s.lease.RecordStreamFrame(ctx); err != nil {
+	sqlStart = time.Now()
+	err = s.lease.RecordStreamFrame(ctx)
+	s.sqlTime += time.Since(sqlStart)
+	if err != nil {
 		if errors.Is(err, ErrAdmissionLeaseLost) {
 			return ChainEvent{}, errors.Join(ErrChainSourceYield, err)
 		}
@@ -378,10 +412,24 @@ func (s *adderStream) Next(ctx context.Context) (ChainEvent, error) {
 		}
 		return nil
 	})
-	if err == nil && e.Block != nil {
-		s.delivered[e.Block.Point] = e.Block.Height
+	if err == nil {
+		s.recordDelivery(e)
 	}
 	return e, err
+}
+
+// recordDelivery tracks delivered blocks for Acknowledge and the newest one for
+// OpenSuccessor. The caller holds s.mu. A successor may open only at a forward
+// block delivered after the newest backward event: a rollback point is never a
+// successor start.
+func (s *adderStream) recordDelivery(e ChainEvent) {
+	if e.Block != nil {
+		s.delivered[e.Block.Point] = e.Block.Height
+		point := e.Block.Point
+		s.lastDelivered = &point
+	} else if e.Direction == ChainBackward {
+		s.lastDelivered = nil
+	}
 }
 
 func decodeNativeFrame(f bridgeFrame, network string) (ChainEvent, error) {
@@ -496,6 +544,9 @@ func (s *adderStream) Acknowledge(ctx context.Context, cp Checkpoint) error {
 	if err := validateSourceCheckpoint(cp, s.initial.Network); err != nil {
 		return err
 	}
+	if s.successor && !s.adopted {
+		return ErrChainSourceEvidence
+	}
 	if cp.WatchHash != s.initial.WatchHash || cp.Fence != s.initial.Fence || cp.Height < s.initial.Height || cp.CoveredSlot < s.initial.CoveredSlot {
 		return ErrChainSourceEvidence
 	}
@@ -514,5 +565,32 @@ func (s *adderStream) Acknowledge(ctx context.Context, cp Checkpoint) error {
 	return nil
 }
 
+// StreamSQLTime implements StreamSQLTimer.
+func (s *adderStream) StreamSQLTime() time.Duration {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.sqlTime
+}
+
+// AdoptFence implements FenceAdopter for a successor stream.
+func (s *adderStream) AdoptFence(cp Checkpoint) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.successor || s.adopted || s.acknowledged != nil {
+		return ErrChainSourceEvidence
+	}
+	if err := validateSourceCheckpoint(cp, s.initial.Network); err != nil {
+		return err
+	}
+	if cp.WatchHash != s.initial.WatchHash || cp.SchemaVersion != s.initial.SchemaVersion || cp.Height != s.initial.Height || cp.CoveredSlot != s.initial.CoveredSlot ||
+		(cp.Point == nil) != (s.initial.Point == nil) || cp.Point != nil && *cp.Point != *s.initial.Point {
+		return ErrChainSourceEvidence
+	}
+	s.initial.Fence = cp.Fence
+	s.adopted = true
+	return nil
+}
+
 var _ ChainSource = (*AdderSource)(nil)
+var _ SuccessorChainSource = (*AdderSource)(nil)
 var _ ChainStream = (*adderStream)(nil)

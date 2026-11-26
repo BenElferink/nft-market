@@ -12,12 +12,16 @@ import (
 )
 
 func (e *Engine) sourceCheckpoint(ctx context.Context, j *queue.Job, height, slot int64, hash string) (provider.Checkpoint, error) {
+	return e.sourceCheckpointFrom(ctx, e.DB.Pool, j, height, slot, hash)
+}
+
+func (e *Engine) sourceCheckpointFrom(ctx context.Context, q rowQuerier, j *queue.Job, height, slot int64, hash string) (provider.Checkpoint, error) {
 	cp := provider.Checkpoint{Network: e.Provider.Config.Public.Network, WatchHash: e.historyWatchHash(), SchemaVersion: evidence.SchemaVersion, Height: height, Fence: provider.Fence{JobID: j.ID, Token: j.Token}}
 	if height >= 0 {
 		cp.Point = &provider.Point{Slot: slot, Hash: hash}
 	}
 	if e.historyEnabled() {
-		if err := e.DB.Pool.QueryRow(ctx, `SELECT COALESCE((SELECT covered_slot FROM chain_history_cursor WHERE chain='cardano'),0)`).Scan(&cp.CoveredSlot); err != nil {
+		if err := q.QueryRow(ctx, `SELECT COALESCE((SELECT covered_slot FROM chain_history_cursor WHERE chain='cardano'),0)`).Scan(&cp.CoveredSlot); err != nil {
 			return cp, err
 		}
 	}
@@ -39,6 +43,9 @@ func (e *Engine) pullChainSourceBounded(ctx context.Context, cp provider.Checkpo
 // reuseProof is true only for ordinary discovery. Whatever the caller passes,
 // the retained checkpoint proof is consumed and cleared here, so no later pull
 // can reuse it after an intervening pull, error, fallback or metadata repair.
+// The same holds for a parked native prefetch: every pull takes the slot, and
+// only ordinary discovery may consume it, under the gate and only together
+// with a reusable retained proof of the prefetch's exact start point.
 func (e *Engine) pullChainSourceTraced(ctx context.Context, cp provider.Checkpoint, blocks []Block, unitLimit int, target *Block, tr *historyPullTrace, reuseProof bool) (historyPull, provider.ChainStream, error) {
 	unlock, err := e.lockHistoryProof(ctx)
 	if err != nil {
@@ -50,48 +57,71 @@ func (e *Engine) pullChainSourceTraced(ctx context.Context, cp provider.Checkpoi
 	retained := e.takeNativeCheckpoint()
 	tr.checkpointProof = "proved"
 	var s provider.ChainStream
-	if proof, ok := retained.reusable(cp, store.WorkerLeaseFromContext(ctx), e.checkpointNow()); ok && reuseProof {
-		if proven, can := e.ChainSource.(provider.ProvenChainSource); can {
+	var pull historyPull
+	proof, reusable := retained.reusable(cp, store.WorkerLeaseFromContext(ctx), e.checkpointNow())
+	reusable = reusable && reuseProof
+	if pf := e.takeNativePrefetch(); pf != nil {
+		var reason string
+		pull, s, reason = e.consumeNativePrefetch(ctx, pf, cp, blocks, unitLimit, target, proof, reusable, tr)
+		tr.prefetch = reason
+	}
+	if s == nil {
+		releaseTurn, err := e.takeSourceTurn(ctx)
+		if err != nil {
+			return historyPull{}, nil, err
+		}
+		if proven, can := e.ChainSource.(provider.ProvenChainSource); can && reusable {
 			tr.checkpointProof = "reused"
 			s, err = proven.OpenProven(ctx, cp, proof)
 		} else {
 			s, err = e.ChainSource.Open(ctx, cp)
 		}
-	} else {
-		s, err = e.ChainSource.Open(ctx, cp)
-	}
-	tr.open = time.Since(tr.started)
-	if err != nil {
-		tr.sessionWait = provider.OpenSessionWait(err)
-		return historyPull{}, nil, err
-	}
-	if w, ok := s.(provider.SessionWaiter); ok {
-		tr.sessionWait = w.SessionWait()
-	}
-	streamStart := time.Now()
-	pull, pullErr := pullNativeHistoryBounded(ctx, s, cp, blocks, unitLimit, target)
-	closeErr := s.Close()
-	tr.stream = time.Since(streamStart)
-	if err = errors.Join(pullErr, closeErr); err != nil {
-		return historyPull{}, nil, err
+		tr.open = time.Since(tr.started)
+		if err != nil {
+			releaseTurn()
+			tr.sessionWait = provider.OpenSessionWait(err)
+			return historyPull{}, nil, err
+		}
+		if w, ok := s.(provider.SessionWaiter); ok {
+			tr.sessionWait = w.SessionWait()
+		}
+		streamStart := time.Now()
+		var pullErr error
+		pull, pullErr = pullNativeHistoryBounded(ctx, s, cp, blocks, unitLimit, target)
+		closeErr := s.Close()
+		releaseTurn()
+		tr.stream = time.Since(streamStart)
+		tr.streamSQL = streamSQLTime(s)
+		if err = errors.Join(pullErr, closeErr); err != nil {
+			return historyPull{}, nil, err
+		}
 	}
 	// A bootstrap, duplicate, Reset or EBB alone is not a new ordinary
 	// candidate. In particular it cannot establish an empty covered interval.
 	if len(pull.blocks) == 0 || pull.blocks[len(pull.blocks)-1].Height <= cp.Height {
 		return historyPull{}, nil, provider.ErrChainSourceYield
 	}
+	// Ordinary discovery streams its successor while this candidate proves and
+	// commits. Nothing from the prefetch is used unless the next pull finds
+	// this exact endpoint durable, committed, acknowledged and retained.
+	if reuseProof && len(blocks) == 0 && target == nil {
+		tr.prefetchNext = e.startNativePrefetch(ctx, cp, pull, s)
+	}
 	last := pull.blocks[len(pull.blocks)-1]
 	stabilityStart := time.Now()
 	tip, err := e.Provider.VerifyChainStability(ctx, provider.Point{Slot: last.Slot, Hash: last.Hash})
 	tr.stability = time.Since(stabilityStart)
 	if err != nil {
+		e.dropNativePrefetch("proof_failed")
 		return historyPull{}, nil, err
 	}
 	pull, err = selectStableNative(pull, cp, tip)
 	if err != nil {
+		e.dropNativePrefetch("proof_failed")
 		return historyPull{}, nil, err
 	}
 	pull.proofTip = tip
+	e.observeIndependentTip(tip)
 	e.WorkerStatus.observeChainTip(tip)
 	return pull, s, nil
 }

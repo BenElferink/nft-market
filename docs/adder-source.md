@@ -70,6 +70,45 @@ pulls. Network identity is still proven twice per pull, by UTxO RPC
 proof, which authenticates the new candidate's hash-linked ancestry back to the
 saved point.
 
+### Successor prefetch
+
+A discovery pull runs open, stream, final proof, commit and acknowledgement in
+order, so the provider idles while SQL works and SQL idles while the provider
+streams (#320). Ordinary discovery therefore streams its successor in the
+background. After its own stream closes with a non-rolled-back candidate ending
+at E, at least 129,600 slots behind the newest independently proved head, the
+pull opens one more bounded native session at exactly E, with no opening proof
+(`OpenSuccessor`: only at the newest block the same source's predecessor
+stream delivered). It streams under the ordinary bounds, closes the session and
+parks the buffered blocks in memory, while the producing pull proves, commits
+and acknowledges E.
+
+The prefetch runs only when all of these hold:
+
+- the broker's SQL pool has an idle connection, since every streamed frame
+  costs admission statements;
+- the in-process native stream turn is free (discovery and metadata repair
+  take that turn normally; the prefetch only tries it);
+- the shared session slot is granted within one second (`WithSessionWait`),
+  which also bounds the SQL waiter's expiry, so the prefetch never holds a long
+  place in the queue ahead of required work.
+
+The next ordinary discovery pull uses the parked result only when, under the
+proof gate and together with taking the retained checkpoint proof, every
+reuse condition above holds for E: committed and acknowledged without
+rollback, immutable, same source lease, network, watch set and covered slot,
+fresh, and E is exactly the freshly read durable cursor. It waits for an
+in-flight prefetch no longer than that prefetch's own budget, adopts the
+stream under its own job fence (`AdoptFence`, once, before any
+acknowledgement), and then runs its own final independent proof and fenced
+commit exactly as any other pull. Any other pull taking the gate (metadata
+repair, an Ogmios pull), repair arming, a failed proof, commit or
+acknowledgement, Close, a lease or watch change, an error or a timeout
+discards the prefetch. A prefetch error, including UTxO RPC
+`RESOURCE_EXHAUSTED` and its shared cooldown, never fails, retries or delays
+the producing job. The prefetch never takes the history lock or a history row
+lock and never opens an Ogmios connection.
+
 ## Commit, rollback and recovery
 
 The application requests one event at a time. The native input has no application

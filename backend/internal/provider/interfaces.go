@@ -125,6 +125,26 @@ type ProvenChainSource interface {
 	OpenProven(ctx context.Context, cp Checkpoint, proof CheckpointProof) (ChainStream, error)
 }
 
+// SuccessorChainSource is an optional ChainSource capability for native
+// discovery prefetch. OpenSuccessor opens at the exact last point prev
+// delivered, without the opening Ogmios checkpoint proof: that point is the
+// hash-linked end of prev's own candidate, and nothing from the successor may
+// commit until the caller's retained proof of that very point (prev's final
+// independent proof, committed and acknowledged) is checked, followed by the
+// successor's own final proof. prev must be a stream this source opened; any
+// other stream, point, height, network or watch set is rejected.
+type SuccessorChainSource interface {
+	OpenSuccessor(ctx context.Context, cp Checkpoint, prev ChainStream) (ChainStream, error)
+}
+
+// FenceAdopter is implemented by successor streams. A prefetch opens under the
+// fence of the job that produced its start point; the consuming job adopts the
+// stream exactly once, before any acknowledgement, with its own fence. Every
+// other checkpoint field must match the opening checkpoint.
+type FenceAdopter interface {
+	AdoptFence(Checkpoint) error
+}
+
 // Next is lossless, bounded by event count AND bytes, and cancellation-aware.
 // Acknowledge happens only AFTER one fenced SQL transaction commits all effects,
 // durable queued work and checkpoint. A failed commit is never acknowledged;
@@ -136,6 +156,10 @@ type ChainStream interface {
 	Acknowledge(context.Context, Checkpoint) error
 	Close() error
 }
+
+// StreamSQLTimer is an optional ChainStream capability reporting the time spent
+// in admission SQL (ownership checks and frame accounting) while streaming.
+type StreamSQLTimer interface{ StreamSQLTime() time.Duration }
 
 // SessionWaiter is an optional ChainStream capability reporting how long the
 // open waited for the shared provider session slot.

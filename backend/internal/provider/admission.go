@@ -32,6 +32,18 @@ type admissionClassKey struct{}
 func WithAdmissionClass(ctx context.Context, class AdmissionClass) context.Context {
 	return context.WithValue(ctx, admissionClassKey{}, class)
 }
+
+type sessionWaitKey struct{}
+
+// WithSessionWait caps how long AcquireProviderSession may queue for a shared
+// session, both locally and as the SQL waiter's own expiry. Optional work (the
+// native discovery prefetch) uses it so a busy slot is a quick skip, never a
+// long place in the queue ahead of later required waiters. A cap can only
+// shorten the configured wait.
+func WithSessionWait(ctx context.Context, d time.Duration) context.Context {
+	return context.WithValue(ctx, sessionWaitKey{}, d)
+}
+
 func admissionClass(ctx context.Context) AdmissionClass {
 	if c, ok := ctx.Value(admissionClassKey{}).(AdmissionClass); ok && c >= AdmissionIngestion && c <= AdmissionPublic {
 		return c
@@ -259,6 +271,9 @@ func (c *Client) AcquireProviderSession(ctx context.Context, name string) (*Admi
 		return nil, ErrAdmissionUnavailable
 	}
 	r := store.ProviderSessionRequest{Port: p, Owner: hex.EncodeToString(nonce[:]), Class: int16(admissionClass(ctx)), Wait: policy.QueueWait, Hold: policy.SessionHold, Grace: policy.ReconnectGrace}
+	if limit, ok := ctx.Value(sessionWaitKey{}).(time.Duration); ok && limit > 0 && limit < r.Wait {
+		r.Wait = limit
+	}
 	if r.Wait <= 0 || r.Wait > 15*time.Second || r.Hold < 100*time.Millisecond || r.Hold > 8*time.Second || r.Grace < 2*time.Second || r.Grace > 5*time.Second {
 		return nil, ErrAdmissionUnavailable
 	}

@@ -108,6 +108,7 @@ func (e *Engine) lockHistoryProof(ctx context.Context) (func(), error) {
 // Close releases the dedicated proof connection after Engine work has stopped.
 // Run closes it automatically; callers invoking Process directly own its lifetime.
 func (e *Engine) Close() {
+	e.awaitNativePrefetchDiscard("close")
 	unlock, _ := e.lockHistoryProof(context.Background())
 	defer unlock()
 	e.historyProof.generation++
@@ -139,6 +140,9 @@ func (e *Engine) connectHistoryStream(ctx context.Context) (*provider.Session, f
 		}
 		e.historyProof.generation++
 		e.discardHistoryProof()
+		// Another pull takes the gate: a parked native prefetch can no longer be
+		// the next ordinary discovery pull's input.
+		e.dropNativePrefetch("ogmios_pull")
 	}
 	s, err := e.Provider.Connect(provider.WithAdmissionClass(ctx, provider.AdmissionIngestion))
 	if err != nil {
@@ -809,9 +813,18 @@ func (e *Engine) projectHistoryAssetResult(ctx context.Context, q store.Querier,
 }
 
 func (e *Engine) historyCursor(ctx context.Context) (height, slot int64, hash string, err error) {
+	return e.historyCursorFrom(ctx, e.DB.Pool)
+}
+
+// rowQuerier is satisfied by the pool and by a transaction.
+type rowQuerier interface {
+	QueryRow(context.Context, string, ...any) pgx.Row
+}
+
+func (e *Engine) historyCursorFrom(ctx context.Context, q rowQuerier) (height, slot int64, hash string, err error) {
 	height = -1
 	var watch string
-	err = e.DB.Pool.QueryRow(ctx, `SELECT height,slot,block_hash,watch_hash FROM chain_history_cursor WHERE chain='cardano'`).Scan(&height, &slot, &hash, &watch)
+	err = q.QueryRow(ctx, `SELECT height,slot,block_hash,watch_hash FROM chain_history_cursor WHERE chain='cardano'`).Scan(&height, &slot, &hash, &watch)
 	if errors.Is(err, pgx.ErrNoRows) {
 		err = nil
 		return

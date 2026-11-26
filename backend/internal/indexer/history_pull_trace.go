@@ -27,6 +27,15 @@ type historyPullTrace struct {
 	mediaQueries int // latest-mint media statements run by the commit
 	// checkpointProof is "proved" or "reused" for a native pull; empty otherwise.
 	checkpointProof string
+	// streamSQL is the admission SQL time inside stream (two statements per
+	// frame); the rest of stream is the provider exchange.
+	streamSQL time.Duration
+	// prefetch is how this pull treated a parked successor prefetch: "used" or
+	// "discarded:<reason>"; empty when none was parked. prefetchNext is whether
+	// this pull started one for its successor ("started" or "skipped:<reason>").
+	prefetch     string
+	prefetchNext string
+	prefetchWait time.Duration
 }
 
 func newHistoryPullTrace(source string) *historyPullTrace {
@@ -119,6 +128,15 @@ func (e *Engine) recordHistoryPull(tr *historyPullTrace, fromHeight, fromSlot in
 		"open_ms", ms(tr.open), "session_wait_ms", ms(tr.sessionWait), "stream_ms", ms(tr.stream), "stability_ms", ms(tr.stability), "decode_ms", ms(tr.decode), "commit_ms", ms(tr.commit), "ack_ms", ms(tr.ack), "total_ms", ms(total), "media_queries", tr.mediaQueries}
 	if tr.checkpointProof != "" && tr.source == "native" {
 		attrs = append(attrs, "checkpoint_proof", tr.checkpointProof)
+	}
+	if tr.source == "native" {
+		attrs = append(attrs, "stream_sql_ms", ms(tr.streamSQL))
+		if tr.prefetch != "" {
+			attrs = append(attrs, "prefetch", tr.prefetch, "prefetch_wait_ms", ms(tr.prefetchWait))
+		}
+		if tr.prefetchNext != "" {
+			attrs = append(attrs, "prefetch_next", tr.prefetchNext)
+		}
 	}
 	if class := historyErrorClass(err); class != "" {
 		attrs = append(attrs, "error_class", class)

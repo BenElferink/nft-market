@@ -419,7 +419,14 @@ and never the raw error text: `context`, `rollback`, `evidence`, `unavailable`,
 `throttled` (bridge resource-exhausted), `admission` (a capacity or session
 wait ran out), `admission_unavailable` (shared admission SQL failed),
 `lease_lost` and `other`. A failed native open also adds `error_phase`: `proof`,
-`spawn`, `request_rate`, `bridge_verify`, `session` or `bridge_open`. Compare `total_ms` against `stream_ms` to see
+`spawn`, `request_rate`, `bridge_verify`, `session` or `bridge_open`. Native
+lines also carry `stream_sql_ms`, the admission SQL time inside `stream_ms` (an
+ownership check and frame accounting per frame), and the
+[prefetch](adder-source.md#successor-prefetch) fields: `prefetch` (`used`, or
+`discarded:<reason>`, only when a prefetch was parked), `prefetch_wait_ms` and
+`prefetch_next` (`started` or `skipped:<reason>`). On a `used` pull, `stream_ms`
+is the prefetch's own background stream and `open_ms` covers only the wait for
+it. Compare `total_ms` against `stream_ms` to see
 fixed per-pull overhead; the last pull is also in the worker snapshot
 ([capacity snapshots](continuous-worker.md#private-capacity-snapshots)).
 
