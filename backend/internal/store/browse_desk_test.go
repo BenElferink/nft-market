@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 )
 
 // deskOracle is the pre-keyset desk (browseAssetRows, its filters and ORDER BY)
@@ -73,13 +75,9 @@ func deskEdgeFixture(t *testing.T, db *DB) string {
 	}
 	// Two names past any btree entry size that differ only after 256 characters:
 	// the index must still accept them, and they tie on the name key.
-	random := rand.New(rand.NewSource(267))
-	long := make([]byte, 8000)
-	for i := range long {
-		long[i] = "0123456789abcdef"[random.Intn(16)]
-	}
+	long := deskLongText()
 	for j, suffix := range []string{"b", "a"} {
-		if err := UpsertAsset(ctx, db.Pool, Document{"unit": p + fmt.Sprintf("%02x", 0x60+j), "quantity": "1", "name": "Long " + string(long[:300]) + suffix + string(long[300:])}); err != nil {
+		if err := UpsertAsset(ctx, db.Pool, Document{"unit": p + fmt.Sprintf("%02x", 0x60+j), "quantity": "1", "name": "Long " + long[:300] + suffix + long[300:]}); err != nil {
 			t.Fatal("long name", err)
 		}
 	}
@@ -129,6 +127,16 @@ func deskEdgeFixture(t *testing.T, db *DB) string {
 	return p
 }
 
+// deskLongText is incompressible text longer than any btree entry.
+func deskLongText() string {
+	random := rand.New(rand.NewSource(267))
+	long := make([]byte, 8000)
+	for i := range long {
+		long[i] = "0123456789abcdef"[random.Intn(16)]
+	}
+	return string(long)
+}
+
 // deskPages concatenates the desk's keyset pages and checks each page's shape.
 func deskPages(t *testing.T, db *DB, policy string, o BrowseOptions) []Document {
 	t.Helper()
@@ -169,6 +177,7 @@ func TestBrowseDeskKeysetPagesEqualTheWholeOrderedDesk(t *testing.T) {
 		{Venue: "jpg-v2"},
 		{Traits: []Document{{"trait": "Rank", "value": "Rare"}}},
 		{Query: "alpha", Traits: []Document{{"trait": "Rank", "value": "Epic"}}},
+		{Query: deskLongText()[5000:5020]}, // past the 256 characters the order uses
 	}
 	for _, sort := range []string{"price", "name"} {
 		for _, dir := range []string{"asc", "desc"} {
@@ -354,6 +363,25 @@ func TestBrowseDeskPagesAHugeCollectionByIndex(t *testing.T) {
 			t.Fatalf("%s plan does not page by the index:\n%s", name, text)
 		}
 	}
+	// Whatever plan PostgreSQL picks, a page must stay O(page) in the unlisted
+	// stream: a generic plan built for an average policy once hash-joined or
+	// join-filtered a huge collection's assets against its listings (12 s with a
+	// trait filter). The desk asks for custom plans, but the shape must hold either way.
+	shapes := map[string]BrowseOptions{
+		"first":     {View: "assets", Sort: "price", Direction: "asc", Limit: 48, Traits: []Document{}},
+		"unlisted":  {View: "assets", Sort: "price", Direction: "asc", Limit: 48, Traits: []Document{}, Cursor: unlistedCursor},
+		"name desc": {View: "assets", Sort: "name", Direction: "desc", Limit: 48, Traits: []Document{}},
+		"trait":     {View: "assets", Sort: "price", Direction: "asc", Limit: 48, Traits: []Document{{"trait": "Rank", "value": "Rare"}}},
+		"search":    {View: "assets", Sort: "price", Direction: "asc", Limit: 48, Query: "scale #1999", Traits: []Document{}},
+		"venue":     {View: "assets", Sort: "price", Direction: "asc", Limit: 48, Venue: "jpg-v2", Traits: []Document{}},
+	}
+	for name, shape := range shapes {
+		for _, mode := range []string{"force_custom_plan", "force_generic_plan"} {
+			if filtered := deskJoinFiltered(t, db, p, shape, mode); filtered > 100000 {
+				t.Errorf("%s (%s) join-filtered %.0f rows", name, mode, filtered)
+			}
+		}
+	}
 	if testing.Verbose() || deskTimed() {
 		for _, c := range []struct {
 			name string
@@ -401,6 +429,77 @@ func explainDesk(t *testing.T, db *DB, policy string, o BrowseOptions) string {
 		plan = append(plan, line)
 	}
 	return strings.Join(plan, "\n")
+}
+
+// deskJoinFiltered runs a page's exact statement prepared under plan_cache_mode
+// and totals the rows its join filters discard, over all loops.
+func deskJoinFiltered(t *testing.T, db *DB, policy string, o BrowseOptions, mode string) float64 {
+	t.Helper()
+	ctx := context.Background()
+	cursor, err := decodeDeskCursor(policy, o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sql, args := deskAssetsQuery(policy, o, cursor)
+	conn, err := db.Pool.Acquire(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Release()
+	literals := make([]string, len(args))
+	for i, a := range args {
+		switch v := a.(type) {
+		case string:
+			literals[i] = "'" + strings.ReplaceAll(v, "'", "''") + "'"
+		case bool:
+			literals[i] = fmt.Sprint(v)
+		default:
+			t.Fatalf("argument %T", a)
+		}
+	}
+	defer conn.Exec(ctx, "DEALLOCATE desk_plan; RESET plan_cache_mode")
+	if _, err = conn.Exec(ctx, "SET plan_cache_mode="+mode+"; PREPARE desk_plan AS "+sql); err != nil {
+		t.Fatal(err)
+	}
+	var raw []byte
+	if err = conn.QueryRow(ctx, "EXPLAIN (ANALYZE, TIMING OFF, FORMAT JSON) EXECUTE desk_plan("+strings.Join(literals, ",")+")", pgx.QueryExecModeSimpleProtocol).Scan(&raw); err != nil {
+		t.Fatal(err)
+	}
+	var plans []struct{ Plan map[string]any }
+	if err = json.Unmarshal(raw, &plans); err != nil || len(plans) != 1 {
+		t.Fatal("unreadable plan", err)
+	}
+	total := 0.0
+	var walk func(map[string]any)
+	walk = func(node map[string]any) {
+		removed, _ := node["Rows Removed by Join Filter"].(float64)
+		loops, _ := node["Actual Loops"].(float64)
+		total += removed * loops
+		children, _ := node["Plans"].([]any)
+		for _, child := range children {
+			if plan, ok := child.(map[string]any); ok {
+				walk(plan)
+			}
+		}
+	}
+	walk(plans[0].Plan)
+	return total
+}
+
+func TestDeskCursorRoundTripsExtremeKeys(t *testing.T) {
+	o := BrowseOptions{Sort: "name", Direction: "desc", Query: "q", Traits: []Document{}}
+	p := strings.Repeat("a", 56)
+	for _, c := range []deskCursor{
+		{Name: strings.Repeat("<", 256), Asset: strings.Repeat("ff", 64), ID: strings.Repeat("x", 600), Price: "123456789012345678901234567890123456789.5"},
+		{Name: strings.Repeat("ä", 256), Asset: "", ID: "asset:" + p, Price: "NaN", Listed: true},
+		{Name: "", Asset: "00", ID: "i", Price: "-Infinity"},
+	} {
+		c.Version, c.Sort, c.Dir, c.Scope = 1, o.Sort, o.Direction, deskScope(p, o)
+		o.Cursor = encodeDeskCursor(c)
+		if got, err := decodeDeskCursor(p, o); err != nil || *got != c {
+			t.Fatalf("cursor for %q does not round-trip: %v", c.Price, err)
+		}
+	}
 }
 
 func deskTimed() bool { return os.Getenv("AGGRO_DESK_SCALE") == "1" }

@@ -24,11 +24,11 @@ as discovery lists. See [activity and feed contracts](activity-api.md).
 
 `GET /collections/{chain}/{policy}/desk` lists a collection's NFTs in keyset
 pages (#267). An asset page carries `nextAssetCursor` exactly when
-`hasMoreAssets` is true. Pass it back as `cursor`, with the same `sort`, `dir`,
-`q`, `venue` and `traits`, for the next page. A malformed cursor, one from
-another policy, sort, direction or filter set, and one combined with `offset` or
-`view=offers` are rejected with 400. A cursor holds a position only and grants
-no access.
+`hasMoreAssets` is true. Pass it back as `cursor`, with `view=assets` and the
+same `sort`, `dir`, `q`, `venue` and `traits`, for the next page. A malformed
+cursor, one from another policy, sort, direction or filter set, one without
+`view=assets` and one combined with `offset` are rejected with 400. A cursor
+holds a position only and grants no access.
 
 - **Price sort** lists listed rows first, by price in `dir`, then by display
   name, asset name and listing id. Rows that are not listed follow: unlisted NFTs
@@ -43,7 +43,9 @@ as the page needs, so a deep page costs what the first does. Pages are not a
 snapshot: an NFT listed or delisted between two pages can appear twice (as the
 unlisted NFT and as the listing) or be skipped.
 
-Search and trait filters are checked while the index is read in order, so a
+Every page is planned for its own collection (no cached generic plan), and an
+unlisted NFT is checked against listings by its unit. Search (on the whole
+name) and trait filters are checked while the index is read in order, so a
 filter that matches few NFTs of a huge collection reads more of it before a page
 fills. Traits have no index of their own. `offset` (at most 10,000) remains for
 offers and for storefront builds from before cursors. An offset page reads

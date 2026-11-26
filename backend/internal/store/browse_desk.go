@@ -14,6 +14,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/jackc/pgx/v5"
 )
 
 // The desk lists a collection's NFTs in keyset pages (#267). Rows come from two
@@ -58,10 +60,10 @@ type deskCursor struct {
 	ID      string `json:"i"`
 }
 
-var (
-	deskCursorAsset = regexp.MustCompile(`^([0-9a-f]{2}){0,64}$`)
-	deskCursorPrice = regexp.MustCompile(`^(-?[0-9]{1,80}(\.[0-9]{1,80})?|NaN|-?Infinity)$`)
-)
+// deskCursorPrice is numeric text as PostgreSQL prints it. Only the raw size
+// bounds the key fields: each is a bound parameter, and a check stricter than
+// the data would turn a real row's cursor into a permanent 400.
+var deskCursorPrice = regexp.MustCompile(`^(-?[0-9]+(\.[0-9]+)?|NaN|-?Infinity)$`)
 
 // deskScope digests the filters a cursor belongs to; traits are order-free.
 func deskScope(policy string, o BrowseOptions) string {
@@ -98,8 +100,7 @@ func decodeDeskCursor(policy string, o BrowseOptions) (*deskCursor, error) {
 	d := json.NewDecoder(bytes.NewReader(raw))
 	d.DisallowUnknownFields()
 	if d.Decode(&c) != nil || d.Decode(new(any)) != io.EOF || c.Version != 1 || c.Sort != o.Sort || c.Dir != o.Direction || c.Scope != deskScope(policy, o) ||
-		!deskCursorPrice.MatchString(c.Price) || !deskCursorAsset.MatchString(c.Asset) || c.ID == "" || len(c.ID) > 2048 || len(c.Name) > 4096 ||
-		strings.ContainsRune(c.ID+c.Name, 0) {
+		!deskCursorPrice.MatchString(c.Price) || c.ID == "" || strings.ContainsRune(c.ID+c.Name+c.Asset, 0) {
 		return nil, ErrDeskCursor
 	}
 	canonical, _ := json.Marshal(c)
@@ -177,6 +178,11 @@ const deskUnlistedBody = `jsonb_build_object('id','asset:'||a.unit,'venue','aggr
     'priceLovelace','0','seller','','collectionPolicyId',a.policy_id)
     || jsonb_strip_nulls(jsonb_build_object('files',a.body->'files','description',a.body->'description','traits',a.body->'traits')) || CASE WHEN a.body ? 'metadata' THEN jsonb_build_object('metadata',a.body->'metadata') ELSE '{}'::jsonb END`
 
+// deskExecMode plans every page for its own policy. pgx otherwise caches the
+// statement and PostgreSQL then keeps a generic plan made for an average policy
+// (a few listings, a few hundred NFTs), which can read a whole huge collection.
+const deskExecMode = pgx.QueryExecModeExec
+
 // browseDeskAssets returns one page of the desk's NFTs and, when more follow,
 // the cursor of the next page.
 func (db *DB) browseDeskAssets(ctx context.Context, policy string, o BrowseOptions) ([]Document, string, error) {
@@ -185,7 +191,7 @@ func (db *DB) browseDeskAssets(ctx context.Context, policy string, o BrowseOptio
 		return nil, "", err
 	}
 	sql, args := deskAssetsQuery(policy, o, cursor)
-	rows, err := db.Pool.Query(ctx, sql, args...)
+	rows, err := db.Pool.Query(ctx, sql, append([]any{deskExecMode}, args...)...)
 	if err != nil {
 		return nil, "", err
 	}
@@ -222,7 +228,7 @@ func deskAssetsQuery(policy string, o BrowseOptions, cursor *deskCursor) (string
 	}
 	page := o.Limit + 1
 	stream := strconv.Itoa(offset + page)
-	args := []any{policy, o.Query, o.Venue, JSON(o.Traits)}
+	args := []any{policy, o.Query, o.Venue, string(JSON(o.Traits))}
 	arg := func(v any) string {
 		args = append(args, v)
 		return "$" + strconv.Itoa(len(args))
@@ -271,7 +277,8 @@ func deskAssetsQuery(policy string, o BrowseOptions, cursor *deskCursor) (string
 	}
 	uFilter := ""
 	if q := o.Query; q != "" && !strings.Contains("aggro", q) {
-		uFilter += " AND (strpos(" + deskUnlistedName + ",$2)>0 OR strpos(lower(a.asset_name),$2)>0 OR strpos(a.unit,$2)>0)"
+		// The whole name, as the listed stream searches it; only the order is cut.
+		uFilter += " AND (strpos(lower(COALESCE(NULLIF(a.name,''),a.asset_name)),$2)>0 OR strpos(lower(a.asset_name),$2)>0 OR strpos(a.unit,$2)>0)"
 	}
 	if len(o.Traits) > 0 {
 		uFilter += " AND COALESCE(a.body->'traits','[]'::jsonb) @> $4::jsonb"
@@ -279,7 +286,9 @@ func deskAssetsQuery(policy string, o BrowseOptions, cursor *deskCursor) (string
 	unlisted := `SELECT NULL::jsonb AS body,false AS listed,0::numeric AS price,lname,aname,'asset:'||unit AS id,unit FROM (
  SELECT ` + deskUnlistedName + ` AS lname,a.asset_name AS aname,a.unit FROM assets a
  WHERE a.policy_id=$1 AND a.chain='cardano' AND a.quantity='1' AND ` + deskNFT + uAfter + uFilter + `
- AND NOT EXISTS(SELECT 1 FROM market_listing_assets l WHERE l.chain='cardano' AND l.unit=a.unit AND l.collection_policy_id=$1)
+ AND NOT EXISTS(SELECT 1 FROM listings l WHERE l.chain='cardano' AND l.unit=a.unit AND NOT(l.body ? 'marketOrder') AND l.collection_policy_id=left(a.unit,56))
+ AND NOT EXISTS(SELECT 1 FROM market_order_members m JOIN listings l ON l.chain=m.chain AND l.id=m.document_id
+  WHERE m.chain='cardano' AND m.unit=a.unit AND m.document_kind='listings' AND m.role='offered' AND l.body ? 'marketOrder')
  ORDER BY ` + uOrder + ` LIMIT ` + stream + `) u`
 	if uSkip {
 		unlisted = `SELECT NULL::jsonb,false,0::numeric,'','','',NULL::text WHERE false`

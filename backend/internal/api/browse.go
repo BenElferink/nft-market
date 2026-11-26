@@ -67,7 +67,7 @@ func browseOptions(q url.Values, collections bool) (store.BrowseOptions, error) 
 		}
 		if q.Has("cursor") {
 			o.Cursor = q.Get("cursor")
-			if o.Cursor == "" || q.Has("offset") || o.View == "offers" {
+			if o.Cursor == "" || q.Has("offset") || o.View != "assets" {
 				return o, invalid("Invalid desk cursor.")
 			}
 		}
