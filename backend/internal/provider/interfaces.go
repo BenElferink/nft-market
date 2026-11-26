@@ -2,6 +2,8 @@ package provider
 
 import (
 	"context"
+	"time"
+
 	"github.com/benelferink/nft-market/backend/internal/cardano"
 	"github.com/benelferink/nft-market/backend/internal/evidence"
 )
@@ -134,3 +136,7 @@ type ChainStream interface {
 	Acknowledge(context.Context, Checkpoint) error
 	Close() error
 }
+
+// SessionWaiter is an optional ChainStream capability reporting how long the
+// open waited for the shared provider session slot.
+type SessionWaiter interface{ SessionWait() time.Duration }

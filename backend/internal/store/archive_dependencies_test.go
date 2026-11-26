@@ -16,7 +16,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
-// The statement before NFT-460, verbatim: the semantics the bounded form keeps.
+// The statement before #272, verbatim: the semantics the bounded form keeps.
 const unboundedCaptureDependenciesSQL = `WITH related AS(SELECT r.id,r.kind FROM evidence_archive_records r WHERE r.network=$2 AND r.id<>$1 AND (r.context->>'transactionId'=$3 OR (r.kind='datum' AND EXISTS(SELECT FROM evidence_archive_observations o WHERE o.record_id=r.id AND o.context->>'transactionId'=$3)))) INSERT INTO evidence_archive_dependencies(parent_id,child_id) SELECT id,$1 FROM related WHERE kind<>'datum' UNION SELECT $1,id FROM related WHERE $4<>'datum' ON CONFLICT DO NOTHING`
 
 func dependencyEdges(t *testing.T, q Querier) []string {

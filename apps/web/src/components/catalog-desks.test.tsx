@@ -1,12 +1,16 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { AssetExplorer, CollectionExplorer, ListingExplorer } from "./catalog-desks";
+import { AssetExplorer, CollectionExplorer } from "./catalog-desks";
 import { CartProvider } from "@/lib/cart";
 import { ToastProvider } from "@/components/toast";
 import { MockWalletSession } from "@/components/wallet-session";
 import type { CollectionRecord, Listing } from "@aggro/types";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  window.history.replaceState(null, "", "/");
+});
 
 function collection(overrides: Partial<CollectionRecord>): CollectionRecord {
   return {
@@ -26,7 +30,7 @@ function collection(overrides: Partial<CollectionRecord>): CollectionRecord {
 }
 
 describe("CollectionExplorer", () => {
-  it("sorts by volume first and can filter locked policies", () => {
+  it("sorts by volume first and can filter locked policies", async () => {
     render(
       <CollectionExplorer
         collections={[
@@ -58,28 +62,31 @@ describe("CollectionExplorer", () => {
     expect(screen.getByTestId("chain-filter-all")).toHaveAttribute("aria-checked", "true");
     expect(screen.getByTestId("chain-filter-midnight")).toBeDisabled();
     fireEvent.click(screen.getByRole("button", { name: "Done" }));
-    const titles = within(screen.getByTestId("virtual-grid"))
+    expect(await screen.findByRole("heading", { name: "High vol" })).toBeInTheDocument();
+    const titles = within(screen.getByTestId("collection-feed"))
       .getAllByRole("heading", { level: 2 })
       .map((node) => node.textContent);
     expect(titles[0]).toBe("High vol");
     fireEvent.click(screen.getByTestId("collection-filters-open"));
     fireEvent.click(screen.getByRole("radio", { name: "Asc" }));
     fireEvent.click(screen.getByRole("button", { name: "Done" }));
-    expect(
-      within(screen.getByTestId("virtual-grid"))
+    await waitFor(() => expect(
+      within(screen.getByTestId("collection-feed"))
         .getAllByRole("heading", { level: 2 })
         .map((node) => node.textContent)[0],
-    ).toBe("Low vol");
+    ).toBe("Low vol"));
+    expect(window.location.search).toBe("?dir=asc");
     fireEvent.click(screen.getByTestId("collection-filters-open"));
     fireEvent.click(screen.getByRole("radio", { name: "Desc" }));
     fireEvent.click(screen.getByTestId("collection-policy-filter"));
     fireEvent.click(screen.getByRole("option", { name: "Open" }));
     fireEvent.click(screen.getByRole("button", { name: "Done" }));
-    expect(screen.getByRole("heading", { name: "Low vol" })).toBeInTheDocument();
-    expect(screen.queryByRole("heading", { name: "High vol" })).not.toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Low vol" })).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole("heading", { name: "High vol" })).not.toBeInTheDocument());
+    expect(window.location.search).toBe("?policy=open");
   });
 
-  it("shows a quiet empty copy when the query misses", () => {
+  it("shows a quiet empty copy when the query misses", async () => {
     render(
       <CollectionExplorer
         collections={[
@@ -92,10 +99,11 @@ describe("CollectionExplorer", () => {
       />,
     );
     fireEvent.change(screen.getByPlaceholderText("Search collections"), { target: { value: "zzzz" } });
-    expect(screen.getByText("No collections match.")).toHaveClass("text-muted");
+    expect(await screen.findByText("No collections match.")).toHaveClass("text-muted");
+    await waitFor(() => expect(window.location.search).toBe("?q=zzzz"));
   });
 
-  it("keeps All selected by default and hides reserved-chain collections on Cardano", () => {
+  it("keeps All selected by default and hides reserved-chain collections on Cardano", async () => {
     render(
       <CollectionExplorer
         collections={[
@@ -109,20 +117,21 @@ describe("CollectionExplorer", () => {
         ]}
       />,
     );
-    expect(screen.getByRole("heading", { name: "Ada Drop" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Ada Drop" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Ordinals" })).toBeInTheDocument();
     expect(screen.getAllByTestId("chain-badge")).toHaveLength(2);
     fireEvent.click(screen.getByTestId("collection-filters-open"));
     fireEvent.click(screen.getByTestId("chain-filter-cardano"));
     fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    await waitFor(() => expect(screen.queryByRole("heading", { name: "Ordinals" })).not.toBeInTheDocument());
     expect(screen.getByRole("heading", { name: "Ada Drop" })).toBeInTheDocument();
-    expect(screen.queryByRole("heading", { name: "Ordinals" })).not.toBeInTheDocument();
+    expect(window.location.search).toBe("?chain=cardano");
     expect(screen.queryByTestId("chain-badge")).not.toBeInTheDocument();
     fireEvent.click(screen.getByTestId("collection-filters-open"));
     expect(screen.getByTestId("chain-filter-midnight")).toBeDisabled();
   });
 
-  it("defaults a connected wallet to its chain and hides other desks", () => {
+  it("defaults a connected wallet to its chain and hides other desks", async () => {
     render(
       <MockWalletSession address="addr_test1" chain="cardano">
         <CollectionExplorer
@@ -141,12 +150,92 @@ describe("CollectionExplorer", () => {
     fireEvent.click(screen.getByTestId("collection-filters-open"));
     expect(screen.getByTestId("chain-filter-cardano")).toHaveAttribute("aria-checked", "true");
     fireEvent.click(screen.getByRole("button", { name: "Done" }));
-    expect(screen.getByRole("heading", { name: "Ada Drop" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Ada Drop" })).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Ordinals" })).not.toBeInTheDocument();
     expect(screen.queryByTestId("chain-badge")).not.toBeInTheDocument();
   });
 
-  it("virtualizes large catalogs instead of mounting every card", () => {
+  it("records an explicit All only when a connected wallet would otherwise pick its chain", async () => {
+    render(
+      <MockWalletSession address="addr_test1" chain="cardano">
+        <CollectionExplorer
+          collections={[
+            collection({ policyId: "ada", title: "Ada Drop", volumeLovelace: "9" }),
+            collection({ policyId: "btc", title: "Ordinals", chain: "midnight", volumeLovelace: "8" }),
+          ]}
+        />
+      </MockWalletSession>,
+    );
+    expect(await screen.findByRole("heading", { name: "Ada Drop" })).toBeInTheDocument();
+    expect(window.location.search).toBe("");
+    fireEvent.click(screen.getByTestId("collection-filters-open"));
+    fireEvent.click(screen.getByTestId("chain-filter-all"));
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    expect(await screen.findByRole("heading", { name: "Ordinals" })).toBeInTheDocument();
+    expect(window.location.search).toBe("?chain=all");
+  });
+
+  describe("paged by the API", () => {
+    const rows = (from: number, count: number) => Array.from({ length: count }, (_, i) => collection({ policyId: `p${from + i}`, title: `Paged ${from + i}`, volumeLovelace: String(1000 - from - i) }));
+    const json = (value: unknown) => new Response(JSON.stringify(value), { headers: { "content-type": "application/json" } });
+    const calls = () => vi.mocked(fetch).mock.calls.map(([url]) => new URL(String(url))).filter(url => url.pathname === "/collections");
+
+    it("uses the server's first page, then continues by offset", async () => {
+      vi.stubGlobal("fetch", vi.fn(async () => json(rows(4, 2))));
+      render(<CollectionExplorer collections={rows(0, 4)} hasMore />);
+      expect(await screen.findByRole("heading", { name: "Paged 0" })).toBeInTheDocument();
+      await waitFor(() => expect(screen.getByTestId("collection-feed")).toHaveAttribute("data-total", "6"));
+      const [only] = calls();
+      expect(calls()).toHaveLength(1);
+      expect(only.searchParams.get("offset")).toBe("4");
+      expect(only.searchParams.get("limit")).toBe("49");
+    });
+
+    it("reads a filtered list from the API, and nothing for a chain it does not serve", async () => {
+      vi.stubGlobal("fetch", vi.fn(async () => json(rows(0, 2))));
+      window.history.replaceState(null, "", "/collections?q=pag");
+      const { unmount } = render(<CollectionExplorer collections={rows(0, 4)} hasMore />);
+      await waitFor(() => expect(screen.getByTestId("collection-feed")).toHaveAttribute("data-total", "2"));
+      expect(calls()[0].searchParams.get("q")).toBe("pag");
+      expect(calls()[0].searchParams.get("offset")).toBe("0");
+      unmount();
+      vi.mocked(fetch).mockClear();
+      window.history.replaceState(null, "", "/collections?chain=midnight");
+      render(<CollectionExplorer collections={rows(0, 4)} hasMore />);
+      expect(await screen.findByText("No collections match.")).toBeInTheDocument();
+      expect(calls()).toHaveLength(0);
+    });
+
+    it("keeps its rows when a later page fails and retries it", async () => {
+      vi.stubGlobal("fetch", vi.fn().mockRejectedValueOnce(new Error("down")).mockImplementation(async () => json(rows(4, 2))));
+      render(<CollectionExplorer collections={rows(0, 4)} hasMore />);
+      expect(await screen.findByRole("alert")).toHaveTextContent("More results could not be loaded.");
+      expect(screen.getByTestId("collection-feed")).toHaveAttribute("data-total", "4");
+      fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+      await waitFor(() => expect(screen.getByTestId("collection-feed")).toHaveAttribute("data-total", "6"));
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    });
+  });
+
+  it("reads its filters from the address", async () => {
+    window.history.replaceState(null, "", "/collections?q=ord&sort=title&dir=asc&chain=all");
+    render(
+      <CollectionExplorer
+        collections={[
+          collection({ policyId: "ada", title: "Ada Drop", volumeLovelace: "9" }),
+          collection({ policyId: "btc", title: "Ordinals", chain: "midnight", volumeLovelace: "8" }),
+        ]}
+      />,
+    );
+    expect(screen.getByPlaceholderText("Search collections")).toHaveValue("ord");
+    expect(await screen.findByRole("heading", { name: "Ordinals" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Ada Drop" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("collection-filters-open"));
+    expect(screen.getByTestId("collection-sort")).toHaveAttribute("data-value", "title");
+    expect(screen.getByTestId("collection-sort-dir")).toHaveAttribute("data-dir", "asc");
+  });
+
+  it("virtualizes large catalogs instead of mounting every card", async () => {
     const collections = Array.from({ length: 80 }, (_, i) =>
       collection({
         policyId: `${i}`.padStart(4, "0"),
@@ -155,12 +244,12 @@ describe("CollectionExplorer", () => {
       }),
     );
     render(<CollectionExplorer collections={collections} />);
-    const grid = screen.getByTestId("virtual-grid");
+    const grid = screen.getByTestId("collection-feed");
+    await waitFor(() => expect(Number(grid.getAttribute("data-total"))).toBe(80));
     const mounted = Number(grid.getAttribute("data-mounted"));
-    expect(Number(grid.getAttribute("data-total"))).toBe(80);
     expect(mounted).toBeGreaterThan(0);
     expect(mounted).toBeLessThan(80);
-    expect(within(screen.getByTestId("virtual-grid")).getAllByRole("heading", { level: 2 })).toHaveLength(
+    expect(within(grid).getAllByRole("heading", { level: 2 })).toHaveLength(
       mounted,
     );
   });
@@ -178,58 +267,6 @@ function listing(overrides: Partial<Listing> & Pick<Listing, "id" | "name" | "pr
   };
 }
 
-describe("ListingExplorer", () => {
-  it("shows chain badges on All and hides them when a chain is selected", () => {
-    render(
-      <ToastProvider>
-        <CartProvider>
-          <ListingExplorer
-            listings={[
-              listing({ id: "1", name: "Alpha", priceLovelace: "40000000" }),
-              listing({ id: "2", name: "Ordinal", priceLovelace: "100000000", chain: "midnight" }),
-            ]}
-          />
-        </CartProvider>
-      </ToastProvider>,
-    );
-    expect(screen.getByText("Alpha")).toBeInTheDocument();
-    expect(screen.getByText("Ordinal")).toBeInTheDocument();
-    expect(screen.getAllByTestId("venue-badge")).toHaveLength(2);
-    expect(screen.getAllByTestId("venue-badge").every((node) => node.hasAttribute("data-chain"))).toBe(
-      true,
-    );
-    fireEvent.click(screen.getByTestId("listing-filters-open"));
-    fireEvent.click(screen.getByTestId("chain-filter-cardano"));
-    fireEvent.click(screen.getByRole("button", { name: "Done" }));
-    expect(screen.getByText("Alpha")).toBeInTheDocument();
-    expect(screen.queryByText("Ordinal")).not.toBeInTheDocument();
-    expect(screen.getByTestId("venue-badge")).toHaveAttribute("data-chain", "cardano");
-    expect(screen.queryByTestId("chain-badge")).not.toBeInTheDocument();
-  });
-
-  it("shows live listings regardless of listedAt age", () => {
-    render(
-      <ToastProvider>
-        <CartProvider>
-          <ListingExplorer
-            listings={[
-              listing({
-                id: "1",
-                name: "Stale ask",
-                priceLovelace: "40000000",
-                listedAt: "2025-01-01T00:00:00.000Z",
-              }),
-            ]}
-            tools={false}
-            title="Live listings"
-          />
-        </CartProvider>
-      </ToastProvider>,
-    );
-    expect(screen.getByText("Stale ask")).toBeInTheDocument();
-  });
-});
-
 describe("AssetExplorer", () => {
   it.each(["__proto__", "constructor", "toString"])("filters and clears metadata attribute %s", async (trait) => {
     render(
@@ -243,14 +280,14 @@ describe("AssetExplorer", () => {
     expect(filter).toHaveAttribute("data-value", "");
     fireEvent.click(filter);
     fireEvent.click(screen.getByRole("option", { name: "Captain" }));
-    expect(screen.getByText("Selected asset")).toBeInTheDocument();
-    expect(screen.queryByText("Other asset")).not.toBeInTheDocument();
+    expect(await screen.findByText("Selected asset")).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByText("Other asset")).not.toBeInTheDocument());
     fireEvent.click(screen.getByRole("button", { name: "Done" }));
     await waitFor(() => expect(screen.queryByTestId("asset-filters-drawer")).not.toBeInTheDocument());
     fireEvent.click(screen.getByTestId("asset-filters-open"));
     fireEvent.click(screen.getByTestId(`asset-trait-${trait}`));
     fireEvent.click(screen.getByRole("option", { name: "All" }));
-    expect(screen.getByText("Other asset")).toBeInTheDocument();
+    expect(await screen.findByText("Other asset")).toBeInTheDocument();
     expect(screen.getByTestId(`asset-trait-${trait}`)).toHaveAttribute("data-value", "");
   });
 
@@ -277,6 +314,7 @@ describe("AssetExplorer", () => {
         </CartProvider>
       </ToastProvider>,
     );
+    await screen.findAllByTestId("listing-card");
     fireEvent.click(screen.getByTestId("asset-filters-open"));
     expect(screen.getByTestId("asset-filters-drawer")).toBeInTheDocument();
     expect(screen.getByTestId("asset-sort")).toHaveAttribute("data-value", "price");
@@ -296,12 +334,12 @@ describe("AssetExplorer", () => {
     fireEvent.click(screen.getByRole("button", { name: "Done" }));
     await waitFor(() => expect(screen.queryByTestId("asset-filters-drawer")).not.toBeInTheDocument());
     expect(screen.queryByTestId("asset-trait-Class")).not.toBeInTheDocument();
-    expect(screen.getByText("Bravo")).toBeInTheDocument();
-    expect(screen.queryByText("Alpha")).not.toBeInTheDocument();
+    expect(await screen.findByText("Bravo")).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByText("Alpha")).not.toBeInTheDocument());
     expect(screen.getByTestId("asset-filters-open")).toHaveAttribute("aria-label", "Filters, 1 active");
   });
 
-  it("virtualizes large asset grids instead of mounting every card", () => {
+  it("virtualizes large asset grids instead of mounting every card", async () => {
     const listings = Array.from({ length: 80 }, (_, i) =>
       listing({
         id: `${i}`,
@@ -316,9 +354,9 @@ describe("AssetExplorer", () => {
         </CartProvider>
       </ToastProvider>,
     );
-    const grid = screen.getByTestId("virtual-grid");
+    const grid = await screen.findByTestId("asset-feed");
+    await waitFor(() => expect(grid).toHaveAttribute("data-total", "80"));
     const mounted = Number(grid.getAttribute("data-mounted"));
-    expect(Number(grid.getAttribute("data-total"))).toBe(80);
     expect(mounted).toBeGreaterThan(0);
     expect(mounted).toBeLessThan(80);
     expect(screen.getAllByTestId("listing-card")).toHaveLength(mounted);
@@ -342,7 +380,7 @@ describe("AssetExplorer", () => {
       </ToastProvider>,
     );
     fireEvent.change(screen.getByPlaceholderText("Search assets"), { target: { value: "zzzz" } });
-    expect(screen.getByText("No assets match.")).toHaveClass("text-muted");
+    expect(await screen.findByText("No assets match.")).toHaveClass("text-muted");
     fireEvent.change(screen.getByPlaceholderText("Search assets"), { target: { value: "" } });
     fireEvent.click(screen.getByTestId("asset-filters-open"));
     await waitFor(() => expect(screen.getByTestId("asset-filters-drawer")).toBeInTheDocument());

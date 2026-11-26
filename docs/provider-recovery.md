@@ -144,8 +144,12 @@ true. Do not start a target lineage while an old writer/restart barrier remains
 unconfirmed. Install the [explicit forward upgrade](render-database-baseline.md#explicit-provider-recovery-forward-upgrade)
 before new-runtime rollout.
 
-Generic/UTxORPC and the Adder relay retain conservative release/confirmed-recovery
-semantics. The schema-owner physical-confirmation procedure remains privileged
+Generic sessions retain conservative release/confirmed-recovery semantics.
+UTxORPC and the Adder relay do too, except for the bounded
+[expiry reclaim](provider-admission.md#utxo-rpc-expiry-reclaim): with
+`utxorpc-expiry-reclaim-v1` installed, a take reclaims an owner 30 seconds past
+lease expiry, records an `automatic-expiry` receipt and is capped at 6 per hour
+and 24 per day per port. The schema-owner physical-confirmation procedure remains privileged
 and refuses an open automatic Ogmios episode. It is an exceptional separately
 authorized operation with exact physical observations, not the ordinary automatic
 job-retry path. Runtime API/indexer/authorizer/operator roles cannot execute

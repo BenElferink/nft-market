@@ -23,6 +23,11 @@ function yAt(value: number, yMax: number): number {
   return PAD.t + (1 - value / max) * (H - PAD.t - PAD.b);
 }
 
+const MAX_MARKERS = 60;
+/** Rough width of one axis character at 11px, and the gap kept between two labels. */
+const LABEL_CHAR = 6.6;
+const LABEL_GAP = 10;
+
 export function OfferDepthChart({
   offers,
   floorLovelace,
@@ -79,6 +84,14 @@ export function OfferDepthChart({
     return parts.join(" ");
   }, [plot]);
 
+  // The curve keeps every level; markers (and their tooltips) are capped so a long list stays light.
+  const markers = useMemo(() => {
+    const { points } = plot;
+    if (points.length <= MAX_MARKERS) return points;
+    const step = (points.length - 1) / (MAX_MARKERS - 1);
+    return Array.from({ length: MAX_MARKERS }, (_, index) => points[Math.round(index * step)]!);
+  }, [plot]);
+
   const ticks = useMemo(() => {
     const { yMax } = plot;
     return [0, yMax / 2, yMax].map((value) => ({
@@ -87,6 +100,26 @@ export function OfferDepthChart({
       label: value === 0 ? "0" : compactNumber(Math.round(value)),
     }));
   }, [plot]);
+
+  // The lowest and highest bid price under the curve. Both are kept only when they fit side by side;
+  // when the levels sit close together the highest (the best bid) stays and the lowest is left to its tooltip.
+  const axisLabels = useMemo(() => {
+    const { points, xMin, xMax, floorX } = plot;
+    const first = points[0];
+    const last = points.at(-1);
+    if (!first || !last) return [];
+    const place = (id: string, text: string, at: number, anchor: "start" | "middle" | "end") => {
+      const width = text.length * LABEL_CHAR;
+      const left = anchor === "start" ? at : anchor === "end" ? at - width : at - width / 2;
+      const start = Math.min(Math.max(left, 0), W - width);
+      return { id, text, anchor: "start" as const, x: start, start, end: start + width };
+    };
+    const lowest = place("low", money(first.level.priceLovelace), xAt(first.x, xMin, xMax), floorX != null ? "start" : points.length > 1 ? "start" : "middle");
+    if (points.length === 1) return [lowest];
+    const highest = place("high", money(last.level.priceLovelace), xAt(last.x, xMin, xMax), "end");
+    return lowest.end + LABEL_GAP <= highest.start ? [lowest, highest] : [highest];
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `money` only follows `chain`
+  }, [plot, chain]);
 
   return (
     <section data-testid="offer-depth-chart" className="glass flex min-h-[16rem] flex-col p-3 sm:p-4">
@@ -198,7 +231,7 @@ export function OfferDepthChart({
               </text>
             </g>
           ) : null}
-          {plot.points.map((point) => {
+          {markers.map((point) => {
             const atFloor = offerMeetsFloor(point.level.priceLovelace, floorLovelace);
             return (
               <circle
@@ -216,26 +249,11 @@ export function OfferDepthChart({
               </circle>
             );
           })}
-          <text
-            x={xAt(plot.points[0]!.x, plot.xMin, plot.xMax)}
-            y={H - 12}
-            textAnchor={plot.floorX != null ? "start" : "middle"}
-            className="fill-muted"
-            fontSize="11"
-          >
-            {money(plot.points[0]!.level.priceLovelace)}
-          </text>
-          {plot.points.length > 1 ? (
-            <text
-              x={xAt(plot.points.at(-1)!.x, plot.xMin, plot.xMax)}
-              y={H - 12}
-              textAnchor="end"
-              className="fill-muted"
-              fontSize="11"
-            >
-              {money(plot.points.at(-1)!.level.priceLovelace)}
+          {axisLabels.map(label => (
+            <text key={label.id} x={label.x} y={H - 12} textAnchor={label.anchor} className="fill-muted" fontSize="11" data-axis-label={label.id}>
+              {label.text}
             </text>
-          ) : null}
+          ))}
         </svg>
       )}
     </section>

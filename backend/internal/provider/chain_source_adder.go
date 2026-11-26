@@ -23,9 +23,64 @@ import (
 var ErrChainSourceUnavailable = errors.New("authoritative native source unavailable")
 var ErrChainSourceYield = errors.New("authoritative native source yielded provider capacity")
 var ErrChainSourceEvidence = errors.New("invalid authoritative native source evidence")
+
+// ErrChainSourceThrottled marks a bridge resource-exhausted answer. It is always
+// joined with the AdmissionError cooldown, so retry handling is unchanged.
+var ErrChainSourceThrottled = errors.New("authoritative native source throttled")
 var ErrChainCheckpointContradiction = errors.New("durable chain point no longer intersects; explicit recovery required")
 
 type AdderSource struct{ Client *Client }
+
+// Fixed, non-secret names of the steps of AdderSource.openStream.
+const (
+	OpenPhaseProof        = "proof"         // independent Ogmios checkpoint proof
+	OpenPhaseSpawn        = "spawn"         // bridge process start
+	OpenPhaseRequestRate  = "request_rate"  // utxorpc request-rate admission
+	OpenPhaseBridgeVerify = "bridge_verify" // bridge genesis verification
+	OpenPhaseSession      = "session"       // utxorpc shared session slot
+	OpenPhaseBridgeOpen   = "bridge_open"   // bridge stream open
+)
+
+// OpenPhaseError records which open step failed. It changes no error identity
+// (Unwrap) and exposes only a fixed phase name.
+type OpenPhaseError struct {
+	Phase string
+	Err   error
+	// SessionWait is how long the shared session slot was awaited; set only
+	// on the session phase.
+	SessionWait time.Duration
+}
+
+func (e OpenPhaseError) Error() string { return e.Err.Error() }
+func (e OpenPhaseError) Unwrap() error { return e.Err }
+
+// OpenPhase returns the failed open step, or "" when err carries none.
+func OpenPhase(err error) string {
+	var p OpenPhaseError
+	if errors.As(err, &p) {
+		return p.Phase
+	}
+	return ""
+}
+
+// OpenSessionWait returns the slot wait recorded on a failed open, or 0.
+func OpenSessionWait(err error) time.Duration {
+	var p OpenPhaseError
+	if errors.As(err, &p) {
+		return p.SessionWait
+	}
+	return 0
+}
+
+// adderProcessBudget bounds the bridge child from its spawn.
+const adderProcessBudget = 7 * time.Second
+
+func inPhase(phase string, err error) error {
+	if err == nil {
+		return nil
+	}
+	return OpenPhaseError{Phase: phase, Err: err}
+}
 
 func NewConfiguredChainSource(c *Client) (ChainSource, error) {
 	if c.Config.HistorySource != "adder" {
@@ -58,6 +113,7 @@ type adderStream struct {
 	client       *Client
 	initial      Checkpoint
 	lease        *AdmissionLease
+	sessionWait  time.Duration
 	cancel       context.CancelFunc
 	done         chan struct{}
 	encoder      *json.Encoder
@@ -161,59 +217,83 @@ func (a *AdderSource) openStream(ctx context.Context, cp Checkpoint, prove bool)
 	ctx = WithAdmissionClass(ctx, AdmissionIngestion)
 	if prove {
 		if err := c.VerifyChainCheckpoint(ctx, cp); err != nil {
-			return nil, err
+			return nil, inPhase(OpenPhaseProof, err)
 		}
 	}
-	processCtx, cancel := context.WithTimeout(ctx, 7*time.Second)
+	// The shared session slot comes first: the child's seven-second process
+	// budget (its own six-second stop and seven-second force-exit are timed from
+	// spawn) must not be spent waiting for the slot, the request rate or verify.
+	sessionStart := time.Now()
+	lease, err := c.AcquireProviderSession(ctx, "utxorpc")
+	sessionWait := time.Since(sessionStart)
+	if err != nil {
+		return nil, OpenPhaseError{Phase: OpenPhaseSession, Err: err, SessionWait: sessionWait}
+	}
+	base := ctx
+	deadline := time.Now().Add(adderProcessBudget)
+	if lease != nil {
+		base = lease.Context()
+		if d := lease.Deadline(); !d.IsZero() && d.Before(deadline) {
+			deadline = d
+		}
+	}
+	processCtx, cancel := context.WithDeadline(base, deadline)
 	cmd := exec.CommandContext(processCtx, c.Config.AdderBridgePath)
 	cmd.WaitDelay = time.Second
 	// Do not inherit application secrets. Credentials travel only in the private
 	// protocol pipe, never command-line arguments, environment or log output.
 	cmd.Env = []string{"LANG=C"}
+	// done closes when the child has ended; if it never started, abort closes it.
+	// The expiry hook is bound before Start and closes over it, so expiry can
+	// never release the SQL row while the child is still being killed.
+	done := make(chan struct{})
+	abort := func(err error) (ChainStream, error) {
+		cancel()
+		close(done)
+		_ = lease.Close()
+		return nil, err
+	}
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
-		cancel()
-		return nil, ErrChainSourceUnavailable
+		return abort(ErrChainSourceUnavailable)
 	}
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
-		cancel()
-		return nil, ErrChainSourceUnavailable
+		return abort(ErrChainSourceUnavailable)
 	}
 	cmd.Stderr = io.Discard
+	lease.OnExpireChecked(func() error { cancel(); <-done; return nil })
 	if err = cmd.Start(); err != nil {
-		cancel()
-		return nil, ErrChainSourceUnavailable
+		return abort(inPhase(OpenPhaseSpawn, ErrChainSourceUnavailable))
 	}
-	s := &adderStream{client: c, initial: cp, cancel: cancel, done: make(chan struct{}), encoder: json.NewEncoder(stdin), scanner: bufio.NewScanner(stdout), delivered: map[Point]int64{}}
+	s := &adderStream{client: c, initial: cp, lease: lease, sessionWait: sessionWait, cancel: cancel, done: done, encoder: json.NewEncoder(stdin), scanner: bufio.NewScanner(stdout), delivered: map[Point]int64{}}
 	s.deadline, _ = processCtx.Deadline()
 	s.scanner.Buffer(make([]byte, 4096), 12_000_000)
-	go func() { _ = cmd.Wait(); close(s.done) }()
+	go func() { _ = cmd.Wait(); close(done) }()
 	failed := true
 	defer func() {
 		if failed {
 			_ = s.Close()
 		}
 	}()
+	// A lease that expired mid-open is a lost lease, not a bridge outage.
+	lost := func(err error) error {
+		if lease != nil && ctx.Err() == nil && lease.Context().Err() != nil {
+			return ErrAdmissionLeaseLost
+		}
+		return err
+	}
 	release, err := c.AcquireAdmission(ctx, "utxorpc")
 	if err != nil {
-		return nil, err
+		return nil, inPhase(OpenPhaseRequestRate, err)
 	}
 	_, err = s.exchange(ctx, bridgeCommand{Op: "verify", URL: c.Config.UTxORPCURL, Key: c.Config.UTxORPCKey, KeyHeader: c.Config.UTxORPCKeyHeader, Magic: c.Config.Public.NetworkMagic})
 	release()
 	if err != nil {
-		return nil, err
-	}
-	s.lease, err = c.AcquireProviderSession(ctx, "utxorpc")
-	if err != nil {
-		return nil, err
-	}
-	s.lease.OnExpireChecked(func() error { s.closePhysical(); return nil })
-	if deadline := s.lease.Deadline(); !deadline.IsZero() && deadline.Before(s.deadline) {
-		s.deadline = deadline
+		return nil, inPhase(OpenPhaseBridgeVerify, lost(err))
 	}
 	if _, err = s.exchange(ctx, bridgeCommand{Op: "open", Point: cp.Point}); err != nil {
-		return nil, err
+		return nil, inPhase(OpenPhaseBridgeOpen, lost(err))
 	}
 	failed = false
 	return s, nil
@@ -251,7 +331,7 @@ func (s *adderStream) exchange(ctx context.Context, q bridgeCommand) (bridgeFram
 			if err := s.client.admissionCooldown(cooldownCtx, "utxorpc", 30*time.Second); err != nil {
 				return f, err
 			}
-			return f, AdmissionError{RetryAfter: 30 * time.Second}
+			return f, errors.Join(ErrChainSourceThrottled, AdmissionError{RetryAfter: 30 * time.Second})
 		}
 		if f.Error == "unavailable" {
 			return f, ErrChainSourceUnavailable
@@ -395,6 +475,9 @@ func decodeNativeFrameWithAncestor(f bridgeFrame, network string, lookup func(st
 	e.Block = &OriginalBlock{BlockType: wrapped.Type, Height: int64(b.BlockNumber()), Point: Point{Slot: int64(b.SlotNumber()), Hash: b.Hash().String()}, Ancestor: b.PrevHash().String(), Original: payload}
 	return e, nil
 }
+
+// SessionWait is how long the open waited for the shared session slot.
+func (s *adderStream) SessionWait() time.Duration { return s.sessionWait }
 
 func (s *adderStream) closePhysical() { s.physicalOnce.Do(func() { s.cancel(); <-s.done }) }
 

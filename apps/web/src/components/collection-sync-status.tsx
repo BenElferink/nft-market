@@ -110,7 +110,7 @@ export function CollectionSyncStatus({
       className="inline-flex min-w-0 max-w-full items-center gap-1 whitespace-nowrap"
     >
       <span
-        className={`min-w-0 truncate ${canResync ? "text-up" : "text-down"}`}
+        className={`min-w-0 truncate ${canResync ? "text-up" : "text-muted"}`}
         title={tooltip}
       >
         {status}

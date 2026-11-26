@@ -5,8 +5,10 @@ import { HomePageFeeds } from "./home-page-feeds";
 import { HomeMarket } from "./home-market";
 import { useHomeFeedFilters } from "./home-feed-filters";
 import type { RankedCollection } from "@/lib/catalog-types";
+import { TradingContext, TRADING_CHECKING_MESSAGE, TRADING_RELEASE_PENDING_MESSAGE } from "./trading-context";
+import { MarketHeartbeat } from "./market-heartbeat";
 
-afterEach(cleanup);
+afterEach(() => { cleanup(); window.history.replaceState(null, "", "/"); });
 const collection = (title: string, policyId: string): CollectionRecord => ({ title, policyId, chain: "cardano", description: "", logo: "", banner: "", socials: {}, ownerAddress: "addr", floorLovelace: "42000000" });
 const alpha = collection("Alpha", "aa"), beta = collection("Beta", "bb");
 const row = (value: CollectionRecord, volumeLovelace: string): RankedCollection => ({ collection: value, volumeLovelace, salesCount: 2 });
@@ -85,5 +87,66 @@ describe("redesigned HomeMarket with compact hero", () => {
     expect(within(link).getByRole("status", { name: "Alpha logo unavailable" })).toBeInTheDocument();
     expect(link).toHaveAttribute("href", "/collections/cardano/aa");
     expect(link).toHaveTextContent("Floor ₳42");
+  });
+});
+
+describe("HomeMarket before trading opens", () => {
+  const quiet = { volume24hLovelace: "0", offerTvlLovelace: "0", listingCount: 406, collectionCount: 35690 };
+  const render_ = (message: string | null, props: Partial<Parameters<typeof HomeMarket>[0]> = {}) => render(
+    <TradingContext.Provider value={message}><HomePageFeeds><HomeMarket windows={empty} salesWindows={empty} mintImages={{}} stats={quiet} {...props} /></HomePageFeeds></TradingContext.Provider>,
+  );
+
+  it("collapses the offline pill, zero totals and empty rankings into one Trading opens soon state", () => {
+    render_(TRADING_RELEASE_PENDING_MESSAGE);
+    const hero = screen.getByTestId("home-market-hero");
+    expect(hero).toHaveAttribute("data-state", "quiet");
+    expect(within(hero).getByTestId("trading-opens-soon")).toHaveTextContent("Trading opens soon");
+    expect(within(hero).getByTestId("trading-opens-soon")).toHaveAccessibleName(/contract release is being prepared/);
+    expect(screen.queryByTestId("live-badge")).not.toBeInTheDocument();
+    expect(screen.queryByText("Offline")).not.toBeInTheDocument();
+    expect(screen.queryByText("24h volume")).not.toBeInTheDocument();
+    expect(screen.queryByText("Offer TVL")).not.toBeInTheDocument();
+    expect(screen.queryByText("₳0")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("top-sold")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("collection-discovery")).not.toBeInTheDocument();
+    expect(screen.queryByText("No sales in this range.")).not.toBeInTheDocument();
+    expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+    const totals = within(hero).getByLabelText("Catalog totals");
+    expect(totals).toHaveTextContent("Listings406");
+    expect(totals).toHaveTextContent("Collections35.69k");
+  });
+
+  it("says Checking while readiness is unknown and Trading unavailable for other failures", () => {
+    const { unmount } = render_(TRADING_CHECKING_MESSAGE);
+    expect(screen.getByTestId("trading-opens-soon")).toHaveTextContent("Checking trading");
+    unmount();
+    render_("Trading is temporarily unavailable. The public API could not be reached.");
+    expect(screen.getByTestId("trading-opens-soon")).toHaveTextContent("Trading unavailable");
+  });
+
+  it("keeps the full hero and rankings once trading is available, even with no sales yet", () => {
+    render_(null);
+    expect(screen.getByTestId("home-market-hero")).not.toHaveAttribute("data-state");
+    expect(screen.getByLabelText("Global market totals")).toHaveTextContent("24h volume");
+    expect(screen.getByTestId("top-sold")).toBeInTheDocument();
+    expect(screen.getByTestId("collection-discovery")).toBeInTheDocument();
+  });
+
+  it("keeps the full hero while trading is off if there is sale data to show", () => {
+    render_(TRADING_RELEASE_PENDING_MESSAGE, { salesWindows: { ...empty, 1: [sale("Recent sale")] } });
+    expect(screen.getByTestId("home-market-hero")).not.toHaveAttribute("data-state");
+    expect(screen.getByRole("link", { name: /Recent sale/ })).toBeInTheDocument();
+    cleanup();
+    render_(TRADING_RELEASE_PENDING_MESSAGE, { stats: { ...quiet, volume24hLovelace: "130000000" } });
+    expect(screen.getByTestId("home-market-hero")).not.toHaveAttribute("data-state");
+  });
+
+  it("draws the heartbeat line only while live", () => {
+    const { unmount } = render(<TradingContext.Provider value={TRADING_RELEASE_PENDING_MESSAGE}><MarketHeartbeat /></TradingContext.Provider>);
+    expect(screen.getByTestId("live-badge")).toHaveTextContent("Offline");
+    expect(screen.getByTestId("live-badge").querySelector("svg")).toBeNull();
+    unmount();
+    render(<TradingContext.Provider value={null}><MarketHeartbeat /></TradingContext.Provider>);
+    expect(screen.getByTestId("live-badge").querySelector("svg")).not.toBeNull();
   });
 });

@@ -7,6 +7,16 @@ spaced columns on desktop and two columns on mobile. Global volume is explicitly
 they never become zero or the size of a bounded catalog page. Inner hero sections
 stay transparent so the shared glass surface supplies their background.
 
+While trading is unavailable and nothing has sold (no 24h volume, no offer TVL, every
+ranking window empty), the hero collapses into one "Trading opens soon" state: the
+heading, a single status badge (Checking while readiness is unknown, Trading unavailable
+for other failures), one line of guidance and only the catalog's Listings and Collections
+counts. The zero totals, the Offline pill and both empty top-ten sections are not
+rendered. The state is decided from the same readiness context and the same data as the
+full hero, so it returns to the full hero as soon as trading is available or any sale or
+volume exists. It is presentation only: it grants no trading capability and does not
+change `MARKET_IS_LIVE` or the [market activation boundary](market-activation.md).
+
 Below the hero, the top-ten unique sold assets ranked by highest sale price and
 top-ten collections by timeframe volume are followed directly by historical market
 activity. The sold-assets carousel uses manual
@@ -31,12 +41,38 @@ below 640px, three below 1024px and four above. It includes all eight event kind
 with explicit colored labels, historical amounts, previous/new prices where
 applicable, venue and timestamp. Collection offers use collection identity and
 navigation. These records have no purchase actions and do not establish that a
-past listing is available. Normal page scrolling automatically loads the next
-cursor page; an accessible Load more button remains available. Initial and
-append errors offer Retry, and append failures preserve loaded history. Filter
-changes cancel stale requests. See [activity API](activity-api.md) for pagination,
-suppression, structured fields and deployment order. The activity drawer keeps
-its existing presentation.
+past listing is available. The list is a window feed (`components/window-feed.tsx`):
+rows are virtualized against the page, so there is no nested scroll box and the
+footer and menu stay reachable. Cursor pages of 48 load as the page scrolls,
+with at most one request in flight and 400 ms between loads, and stop at a
+"Load more activity" checkpoint every five pages; at a checkpoint and at the end
+the footer sits directly below the list. At most 20 pages of items stay in
+memory (`lib/use-feed-pages.ts`); evicted pages keep their cursor and measured
+height and are refetched when scrolled back into view. Back/Forward restores the
+page position within a row from sessionStorage (`lib/scroll-restore.ts`); a new
+navigation starts at the top. The feed is `role="feed"` with `article` items, a
+"Skip past list" link, and Tab continues into rows that are not yet mounted.
+The chain and venue filters live in the URL (`?chain=`, `?venue=`) and are
+replaced in place. Initial and append errors offer Retry, and append failures
+preserve loaded history. Filter changes cancel stale requests. See
+[activity API](activity-api.md) for pagination, suppression, structured fields
+and deployment order. The activity drawer keeps
+its existing presentation; it reads the global feed from the browser when it first
+opens (a skeleton, then rows; Retry on failure) and reuses that read for 15 seconds,
+so the feed is never part of a page's HTML or awaited by the root layout. The server reads the first page for the address's
+filters, so the first rows are in the HTML for guests and crawlers
+(see Window feeds).
+
+The collection page's asset grid and offers list use the same window feed, in
+pages of 48 (`lib/use-desk-feed.ts`): the grid keeps its 2/3/4 columns, the offers
+list is one column beside a sticky depth chart on wide screens, and neither owns
+a scroll box. Filters and sort stay in the URL and a changed filter returns to
+the top of the list. The desk still pages by offset, so the feed carries the
+offset as its cursor until the keyset contract (#267) replaces it. The
+first page reuses the server's read while the filters are the defaults; a failed
+first or later page shows an error with Retry rather than an empty list. The
+depth chart plots at most 60 markers however many offers are loaded and keeps
+only the best bid's price label on its axis when the lowest and highest would overlap.
 
 Hero, ranking cards and activity cards share the common glass recipe:
 translucent white (60%) in light mode and charcoal violet (50%) in dark mode,
@@ -51,8 +87,9 @@ paint. Nested quotes, traits and fee breakdowns use transparent or
 `.surface-inset` content instead of layering another backdrop blur.
 
 The heartbeat reports authoritative trading availability, including checking
-and offline, using the same release checks as transaction review. It never
-indicates readiness from decoration or wallet connection alone. Shared readiness
+and offline, using the same release checks as transaction review. It draws its
+decorative ECG line only while live; checking and offline states are the dot and
+label alone. It never indicates readiness from decoration or wallet connection alone. Shared readiness
 context is isolated from home presentation so global availability checks do not
 depend on a home-only client chunk. Segment hit areas remain at least 44px with
 12px soft rectangular corners.
@@ -72,7 +109,13 @@ the shared 2/3/4-column pattern at the existing 640px and 1024px boundaries;
 virtualized rows keep measured heights when their actions wrap.
 Collection header statistics use two columns below 640px, three below 1024px,
 and six above. Dividers and their inset padding appear only between cells in
-the same row; every row starts flush with the header content.
+the same row; every row starts flush with the header content. The Sync cell (the
+indexer's catalog marker and the owner-signed re-sync) and the banner's Settings
+button are owner tools: `OwnerOnly` renders them only for a connected wallet that
+passes `isCollectionOwner` against the page's indexed owner, so a guest sees five
+cells and no Settings. This only hides the entry points. The settings drawer still
+re-reads live ownership, and the API still verifies the owner's signature on every
+save and re-sync. An incomplete catalog marker reads in the muted tone, never red.
 Collection cards narrower than 224px stack their statistic label/value pairs
 and omit the secondary logo so titles and prices remain readable in mobile grids.
 Purple branding is independent of the connected chain: chain colors are confined
@@ -159,6 +202,14 @@ unbounded collection of cards.
 The asset page keeps price and eligible market actions beside its identity and
 artwork on desktop, before traits. Offers and activity follow below.
 
+On-chain metadata is indexed as flattened paths (`TRAITS[0].ALIEN`,
+`LINKS[0].DISCORD`). `lib/trait-display.ts` turns them into rows for collectors:
+array indexes and parent segments are dropped, the leaf is split on snake, kebab
+and camel case and title-cased (shouted labels are lowercased first), rows whose
+value is empty, `None`, `null` or `undefined` are hidden, and rows that clean up to
+the same label and value collapse. A card's tooltip keeps the original key. The
+Policy row is the fallback only when no attribute remains.
+
 The owner display labels the indexed seller separately until a live lookup
 succeeds. Live reads have a ten-second browser deadline, cancel on navigation,
 and show an explicit unavailable state with a manual Retry action; no automatic
@@ -169,6 +220,51 @@ the transaction flow's authoritative ownership checks.
 Amount fields start with neutral guidance; editing or leaving an invalid field
 reveals a linked validation message. Eligibility and amount parsing still
 determine whether review is enabled.
+
+## Window feeds
+
+Every page-level list (homepage activity, a collection's assets and offers,
+all collections, a wallet's holdings, favorites) is a window feed. The page is
+the only scroller: the wheel, End key, find-in-page and the footer behave as on
+any other page.
+
+- **Pattern.** `components/window-feed.tsx` virtualizes rows against the window
+  (`useWindowVirtualizer`) over a page store (`lib/use-feed-pages.ts`).
+  `lib/use-desk-feed.ts` adapts the desk's offset paging to it. The list is
+  `role="feed"` with `article` items and a "Skip past list" link. New lists use
+  these; do not add another virtualizer or list scroller.
+- **Server render.** A feed starts loaded when it is given its first page
+  (`initialPage`), so the first rows render on the server and the first request
+  is skipped. The homepage reads the activity page for the address's `chain` and
+  `venue`; collection pages and `/collections` pass the page they already read;
+  a local list (wallet, favorites) starts with its rows. The page answers the key
+  the feed mounted with, once: a restored position, another filter or a new
+  server read (Retry) loads its own first page. A feed's key carries the server
+  read's signature only while it is the default query, so a filtered list keeps
+  its place when the server's page changes.
+- **Checkpoint.** Auto-loading stops after 5 pages (the first page does not
+  count; 240 rows at 48 a page) at a "Load more" button, and the footer sits
+  directly below it. One request is in flight at a time, 400 ms apart. At most
+  20 pages stay in memory; the feed ends at 10,000 rows with "narrow the
+  filters". The default is `pagesPerCheckpoint` in `FEED_DEFAULTS`.
+- **Footer.** The footer stays and is reachable at every checkpoint and at the
+  end. Nothing lives only in the footer: the Menu ends with an About block that
+  carries what the footer holds, with a reserved slot for Terms, Privacy and Help.
+- **Performance budget (per list page, per user).** DOM of at most 1,800
+  elements (homepage 2,000), flat to within 10% from page 1 to page 50. At most
+  36 mounted cards at 1440 px and 16 at 390 px. At most 960 retained items, with
+  a 10,000-item ceiling per visit. JS heap growth of at most 10 MB. One request
+  in flight, auto-loads at least 400 ms apart. A server cursor page takes at
+  most 300 ms at p95.
+- **Drawers are the only inner scrollers.** A drawer body, the activity list
+  inside it and the 12-result search popup may own a scroll box. Page content
+  may not: no fixed-height or `overflow-y-auto` box, and no `useVirtualizer`
+  (which needs a scroll element). The asset page's activity list flows with the
+  page and grows by a page at a time. `apps/web/eslint.config.mjs` enforces this
+  (`no-restricted-imports`, `no-restricted-syntax`); the few allowed files are
+  listed there with the reason.
+- **Retired.** `VirtualGrid`, `VirtualList`, `use-infinite-results` and
+  `use-cursor-results` are gone; `lib/feed-page.ts` holds the shared page type.
 
 ## Page layout
 
@@ -183,6 +279,16 @@ determine whether review is enabled.
   description and a right-aligned `actions` slot that wraps below 640 px.
 - `apps/web/e2e/page-layout.spec.ts` checks every route at 320/768/1440. Routes
   not yet on `PageShell` are `fixme` with the ticket that migrates them.
+- Unknown ids are real 404s. There is no root `loading.tsx`: a loading boundary
+  flushes a 200 before a streamed `notFound()` can change the status. Each page
+  has its own `loading.tsx` (`PageLoading`), and the collection, asset and wallet
+  segments resolve their id in a `layout.tsx` above it, where `notFound()` still
+  sets the status. An unknown or malformed id (the API answers 400 for a bad
+  one) is Not found with a link to `/collections`; an unreachable API is the
+  retryable error state, never Not found.
+- The collection page streams its asset grid behind the header and never waits
+  for activity: the collection Activity drawer reads `GET /activity?policy=` when
+  it first opens, as the global Activity drawer does for `GET /activity`.
 
 ## Navigation and motion
 
@@ -207,6 +313,11 @@ Inline Copy and Re-sync utilities use 32px desktop controls, expanding to 44px
 for coarse pointers. Primary actions retain 44px targets. Compact
 search opens a focused dialog. Search results support Up/Down, Enter and Escape;
 the selected option is linked to the combobox through `aria-activedescendant`.
+
+The cart is a drawer opened from the header, not a page. `/cart` is a
+`next.config.ts` redirect (307) to the home page, answered before any rendering. A
+route-level `loading.tsx` would turn a page `redirect()` into a streamed 200, so
+the route has no page of its own.
 
 The skip link moves keyboard focus to main content. Drawers contain focus, close
 with Escape, and return focus to their trigger. Keep focus rings visible and check
@@ -244,6 +355,11 @@ arc, decelerating into the next fragment within 872ms. Growing and shrinking
 fragments roll blank character positions in and out. Fragment and character
 sprites share the cached atlas; frames stop between transitions and after
 interactions settle, without a continuous idle animation-frame loop.
+
+Fragments sit behind headings and body copy, so at rest they are a faint texture
+(`GLYPH_REST_ALPHA` 0.07 plus up to 0.05 of seeded spread); pointer and wave responses
+still brighten nearby fragments to full strength. Do not raise the resting opacity
+to make the field more visible: text legibility wins.
 
 Rendering is bounded to 640 fragments, six text transitions, four waves, a
 1280×288 atlas, three million

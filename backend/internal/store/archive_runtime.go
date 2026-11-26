@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"errors"
 
 	"github.com/benelferink/nft-market/backend/internal/archive"
 	"github.com/benelferink/nft-market/backend/internal/config"
@@ -37,11 +38,13 @@ func (a *EvidenceArchive) RunArchiveOnce(ctx context.Context) error {
 	if err := a.DB.Pool.QueryRow(ctx, `INSERT INTO evidence_archive_selection(name,after_hash) VALUES($1,'') ON CONFLICT(name) DO UPDATE SET name=EXCLUDED.name RETURNING after_hash`, name).Scan(&after); err != nil {
 		return err
 	}
+	// A busy selection only defers datum binding; delivery and retention still run.
 	next, count, err := a.EnqueueHistoricalDatums(ctx, after, archive.MaxRecords)
-	if err != nil {
+	if errors.Is(err, ErrDatumSelectionBusy) {
+		next = after
+	} else if err != nil {
 		return err
-	}
-	if count == 0 {
+	} else if count == 0 {
 		next = ""
 	}
 	if _, err = a.DB.Pool.Exec(ctx, `UPDATE evidence_archive_selection SET after_hash=$2,updated_at=clock_timestamp() WHERE name=$1 AND after_hash=$3`, name, next, after); err != nil {

@@ -16,9 +16,9 @@ UNION SELECT l.unit FROM listings l WHERE l.chain='cardano' AND NOT(l.body ? 'ma
 const sitemapKeys = `SELECT 'collection' AS kind,policy_id AS key FROM collections WHERE chain='cardano' AND nft_count>0
 UNION ALL SELECT 'asset',unit FROM (` + sitemapAssets + `) assets`
 
+// SitemapRanges scans every key, so it has no deadline of its own: the API runs
+// it off the request path under its own timeout and caches the result.
 func (db *DB) SitemapRanges(ctx context.Context) ([]Document, error) {
-	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
-	defer cancel()
 	rows, err := db.Documents(ctx, `WITH keys AS (`+sitemapKeys+`), numbered AS (
  SELECT kind,key,row_number() OVER (PARTITION BY kind ORDER BY key) AS n FROM keys
 ), bounds AS (SELECT kind,max(key) AS through FROM numbered GROUP BY kind,(n-1)/5000)

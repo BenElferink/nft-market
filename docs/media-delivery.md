@@ -24,9 +24,20 @@ and never builds a `/ipfs/{CID}` or gateway URL from a reference.
 Rows written before this change keep the `https://gateway.pinata.cloud/ipfs/...`
 form until a backfill converts them. That form is the literal prefix
 `https://gateway.pinata.cloud/ipfs/` followed by the raw content, byte for byte, so
-the NFT-409 conversion is the literal prefix swap `https://gateway.pinata.cloud/ipfs/`
+the #252 conversion is the literal prefix swap `https://gateway.pinata.cloud/ipfs/`
 to `ipfs://`: the exact, lossless inverse for indexer-written rows. It must not use
 `CanonicalMediaRef` or `MediaURL`, which re-parse and may re-escape the path.
+
+History reprojection re-derives `assets.image` and `body` from
+`chain_history_assets.metadata`, which can still hold the gateway form an indexer
+wrote before #251. `historyAssetDocument` therefore canonicalizes `image` and every
+`files[].src` with `CanonicalMediaRef` on the way out (the raw `metadata` subtree is
+left as stored), and `store.UpsertAssetInserted` applies the same literal prefix
+swap as a last-line guard, so no assets writer can put the gateway form back after the
+#252 backfill (#289). Collection logo, banner and `latestMintImage` are derived from
+`assets.image`, so they follow. Regression tests reproject `ipfs://`,
+`ipfs://ipfs/`, raw-CID and legacy gateway-form history and assert the stored
+`image`/`body` hold no gateway URL.
 
 Both forms must work everywhere, so stored values are compared by a decoded key,
 not by string or by re-normalizing with `MediaURL`: the CID, the percent-decoded path
@@ -46,10 +57,11 @@ NFT images, using units the API resolves and stores in the collection body:
 
 - `logoUnit` / `bannerUnit` on `CollectionRecord` (also inside `CollectionDesk.collection`):
   the unit of the newest ordinary NFT of the policy whose `image` is the logo / banner.
-  "Newest" is `latestMintOrderSQL`, so derived art (the latest mint's image) resolves to
-  `latestMintUnit`. Matching is on the value and its literal prefix-swapped twin
+  "Newest" is `latestMintOrderSQL`, so derived art (the latest mint's image, always an
+  NFT's while the policy has an imaged NFT) resolves to `latestMintUnit`. Matching is on
+  the value and its literal prefix-swapped twin
   (`https://gateway.pinata.cloud/ipfs/X` and `ipfs://X`), so it is exact for rows in either
-  stored form before the NFT-409 backfill. The key is absent for `/media/` uploads, other
+  stored form before the #252 backfill. The key is absent for `/media/` uploads, other
   HTTPS values, an empty value, or an IPFS value no NFT carries; clients then show stock
   art for IPFS values and keep a direct https or `/media/` path.
 - `collectionLogoUnit` next to `collectionLogo` on activity rows (from the collection's
@@ -202,6 +214,25 @@ validator and the immutable `Cache-Control`, no body. The asset route's whole
 fetch is bounded at 20 seconds, below the 25 second request deadline, so a slow
 nftcdn body is an upstream timeout and not a client cancel.
 
+**Dead-CID limits (`/ipfs/{content}` only).** Of the 80 admitted requests, 16 may
+stream from Pinata at once. Before a request takes one of those 16 slots it waits
+for its root CID's fetch permit, held only until the upstream's first body chunk
+(not while streaming): 1 concurrent upstream fetch per root CID, so a dead CID
+occupies at most one slot whatever paths are requested. Waiting requests hold no
+upstream slot and end with `502` if the client goes away. A CID/path whose fetch
+times out (including a body that stalls after headers until the 15 s budget) or
+gets an upstream `502` or `504` is then answered with an immediate `502` and
+`Cache-Control: no-store`, without any upstream call, for 60 seconds. The cache
+is keyed by a SHA-256 of CID and path (the filename query is excluded), holds at
+most 4096 entries, drops expired entries first and then the oldest, and is
+in-process (it resets on restart and is not shared between instances). Upstream
+`404`, `429`, `403`, network errors and client cancellations are not cached, and
+the breaker still counts only upstream-wide signals. Fresh random CIDs still each
+need a fetch: that flood is bounded only by the 16 upstream slots and the per-IP
+minute limit. A per-client concurrency cap needs trusted client identity (the
+API keys on the socket peer, which behind the proxy may be shared), so it is a
+follow-up.
+
 Both media routes reject `Sec-Fetch-Site: cross-site` requests whose Referer
 origin is not `https://aggro.pro` or accepted by the API's CORS origin allowlist
 (local and Vercel preview origins) with `403 no-store`; an unparseable, relative
@@ -296,18 +327,25 @@ when there is none). When it is a valid asset unit and the collection is not
 owner-locked, the storefront loads the logo from `thumb512` and the banner from
 `large` through `/ipfs/asset` (`collectionArt` in `apps/web/src/lib/collection-art.ts`),
 and collection OG/Twitter metadata uses the absolute `thumb512` URL. Owner uploads
-(`/media/{id}`, or `mediaOwnerSet`) never use the route. Without a unit, or with an
-invalid one, the stored image URL path is unchanged. A failed image shows the stock
+(`/media/{id}`, or `mediaOwnerSet`) never use the latest-mint unit. Without it, a
+stored IPFS logo or banner with a valid in-policy `logoUnit` / `bannerUnit` (see
+[collection art units](#collection-art-units)) loads from that unit's `thumb512` /
+`large`, owner-locked art included, because a raw CID can be an unresized original or
+hang until the gateway's upstream timeout. Any other value keeps its stored image URL
+path. A failed image shows the stock
 `/art/logo.svg` or `/art/banner.svg`, with no Pinata fallback; if the unit's asset was
 burned, a copy of the collection body that lags (home rollups, caches) can show stock
 art until it refreshes.
 
-The unit comes from the same row as the stored logo and banner (newest imaged asset,
-`created_at_slot`, then `fetched_at`, then `asset_name`, all descending, never a
-`000643b0` token), and is emitted only when that row is an ordinary NFT. A fungible
-(333), RFT (444) or quantity above 1 newest row omits it, so those units never reach
-nftcdn and the collection keeps its stored image URL. The storefront also ignores a
-unit that is outside the collection's policy, or whose latest-mint image is `data:`,
+The unit comes from the same row as the stored logo, banner and `latestMintImage`
+(`latestMintCTE` in `store/catalog.go`): the newest imaged ordinary NFT (`created_at_slot`,
+then `fetched_at`, then `asset_name`, all descending, never a `000643b0` token). A fungible
+(333), RFT (444) or quantity above 1 asset is never chosen over an imaged NFT, however
+new, so art and unit always name one NFT and no unit that nftcdn may not serve is sent
+(#282). Only a policy with no imaged NFT takes its art from the newest imaged asset of any
+kind; that row emits no unit, and the collection keeps its stored image URL.
+`GET /collections/{chain}/{policy}/mint-image` reads the same row, so its `image` is the
+`unit`'s own image. The storefront also ignores a unit that is outside the collection's policy, or whose latest-mint image is `data:`,
 relative or not an image, so on-chain SVG collections keep their inline art.
 
 The field is written into the stored collection body by `RefreshLockedCollection`
@@ -318,8 +356,31 @@ gets `latestMintUnit` only when it is next recomputed, until then its art keeps 
 stock art. A recompute happens when its catalogue window or asset
 metadata refresh completes (`indexer/catalog.go`, `history_catalog.go`), when the
 history pipeline processes one of its mints or burns, or when a metadata repair touches
-one of its assets; an owner-signed resync forces a full catalogue pass. No migration or
-backfill job is needed, and a refresh that finds no imaged mint removes a stale unit.
+one of its assets; an owner-signed resync forces a full catalogue pass. A refresh that
+finds no imaged mint removes a stale unit.
+
+Collections last derived before the newest-NFT rule (#282) can still store a token's image
+with no unit. `BackfillCollectionArt`, run by the same periodic `market-start` job after the
+media-unit pass, re-derives at most 50 per pass: collections with art derived from assets (no
+`mediaOwnerSet`, no `/media/` logo or banner), an imaged `latestMintImage`, no `latestMintUnit`
+and no `mediaArtRule` marker. A row rule 1 derived from an NFT already carries
+`latestMintUnit` and is the same row under rule 2, so it is not selected. Each collection has
+its own short transaction (`FOR UPDATE SKIP LOCKED`, then `RefreshLockedCollectionMedia`
+with completeness flags untouched), so a writer holding the row is skipped until the next pass.
+The pass marks each row with body `mediaArtRule` (not in the API schema), so a policy with no
+imaged NFT is visited once and the backlog drains. No operator command or owner-DSN run is
+needed, and the pass can be removed once the pending count is 0. Each pass that settles rows
+logs `collection art pass settled=N`. Pending count, read-only:
+
+```sql
+SELECT count(*) AS pending
+FROM catalogue.collections
+WHERE chain='cardano' AND jsonb_typeof(body)='object'
+  AND NOT COALESCE(media_owner_set,false)
+  AND COALESCE(logo,'') NOT LIKE '%/media/%' AND COALESCE(banner,'') NOT LIKE '%/media/%'
+  AND NOT (body ? 'latestMintUnit') AND COALESCE(body->>'latestMintImage',' ')<>''
+  AND body->>'mediaArtRule' IS DISTINCT FROM '2';
+```
 
 ## NFT files through nftcdn: `/ipfs/asset/{unit}/files/{k}`
 
@@ -434,13 +495,13 @@ Verify an unpinned CID through the public gateway without credentials, then veri
 the deployed API's successful bytes and final storefront commit. Measure API
 latency, media request start and completion separately; compare equivalent cache/network/viewport
 conditions. Do not infer performance improvement from fixture tests. Record work
-history and measurements in Linear.
+history and measurements in GitHub Issues.
 
 `node scripts/benchmark-media.mjs /path/to/samples.json > /tmp/media.csv` can measure
 sequential direct downloads with discarded bytes. Samples contain an `id` and an
 `original` HTTPS URL. Use returned cache evidence; a fast error is not a successful
 image, and an immediate repeat does not by itself prove a cache hit. Record work
-history and real measurements in Linear.
+history and real measurements in GitHub Issues.
 
 To compare the `/ipfs` path with nftcdn.io on real catalogue assets, build a sample from
 the public API and run the benchmark; both scripts only issue GET requests.
@@ -453,4 +514,4 @@ API path and needs no key. The benchmark and the sampler both cap API requests a
 minute (at most 8 in flight for the benchmark, 4 for the sampler). The benchmark records
 connection setup per request, shuffles variant order with a printed `--seed`, and reports
 latency with and without setup.
-Keep samples and results outside the repository and record findings in Linear.
+Keep samples and results outside the repository and record findings in GitHub Issues.

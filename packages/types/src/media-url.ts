@@ -76,7 +76,7 @@ const HEX = /^[0-9a-fA-F]{2}$/;
  * references is the literal legacy prefix plus the raw content, so it converts by a
  * lossless prefix swap (rewriteMediaUrl would re-parse and re-escape the path).
  * Anything else goes through rewriteMediaUrl; a value it rejects is returned unchanged.
- * For display and comparison keys; the NFT-409 backfill swaps the prefix literally.
+ * For display and comparison keys; the #252 backfill swaps the prefix literally.
  */
 export function canonicalMediaRef(src: string): string {
   if (src.startsWith(LEGACY_PINATA_PREFIX) && src.length > LEGACY_PINATA_PREFIX.length) return IPFS_REF + src.slice(LEGACY_PINATA_PREFIX.length);

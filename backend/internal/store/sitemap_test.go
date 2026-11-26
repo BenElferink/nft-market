@@ -85,3 +85,22 @@ func TestSitemapRangeGrowthFailsRatherThanTruncating(t *testing.T) {
 		t.Fatal("silently truncated oversized sitemap")
 	}
 }
+
+func TestSitemapRangesCloseAtTheLargestUncatalogedListing(t *testing.T) {
+	db := catalogDB(t)
+	ctx := context.Background()
+	p := strings.Repeat("a", 56)
+	catalogAsset(t, db, p, "0001", "1", "first", "", 1)
+	last := p + "ffff"
+	if _, err := db.Pool.Exec(ctx, `INSERT INTO listings(chain,id,collection_policy_id,unit,body) VALUES('cardano',$1,$2,$1,'{"asset":{"quantity":"1"}}')`, last, p); err != nil {
+		t.Fatal(err)
+	}
+	ranges, err := db.SitemapRanges(ctx)
+	if err != nil || len(ranges) != 1 || String(ranges[0], "after") != "" || String(ranges[0], "through") != "asset:"+last {
+		t.Fatalf("ranges: %v %v", ranges, err)
+	}
+	page, err := db.SitemapPage(ctx, "", "asset:"+last)
+	if err != nil || len(page) != 2 {
+		t.Fatalf("page: %v %v", page, err)
+	}
+}

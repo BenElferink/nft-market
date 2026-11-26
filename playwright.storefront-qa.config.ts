@@ -3,7 +3,7 @@ const webPort = Number(process.env.QA_WEB_PORT ?? 44112);
 export default defineConfig({
   reporter:[["line"],["json",{outputFile:process.env.QA_REPORT_PATH??"test-results/storefront-experience-report.json"}]],
   testDir: "./apps/web/e2e",
-  testMatch: "storefront-experience.spec.ts",
+  testMatch: ["storefront-experience.spec.ts", "favorites-window-feed.spec.ts"],
   fullyParallel: false,
   workers: 1,
   timeout: 90_000,

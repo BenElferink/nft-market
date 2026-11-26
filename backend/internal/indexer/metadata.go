@@ -85,16 +85,16 @@ func MediaURL(v any) string {
 	return raw
 }
 
-// legacyPinataPrefix is the gateway form MediaURL wrote before NFT-408: this
+// legacyPinataPrefix is the gateway form MediaURL wrote before #251: this
 // prefix followed by the raw content, byte for byte.
 const legacyPinataPrefix = "https://gateway.pinata.cloud/ipfs/"
 
 // CanonicalMediaRef maps a stored media string to the ipfs:// form. A row written
-// before NFT-408 is the literal legacy prefix plus the raw content, so it is
+// before #251 is the literal legacy prefix plus the raw content, so it is
 // converted by swapping the prefix, losslessly (MediaURL would re-parse and
 // re-escape the path). Anything else goes through MediaURL; a value MediaURL
 // rejects is returned unchanged. The result is for display and comparison keys
-// only: the NFT-409 backfill uses the literal prefix swap, not this function.
+// only: the #252 backfill uses the literal prefix swap, not this function.
 func CanonicalMediaRef(s string) string {
 	if rest, ok := strings.CutPrefix(s, legacyPinataPrefix); ok && rest != "" {
 		return ipfsRefPrefix + rest
@@ -103,6 +103,34 @@ func CanonicalMediaRef(s string) string {
 		return c
 	}
 	return s
+}
+
+// canonicalizeAssetMedia rewrites the display media of an asset document to the
+// ipfs:// reference form: image and every files[].src. Reprojection re-derives
+// catalogue rows from chain_history_assets.metadata, which can hold the gateway
+// form an indexer wrote before #251, so the stored form is converted on the way
+// out. The raw metadata subtree is left untouched.
+func canonicalizeAssetMedia(d store.Document) {
+	if s, ok := d["image"].(string); ok {
+		d["image"] = CanonicalMediaRef(s)
+	}
+	canon := func(row any) {
+		if m, ok := row.(map[string]any); ok {
+			if s, ok := m["src"].(string); ok {
+				m["src"] = CanonicalMediaRef(s)
+			}
+		}
+	}
+	switch files := d["files"].(type) {
+	case []any:
+		for _, row := range files {
+			canon(row)
+		}
+	case []store.Document:
+		for _, row := range files {
+			canon(row)
+		}
+	}
 }
 
 // MediaKey is the comparison key of a stored media string: for IPFS media the

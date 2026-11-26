@@ -1,0 +1,7 @@
+{
+  "bucket": "test-backups",
+  "key": "database/2026-11-25/befac2ec-6bf9-4cb6-8e29-fc0c5b4cc0de/manifest.json",
+  "versionId": "opaque-version+fixture",
+  "sha256": "1ea541c5fbd73b099b3ae6db97d18658088c65dcfd0f464f45b748d0b0712fe9",
+  "size": 1661
+}

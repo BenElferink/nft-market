@@ -509,3 +509,36 @@ func TestArchiveHydrationAndWitnessUseSameRowLockOrder(t *testing.T) {
 		t.Fatal("hydration did not resume after witness commit")
 	}
 }
+
+// #273: discovery may hold the next datum row for its whole commit. The pass
+// must neither wait on it nor move the keyset past it, and must still succeed.
+func TestArchiveRunDefersBusyDatumSelection(t *testing.T) {
+	a, _ := archiveDB(t)
+	ctx := context.Background()
+	p, _ := originalDatum(t, []byte{0x18, 0x01}, strings.Repeat("a", 64))
+	insertLegacyDatum(t, a, p, strings.Repeat("a", 64), false)
+	holder, err := a.DB.Pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer holder.Rollback(ctx)
+	if _, err = holder.Exec(ctx, `SELECT FROM chain_history_datums WHERE hash=$1 FOR UPDATE`, p.Key.Hash); err != nil {
+		t.Fatal(err)
+	}
+	if _, count, err := a.EnqueueHistoricalDatums(ctx, "", 64); !errors.Is(err, ErrDatumSelectionBusy) || count != 0 {
+		t.Fatal("busy datum row was not deferred", count, err)
+	}
+	if err = a.RunArchiveOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var after string
+	if err = a.DB.Pool.QueryRow(ctx, `SELECT after_hash FROM evidence_archive_selection WHERE name='datum-selection:mainnet'`).Scan(&after); err != nil || after != "" {
+		t.Fatal("busy pass moved the keyset", after, err)
+	}
+	if err = holder.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, count, err := a.EnqueueHistoricalDatums(ctx, after, 64); err != nil || count != 1 {
+		t.Fatal("deferred datum was not selected later", count, err)
+	}
+}

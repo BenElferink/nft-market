@@ -14,7 +14,9 @@ function unavailable(): Response {
 }
 export async function sitemapIndex(): Promise<Response> {
   try {
-    const [{ ranges }, origin] = await Promise.all([publicAPI.sitemapRanges({ deadlineMs: 5000 }), siteOrigin()]);
+    const origin = await siteOrigin();
+    // The static page needs no API; a failed ranges lookup must not take it down.
+    const ranges = await publicAPI.sitemapRanges({ deadlineMs: 5000 }).then(({ ranges }) => ranges, () => []);
     const urls = [pathOnOrigin(origin, "/sitemap-page.xml?static=1"), ...ranges.map(range => {
       const query = new URLSearchParams(range);
       return pathOnOrigin(origin, `/sitemap-page.xml?${query}`);
@@ -27,7 +29,7 @@ export async function sitemapPage(request: Request): Promise<Response> {
   try {
     const origin = await siteOrigin();
     let paths: string[];
-    if (query.get("static") === "1") paths = ["/", "/collections", "/protocol"];
+    if (query.get("static") === "1") paths = ["/", "/collections", "/protocol", "/privacy", "/terms"];
     else {
       const { entries } = await publicAPI.sitemapPage({ query: { after: query.get("after") ?? "", through: query.get("through") ?? "" }, deadlineMs: 5000 });
       paths = entries.map(({ key }) => {

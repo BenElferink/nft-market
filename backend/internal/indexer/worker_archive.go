@@ -48,9 +48,11 @@ func maintainWorkerArchive(ctx context.Context, e *Engine, status *WorkerStatus)
 		status.archiveHealthy.Store(false)
 		status.archiveFailures.Add(1)
 		// SQL permission/statement failures are not object outages. Never hide a
-		// broken persistence boundary by keeping just the indexers running.
+		// broken persistence boundary by keeping just the indexers running. A
+		// deadlock, serialization or lock-wait victim was rolled back whole and
+		// is retried like an outage instead of stopping the broker (#273).
 		var sqlError *pgconn.PgError
-		if errors.As(err, &sqlError) {
+		if errors.As(err, &sqlError) && !retryableArchiveSQL(sqlError.Code) {
 			return errors.New("archive SQL persistence failed")
 		}
 		record, stop := context.WithTimeout(ctx, 5*time.Second)
@@ -74,4 +76,16 @@ func maintainWorkerArchive(ctx context.Context, e *Engine, status *WorkerStatus)
 		}
 	}
 	return nil
+}
+
+// retryableArchiveSQL reports SQLSTATEs that abort only the victim transaction
+// (deadlock_detected, serialization_failure, lock_not_available): retrying the
+// whole archive pass is safe and expected to succeed. Query cancellation and
+// statement timeouts are not included (#279).
+func retryableArchiveSQL(code string) bool {
+	switch code {
+	case "40P01", "40001", "55P03":
+		return true
+	}
+	return false
 }

@@ -4,7 +4,7 @@ This specification turns the [market contract](market-projection-contract.md)
 and [Blink/Maestro design](indexer-architecture.md) into experiments consumed by
 combined Render acceptance. It specifies evidence, not completed experiments or
 permission to run them. Record admission, results, failures and decisions in
-Linear; retain private immutable receipts and hashes. Operational progress logs,
+GitHub Issues; retain private immutable receipts and hashes. Operational progress logs,
 credentials and raw provider failures do not belong in Git.
 
 Blink Adder, gOuroboros and Plutigo implement ingestion and codec boundaries;

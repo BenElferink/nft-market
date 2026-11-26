@@ -1,5 +1,5 @@
 -- Trait facets per collection, derived from catalogue.assets and catalogue.listings
--- by the collection refresh (NFT-445). A row in collection_trait_facet_sets says
+-- by the collection refresh (archived NFT-445). A row in collection_trait_facet_sets says
 -- the policy's facets were computed, so an empty set differs from a pending one.
 -- trait and value are unbounded publisher text: no btree key may contain them.
 CREATE TABLE catalogue.collection_trait_facets (

@@ -1,4 +1,7 @@
 /** Decorative invented fragments only: never hashes of wallet, chain, or user data. */
+/** Fragments sit behind headings and body copy; at rest they stay a faint texture. Pointer and wave responses still brighten them. */
+export const GLYPH_REST_ALPHA = 0.07;
+export const GLYPH_REST_ALPHA_SPREAD = 0.05;
 export type Glyph = { x: number; y: number; size: number; kind: number; alpha: number };
 export type Wave = { x: number; y: number; born: number };
 export type Response = { x: number; y: number; strength: number };
@@ -44,7 +47,7 @@ export function createGlyphs(width: number, height: number): Glyph[] {
         y: row * gapY + seeded(id, 2) * gapY * 0.88,
         size: 10 + seeded(id, 3) * 3,
         kind: Math.floor(seeded(id, 4) * TOKEN_COUNT),
-        alpha: 0.19 + seeded(id, 6) * 0.09,
+        alpha: GLYPH_REST_ALPHA + seeded(id, 6) * GLYPH_REST_ALPHA_SPREAD,
       });
     }
   }

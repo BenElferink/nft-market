@@ -3,7 +3,6 @@
 import type { ReactNode } from "react";
 import { ThemeProvider as NextThemes } from "next-themes";
 import type { CollectionRecord, Listing } from "@aggro/types";
-import type { ActivityEvent } from "@/lib/catalog-types";
 import { THEME_STORAGE_KEY } from "@aggro/types";
 import { BrandOrbs } from "@/components/brand-orbs";
 import { WalletSessionProvider } from "@/components/wallet-session";
@@ -39,14 +38,12 @@ export function Providers({
   nonce,
   collections = [],
   listings = [],
-  events = [],
 }: {
   children: ReactNode;
   restoreWallet?: boolean;
   nonce?: string;
   collections?: readonly Pick<CollectionRecord, "policyId" | "royaltyBps" | "ownerAddress">[];
   listings?: Listing[];
-  events?: ActivityEvent[];
 }) {
   return (
     <NextThemes
@@ -64,7 +61,6 @@ export function Providers({
               <CatalogViewProvider
                 listings={listings}
                 collections={collections as CollectionRecord[]}
-                events={events}
               >
                 <CartProvider collections={collections}>
                   {children}

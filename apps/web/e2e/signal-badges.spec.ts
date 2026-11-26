@@ -145,13 +145,18 @@ for (const theme of ["light", "dark"] as const) for (const width of [320, 479, 4
     await openDesign(page, "/", theme);
     await waitForHomeDesks(page);
     const cards = page.getByTestId("home-activity-grid").getByTestId("activity-card");
-    await expect(cards).toHaveCount(36);
+    await expect(page.getByTestId("activity-feed")).toHaveAttribute("data-total", "48");
     for (const label of labels) {
       const badge = cards.getByTestId("activity-card-kind").filter({ hasText: new RegExp(`^${label}$`) }).first();
+      // The window feed mounts only the rows near the viewport: scroll until this kind appears.
+      for (let step = 0; step < 40 && !(await badge.count()); step++) { await page.evaluate(() => window.scrollBy(0, 300)); await page.waitForTimeout(50); }
+      await badge.scrollIntoViewIfNeeded();
       await expect(badge).toBeVisible();
       await signal(badge);
       await expect(badge.locator("svg")).toHaveCount(1);
     }
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await cards.first().scrollIntoViewIfNeeded();
     const offer = cards.nth(4);
     await expect(offer).toHaveAttribute("href", collectionPath(POLICY_HERO));
     await expect(offer.getByTestId("activity-card-kind")).toHaveText("Offer placed");

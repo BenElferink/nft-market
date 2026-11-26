@@ -35,8 +35,9 @@ key and opaque object version identity.
    `baseline.BootstrapFromFiles(ctx, conn)`: actual database ownership is required;
    it validates all four `BASELINE_{API,BROKER,AUTHORIZER,BACKUP}_PASSWORD_FILE`
    variables, then provisions groups, runs `baseline.Install` (the immutable schema,
-   the provider recovery upgrade, the console retirement and the trait facet tables
-   in one transaction on an empty database; recovery only on an existing one) and
+   the provider recovery upgrade, the console retirement, the trait facet tables
+   and the UTxO RPC expiry reclaim in one transaction on an empty database;
+   recovery only on an existing one) and
    provisions logins.
    Files must be absolute, regular, and not group/other writable. Generic paths
    reject final symlinks. Only with `RUNTIME_PLATFORM=render`, the four exact
@@ -176,8 +177,9 @@ owner and PostgreSQL 18 checks only, so it also works on an empty restore target
 no baseline identity yet; every other command still requires the identity. It
 refuses with `already-retired` once the retirement receipt exists.
 
-Runtime verification accepts exactly two states: receipts `{recovery}`, or
-`{recovery, console-retirement}` with the console schemas and roles absent and
+Runtime verification requires the recovery receipt and accepts the console
+retirement and [UTxO RPC expiry reclaim](#utxo-rpc-expiry-reclaim-forward-upgrade)
+receipts as optional: retirement with the console schemas and roles absent, and
 the receipt table readable by exactly the four groups. Roles are compared by name,
 so a dropped role never breaks the check. Requiring the retirement receipt is a
 later change.
@@ -242,6 +244,58 @@ fixed-upgrade window; follow the
 [release and backfill runbook](operator-maintenance.md#collection-trait-facets-nft-445).
 After restoring a dump taken before this upgrade, run the same install and backfill
 before starting a current API or active broker.
+
+## UTxO RPC expiry reclaim forward upgrade
+
+`upgrades/utxorpc-expiry-reclaim-v1.sql` replaces only
+`operations.provider_session_admit`, keeping its signature, owner, `SECURITY
+DEFINER`, search path and broker-only `EXECUTE`. It adds the bounded UTxO RPC
+reclaim described in [provider admission](provider-admission.md#utxo-rpc-expiry-reclaim)
+and changes no table, constraint or grant: receipts go into the existing
+`operations.provider_session_recoveries` table with `confirming_role` set to
+`automatic-expiry`. The upgrade writes a third `operations.forward_upgrades`
+receipt (`utxorpc-expiry-reclaim-v1`); the immutable base files, `Identity` and
+checksum are unchanged. A fresh `baseline.Install` applies it with the others.
+
+The owner transaction has the same bounds and admission as the other forward
+upgrades (owner only, 5 second lock and 20 second statement timeouts, the baseline
+advisory lock, an idle maintenance fence and `VerifyIdentity`). It requires the
+existing receipt set to verify and the installed function to equal the base body
+exactly; otherwise it refuses with `receipt-mismatch` or `function-mismatch` and
+changes nothing. An identical repeat verifies and returns `applied:false`; a
+changed function or receipt afterwards refuses with `post-state-mismatch`.
+
+Runtime verification accepts the database with or without this receipt; with it,
+the function must equal the reviewed artifact. **Released images before this
+change refuse the new receipt.** So the new image must be live before the
+upgrade, and rolling the image back requires the revert first.
+
+Runbook (operator; agents never run it against production):
+
+1. Merge and deploy the image carrying this change to every runtime service
+   (API, broker, authorizer, backup). Confirm each starts on the pre-upgrade
+   database. No runtime image older than this change may stay running.
+2. Quiesce provider consumers: suspend the broker's ingestion and any
+   qualification jobs so no provider session admission is in flight.
+3. Start the temporary owner workload with the recovery upgrade's owner inputs
+   (`DATABASE_OWNER_URL_FILE`, `DATABASE_UPGRADE_DEADLINE_UNIX`, Render platform and
+   connection mode, trading off).
+4. Run `/app/entrypoint operator upgrade-utxorpc-reclaim-v1` (no arguments). Expect
+   `upgrade`, `artifactSHA256`, `applied:true`, `baseIdentity` and
+   `tradingEnabled:false`. Run it again and expect `applied:false`.
+5. Read back the receipt row in `operations.forward_upgrades` and its
+   `artifact_sha256`, then remove owner access.
+6. Restart the runtime services so they verify the receipt and function, then
+   resume provider consumers.
+
+Rollback: with the same owner inputs and consumers quiesced, run
+`/app/entrypoint operator revert-utxorpc-reclaim-v1` (no arguments, from an image
+that has it). In one transaction it verifies the installed reclaim, restores the
+base function body from `upgrades/utxorpc-expiry-reclaim-v1-revert.sql`, deletes
+the reclaim receipt and verifies the base function and remaining receipts. It
+prints `upgrade`, `reverted`, `baseIdentity` and `tradingEnabled:false`; a repeat
+returns `reverted:false`. Only after that may an older image run. Reclaim rows
+already written stay in `operations.provider_session_recoveries` as history.
 
 ## Role capabilities
 

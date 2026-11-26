@@ -167,6 +167,43 @@ const scrollOffers = Array.from({ length: 125 }, (_, index) => ({
   amountLovelace: String((1000 - index) * 1_000_000),
   venue: index < 100 ? "aggro" : "tokhun",
 }));
+// Opt-in 1,500-row desk (30+ pages of 48) for the window feed's DOM and Back budgets.
+const longListings = [...scrollListings, ...Array.from({ length: 1375 }, (_, offset) => {
+  const index = 125 + offset;
+  return {
+    ...scrollListings[0], id: `scroll-${index}`, name: `Scroll asset ${String(index).padStart(3, "0")}`,
+    priceLovelace: String((index + 1) * 1_000_000), venue: "aggro",
+    asset: { ...scrollListings[0].asset, assetName: index.toString(16).padStart(4, "0"), unit: scrollCollection.policyId + index.toString(16).padStart(4, "0") },
+  };
+})];
+const longOffers = [...scrollOffers, ...Array.from({ length: 1375 }, (_, offset) => ({
+  ...scrollOffers[0], id: `scroll-offer-${125 + offset}`, amountLovelace: String((2000 - 125 - offset) * 100_000), venue: "aggro",
+}))];
+// Opt-in 1,500 collections for the all-collections feed (the `long` browse mode).
+const longCollections = [...scrollCollections, ...Array.from({ length: 1280 }, (_, offset) => {
+  const index = 220 + offset;
+  return {
+    ...scrollCollections[0], policyId: "e".repeat(52) + index.toString(16).padStart(4, "0"),
+    title: `Scroll collection ${String(index).padStart(3, "0")}`, volumeLovelace: String(2000 - index), policyLocked: false,
+  };
+})];
+// Opt-in 1,000 unlisted holdings and 1,000 asks for one wallet page (the `wallet` browse mode).
+const walletPolicy = "9".repeat(52) + "aaaa";
+const walletUnit = index => walletPolicy + index.toString(16).padStart(4, "0");
+const longHoldings = Array.from({ length: 1000 }, (_, index) => ({ unit: walletUnit(index), policyId: walletPolicy, assetName: index.toString(16).padStart(4, "0"), name: `Held asset ${String(index).padStart(3, "0")}`, quantity: "1" }));
+const longWalletListings = Array.from({ length: 1000 }, (_, index) => ({
+  ...catalog.listings[0], id: `wallet-ask-${index}`, utxo: { txHash: (index + 1).toString(16).padStart(64, "0"), index: 0 }, seller, name: `Wallet ask ${String(index).padStart(3, "0")}`,
+  priceLovelace: String((index + 1) * 1_000_000), venue: "aggro",
+  asset: { ...catalog.listings[0].asset, policyId: walletPolicy, assetName: index.toString(16).padStart(4, "0") + "00", unit: walletUnit(index) + "00" },
+}));
+// Favorites: any unit in this policy resolves to an ask, so a test can save the book's maximum.
+const favoritePolicy = "8".repeat(56);
+const favoriteListing = unit => ({
+  ...catalog.listings[0], id: `favorite-${unit.slice(56)}`, name: `Favorite ${unit.slice(56)}`, collectionPolicyId: favoritePolicy,
+  asset: { ...catalog.listings[0].asset, policyId: favoritePolicy, assetName: unit.slice(56), unit },
+});
+let longDesk = false;
+let longWallet = false;
 
 // Cursor pages exercise the same public card contract without changing the
 // captured legacy drawer response. Opt-in long history spans more than 200 rows.
@@ -180,7 +217,7 @@ function activityCard(row) {
 }
 const activityKinds = ["list", "sale", "update-price", "unlist", "bid", "accept", "reject", "cancel"];
 const historyAt = Date.now();
-const historyActivity = Array.from({ length: 245 }, (_, index) => {
+const buildHistory = length => Array.from({ length }, (_, index) => {
   const source = activityCard(activity[index % activity.length]);
   const collectionOffer = index % 8 === 4;
   const listing = catalog.listings[index % catalog.listings.length];
@@ -193,12 +230,15 @@ const historyActivity = Array.from({ length: 245 }, (_, index) => {
     amountLovelace: "123456789", previousAmountLovelace: index % 8 === 2 ? "234567891" : undefined,
     venue: ["aggro", "jpg-v2", "jpg-v3", "tokhun"][index % 4], image: index === 7 ? "" : source.image };
 });
+const historyActivity = buildHistory(245);
+// 30 pages of 48 and then some, for window-feed budgets.
+const longActivity = buildHistory(1_500);
 function activityPage(query) {
   const chain = query.get("chain");
   const venue = query.get("venue");
   const limit = Number(query.get("limit") ?? 36);
   if ((chain && !["cardano", "midnight"].includes(chain)) || (venue && !["aggro", "jpg-v2", "jpg-v3", "tokhun", "wayup", "crashr", "jamonbread", "cnftio", "genesishouse", "flipr", "tokenriot"].includes(venue)) || !Number.isInteger(limit) || limit < 1 || limit > 100) throw new Error("Invalid activity filter.");
-  const rows = (activityMode === "empty" ? [] : activityMode === "history" ? historyActivity : activity.map(activityCard))
+  const rows = (activityMode === "empty" ? [] : activityMode === "history" ? historyActivity : activityMode === "long" ? longActivity : activity.map(activityCard))
     .filter(row => (!chain || (row.chain ?? "cardano") === chain) && sameVenue(row.venue, venue))
     .sort((a, b) => b.at - a.at || a.id.localeCompare(b.id));
   let cursor;
@@ -326,12 +366,15 @@ const server = createServer(async (req, res) => {
       return send(res, 200, { visible: releaseVisible });
     }
     if (path === "/__fixture/browse" && req.method === "POST") {
-      largeCatalog = (await body(req)).large === true;
-      return send(res, 200, { large: largeCatalog });
+      const input = await body(req);
+      largeCatalog = input.large === true;
+      longDesk = input.long === true;
+      longWallet = input.wallet === true;
+      return send(res, 200, { large: largeCatalog, long: longDesk, wallet: longWallet });
     }
     if (path === "/__fixture/activity" && req.method === "POST") {
       const input = await body(req);
-      activityMode = ["history", "empty"].includes(input.mode) ? input.mode : "captured";
+      activityMode = ["history", "long", "empty"].includes(input.mode) ? input.mode : "captured";
       return send(res, 200, { mode: activityMode });
     }
     if (path === "/__fixture/media" && req.method === "POST") {
@@ -401,7 +444,7 @@ const server = createServer(async (req, res) => {
       const after = url.searchParams.get("after") ?? "";
       const limit = Math.min(500, Math.max(1, Number(url.searchParams.get("limit") ?? 100)));
       if (url.searchParams.has("sort")) {
-        const rows = browseCollections(largeCatalog ? scrollCollections : catalog.collections, url.searchParams);
+        const rows = browseCollections(longDesk ? longCollections : largeCatalog ? scrollCollections : catalog.collections, url.searchParams);
         const offset = Number(url.searchParams.get("offset") ?? 0);
         return send(res, 200, rows.slice(offset, offset + limit));
       }
@@ -425,9 +468,9 @@ const server = createServer(async (req, res) => {
       }
       if (parts[3] === "mint-image") return send(res, 200, { image: "" });
       if (parts[3] === "desk") {
-        const allRows = (parts[2] === scrollCollection.policyId ? scrollListings : parts[2] === traitPolicy ? traitListings : catalog.listings.filter(row => row.collectionPolicyId === parts[2])).filter(nft);
+        const allRows = (parts[2] === scrollCollection.policyId ? (longDesk ? longListings : scrollListings) : parts[2] === traitPolicy ? traitListings : catalog.listings.filter(row => row.collectionPolicyId === parts[2])).filter(nft);
         const rows = url.searchParams.has("view") ? browseAssets([...allRows], url.searchParams) : allRows;
-        const offers = (parts[2] === scrollCollection.policyId ? scrollOffers : catalog.offers.filter(row => row.policyId === parts[2])).filter(row => row.kind === "collection" && sameVenue(row.venue, url.searchParams.get("venue")));
+        const offers = (parts[2] === scrollCollection.policyId ? (longDesk ? longOffers : scrollOffers) : catalog.offers.filter(row => row.policyId === parts[2])).filter(row => row.kind === "collection" && sameVenue(row.venue, url.searchParams.get("venue")));
         const offset = Number(url.searchParams.get("offset") ?? 0);
         const limit = Number(url.searchParams.get("limit") ?? 50);
         const facets = new Map();
@@ -444,7 +487,7 @@ const server = createServer(async (req, res) => {
     }
     if (path === "/assets/batch" && req.method === "POST") {
       const input = await body(req);
-      const rows = (input.assets ?? []).flatMap(ref => ref.chain === "cardano" && assets[ref.unit]?.resolved ? [assets[ref.unit].resolved.listing] : []);
+      const rows = (input.assets ?? []).flatMap(ref => ref.chain === "cardano" && ref.unit?.startsWith(favoritePolicy) ? [favoriteListing(ref.unit)] : ref.chain === "cardano" && assets[ref.unit]?.resolved ? [assets[ref.unit].resolved.listing] : []);
       const policies = new Set(rows.map(row => row.collectionPolicyId));
       return send(res, 200, { listings: rows, collections: catalog.collections.filter(row => policies.has(row.policyId)) });
     }
@@ -460,8 +503,8 @@ const server = createServer(async (req, res) => {
         if (parts[2] === "holdings") return send(res, 200, { assets: [], addresses: [ownerCancel.owner], stakeAddress: null });
       }
       if (parts[2] === "offers") return send(res, 200, []);
-      if (parts[2] === "listings") return send(res, 200, catalog.listings.filter(listed).filter(nft).filter(row => row.seller === seller));
-      if (parts[2] === "holdings") return send(res, 200, { assets: [holding], addresses: [seller], stakeAddress: stake });
+      if (parts[2] === "listings") return send(res, 200, longWallet ? longWalletListings : catalog.listings.filter(listed).filter(nft).filter(row => row.seller === seller));
+      if (parts[2] === "holdings") return send(res, 200, { assets: longWallet ? longHoldings : [holding], addresses: [seller], stakeAddress: stake });
     }
     if (path === "/search") {
       const needle = (url.searchParams.get("q") ?? "").trim().toLowerCase();

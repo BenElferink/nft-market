@@ -49,23 +49,43 @@ func originalRecoveryBody() string {
 	return recoveryBody(sql)
 }
 
+var admitInputs = []string{"p_action", "p_network", "p_provider", "p_port", "p_owner", "p_class", "p_token", "p_wait_ms", "p_hold_ms", "p_grace_ms"}
+
 func verifyRecoveryFunction(ctx context.Context, q Querier, body string) error {
+	if err := verifyAdmitFunction(ctx, q, recoveryFunction, body, []string{"allowed", "token", "usable_ms", "retry_after_ms", "recovery"},
+		"TABLE(allowed boolean, token bigint, usable_ms integer, retry_after_ms integer, recovery boolean)"); err != nil {
+		return errors.New("provider recovery function differs from reviewed artifact")
+	}
+	return nil
+}
+
+// verifyAdmitFunction compares one fixed admission routine with a reviewed
+// body: exact source, attributes, argument contract, owner and EXECUTE grants.
+func verifyAdmitFunction(ctx context.Context, q Querier, signature, body string, outputs []string, result string) error {
+	names := append(append([]string{}, admitInputs...), outputs...)
+	modes := make([]string, len(names))
+	for i := range modes {
+		modes[i] = "t"
+		if i < len(admitInputs) {
+			modes[i] = "i"
+		}
+	}
 	var safe bool
 	err := q.QueryRow(ctx, `SELECT p.prosrc=$2 AND p.prosecdef AND p.provolatile='v'
  AND NOT p.proisstrict AND NOT p.proleakproof AND p.proparallel='u' AND p.proretset
- AND p.proargnames=ARRAY['p_action','p_network','p_provider','p_port','p_owner','p_class','p_token','p_wait_ms','p_hold_ms','p_grace_ms','allowed','token','usable_ms','retry_after_ms','recovery']
- AND p.proargmodes=ARRAY['i','i','i','i','i','i','i','i','i','i','t','t','t','t','t']::"char"[]
+ AND p.proargnames=$3::text[]
+ AND p.proargmodes::text[]=$4::text[]
  AND p.prorettype='record'::regtype AND p.pronargdefaults=0 AND p.procost=100 AND p.prorows=1000
- AND pg_catalog.pg_get_function_result(p.oid)='TABLE(allowed boolean, token bigint, usable_ms integer, retry_after_ms integer, recovery boolean)'
+ AND pg_catalog.pg_get_function_result(p.oid)=$5
  AND l.lanname='plpgsql' AND p.proowner=(SELECT datdba FROM pg_catalog.pg_database WHERE datname=current_database())
  AND p.proconfig=ARRAY['search_path=pg_catalog, catalogue, application, operations, authorizer, console_auth, console_observe, pg_temp']
  AND pg_catalog.has_function_privilege('aggro_render_broker',p.oid,'EXECUTE')
  AND NOT EXISTS(SELECT FROM pg_catalog.aclexplode(coalesce(p.proacl,pg_catalog.acldefault('f',p.proowner))) a
  WHERE a.grantee NOT IN(p.proowner,'aggro_render_broker'::regrole) OR a.privilege_type<>'EXECUTE'
  OR (a.grantee='aggro_render_broker'::regrole AND a.is_grantable))
- FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_language l ON l.oid=p.prolang WHERE p.oid=pg_catalog.to_regprocedure($1)`, recoveryFunction, body).Scan(&safe)
+ FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_language l ON l.oid=p.prolang WHERE p.oid=pg_catalog.to_regprocedure($1)`, signature, body, names, modes, result).Scan(&safe)
 	if err != nil || !safe {
-		return errors.New("provider recovery function differs from reviewed artifact")
+		return errors.New("admission function differs from reviewed artifact")
 	}
 	return nil
 }
@@ -73,14 +93,19 @@ func verifyRecoveryFunction(ctx context.Context, q Querier, body string) error {
 var forwardReaders = []string{"aggro_render_api", "aggro_render_broker", "aggro_render_authorizer", "aggro_render_backup"}
 
 // VerifyForwardUpgrade is read-only. A base receipt alone never admits a new runtime.
-// It accepts exactly two receipt states: {recovery}, or {recovery, console
-// retirement} with the console schemas and roles absent. Roles are compared by
-// name, never by regrole literal, because the console roles may no longer exist.
+// The recovery receipt is required; the console retirement and UTxO RPC expiry
+// reclaim receipts are each optional, so {recovery}, {recovery, retirement},
+// {recovery, reclaim} and all three are accepted. Retirement requires the console
+// schemas and roles absent; reclaim requires its exact admission function.
+// Roles are compared by name, never by regrole literal, because the console
+// roles may no longer exist.
 func VerifyForwardUpgrade(ctx context.Context, q Querier) error {
-	var safe, retired bool
-	err := q.QueryRow(ctx, `SELECT coalesce(bool_and(base_sha256=$3 AND ((id=$1 AND artifact_sha256=$2) OR (id=$4 AND artifact_sha256=$5))),false)
- AND count(*) FILTER (WHERE id=$1)=1 AND count(*) FILTER (WHERE id=$4)<=1, count(*) FILTER (WHERE id=$4)=1
- FROM operations.forward_upgrades`, ProviderRecoveryUpgrade, ProviderRecoveryUpgradeSHA256(), checksum(), ConsoleRetirementUpgrade, ConsoleRetirementSHA256()).Scan(&safe, &retired)
+	var safe, retired, reclaimed bool
+	err := q.QueryRow(ctx, `SELECT coalesce(bool_and(base_sha256=$3 AND ((id=$1 AND artifact_sha256=$2) OR (id=$4 AND artifact_sha256=$5) OR (id=$6 AND artifact_sha256=$7))),false)
+ AND count(*) FILTER (WHERE id=$1)=1 AND count(*) FILTER (WHERE id=$4)<=1 AND count(*) FILTER (WHERE id=$6)<=1,
+ count(*) FILTER (WHERE id=$4)=1, count(*) FILTER (WHERE id=$6)=1
+ FROM operations.forward_upgrades`, ProviderRecoveryUpgrade, ProviderRecoveryUpgradeSHA256(), checksum(), ConsoleRetirementUpgrade, ConsoleRetirementSHA256(),
+		UTxORPCReclaimUpgrade, UTxORPCReclaimSHA256()).Scan(&safe, &retired, &reclaimed)
 	if err != nil || !safe {
 		return errors.New("required forward upgrade receipt unavailable or differs")
 	}
@@ -102,6 +127,11 @@ func VerifyForwardUpgrade(ctx context.Context, q Querier) error {
  FROM pg_catalog.pg_class c WHERE c.oid='operations.forward_upgrades'::regclass`, allowed, required).Scan(&safe)
 	if err != nil || !safe {
 		return errors.New("forward upgrade receipt capability differs")
+	}
+	if reclaimed {
+		if err = verifySessionAdmitFunction(ctx, q, recoveryBody(utxorpcReclaimSQL)); err != nil {
+			return err
+		}
 	}
 	return verifyRecoveryFunction(ctx, q, recoveryBody(recoveryUpgradeSQL))
 }

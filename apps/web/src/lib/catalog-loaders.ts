@@ -1,8 +1,8 @@
 import "server-only";
 import { cache } from "react";
 import { connection } from "next/server";
-import { createAPIClient, type ActivityEvent, type Catalog, type operations } from "@aggro/api";
-import type { ChainId, CollectionRecord } from "@aggro/types";
+import { APIError, createAPIClient, type Catalog, type operations } from "@aggro/api";
+import type { ChainId, CollectionRecord, Venue } from "@aggro/types";
 import { collectionNeedsMintImage } from "@aggro/types";
 import type { LatestMint } from "@/lib/catalog-types";
 
@@ -13,6 +13,8 @@ const live = createAPIClient(base, { deadlineMs: 12_000 });
 const feedAPI = live;
 const collectionAPI = live;
 const mintAPI = createAPIClient(base, { deadlineMs: 5000 });
+// The first activity rows are an enhancement of the page: wait briefly, then let the browser read them.
+const activityAPI = createAPIClient(base, { deadlineMs: 2000 });
 export const EMPTY_CATALOG: Catalog = { listings: [], offers: [], collections: [], sales: [] };
 
 /** `connection` prevents API reads during builds. React cache shares reads with
@@ -22,8 +24,10 @@ export const loadShellCatalog = cache(async (): Promise<Catalog> => {
   try { return await feedAPI.home(); }
   catch { return { ...EMPTY_CATALOG, loadError: "Home catalog could not be loaded." }; }
 });
-export const loadGlobalActivity = cache(async (): Promise<ActivityEvent[]> => {
-  await connection(); try { return await feedAPI.activity(); } catch { return []; }
+/** The first page of the homepage activity feed, for the server render; null when it could not be read (the client loads it). */
+export const loadActivityFirstPage = cache(async (chain: ChainId | undefined, venue: Venue | undefined, limit: number) => {
+  await connection();
+  try { return await activityAPI.activityPage({ query: { chain, venue, limit } }); } catch { return null; }
 });
 export const loadRecentListings = cache(async (limit = 240) => {
   await connection(); return (await feedAPI.listings()).slice(0, limit);
@@ -62,14 +66,15 @@ export const loadCollectionDesk = cache(async (policy: string, chain: ChainId = 
   await connection(); if (chain !== "cardano") return { collection: null, listings: [], offers: [], sales: [], latestMintImage: "", hasMore: false };
   return collectionAPI.collectionDesk({ path: { chain, policy }, query: page });
 });
-export const loadCollectionActivity = cache(async (policy: string, chain: ChainId = "cardano") => {
-  await connection(); if (chain !== "cardano") return []; return collectionAPI.activity({ query: { policy } });
-});
 export const loadAssetPage = cache(async (unit: string, chain: ChainId = "cardano") => {
   await connection();
   if (chain !== "cardano") return { catalog: EMPTY_CATALOG, resolved: null, story: { events: [], headline: "This chain is not available yet." } };
   try { return await live.asset({ path: { chain, unit } }); }
-  catch { return { catalog: { ...EMPTY_CATALOG, loadError: "Asset market could not be loaded." }, resolved: null, story: { events: [], headline: "Asset market is temporarily unavailable." } }; }
+  catch (error) {
+    // 404 or 400 means the unit names nothing (resolved: null, no loadError): the route 404s. Anything else is an outage.
+    if (error instanceof APIError && (error.status === 404 || error.status === 400)) return { catalog: EMPTY_CATALOG, resolved: null, story: { events: [], headline: "No recorded market activity yet." } };
+    return { catalog: { ...EMPTY_CATALOG, loadError: "Asset market could not be loaded." }, resolved: null, story: { events: [], headline: "Asset market is temporarily unavailable." } };
+  }
 });
 export const loadAssetActivity = cache(async (unit: string, chain: ChainId = "cardano") => {
   await connection(); if (chain !== "cardano") return []; return live.activity({ query: { unit } });

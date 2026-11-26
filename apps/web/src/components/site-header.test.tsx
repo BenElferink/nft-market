@@ -91,9 +91,10 @@ describe("SiteHeader", () => {
     expect(about).toHaveTextContent("Cardano");
     expect(about).toHaveTextContent("Midnight");
     expect(about).toHaveTextContent("Coming soon");
-    // Reserved for Terms, Privacy and Help: no empty nav or placeholder links until they exist.
-    expect(within(about).queryByRole("navigation")).not.toBeInTheDocument();
-    expect(within(about).getAllByRole("link")).toHaveLength(1);
+    const legal = within(within(about).getByRole("navigation", { name: "About links" }));
+    expect(legal.getByRole("link", { name: "Privacy policy" })).toHaveAttribute("href", "/privacy");
+    expect(legal.getByRole("link", { name: "Terms of service" })).toHaveAttribute("href", "/terms");
+    expect(within(about).getAllByRole("link")).toHaveLength(3);
     const nav = drawer.getByRole("navigation", { name: "Menu navigation" });
     expect(nav.compareDocumentPosition(about) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(within(nav).queryByRole("link", { name: /Aggro on X/ })).not.toBeInTheDocument();

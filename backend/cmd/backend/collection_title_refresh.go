@@ -23,7 +23,7 @@ import (
 // collection-title-refresh recomputes collection titles with the same Go
 // function the collection-refresh job uses (store.DeriveCollectionTitle), for
 // collections whose assets have not changed since the derivation was fixed
-// (NFT-440). It runs dry by default. Every proposed change is one JSONL line
+// (archived NFT-440). It runs dry by default. Every proposed change is one JSONL line
 // {"policy","old","new"} on the manifest stream (stdout); --apply writes each
 // batch's lines after its updates, just before commit, only for rows that
 // updated; and --inverse MANIFEST restores the old title

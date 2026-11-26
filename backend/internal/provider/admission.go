@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/url"
@@ -291,8 +292,15 @@ func (c *Client) AcquireProviderSession(ctx context.Context, name string) (*Admi
 			if name == "utxorpc" {
 				if _, err := c.AcquireAdmission(waitctx, name); err != nil {
 					cleanup, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-					c.Admission.ProviderSession(cleanup, "release", r)
+					_, releaseErr := c.Admission.ProviderSession(cleanup, "release", r)
 					cancel()
+					if releaseErr != nil && name != "ogmios" {
+						// No transport exists yet, but a lost release would still block
+						// the port for good: retry like a closed lease would.
+						retry := &AdmissionLease{client: c, request: r}
+						retry.logReleaseFailed(releaseErr)
+						go retry.retryRelease(releaseRetryDelays)
+					}
 					return nil, err
 				}
 			}
@@ -529,10 +537,64 @@ func (l *AdmissionLease) Close() error {
 		if e != nil {
 			l.closeErr = ErrAdmissionUnavailable
 			_ = l.outcome("release_failed")
+			// Generic/UTxO RPC owners have no automatic recovery: an unreleased
+			// expired row blocks the port until an operator confirms termination.
+			// The transport is already closed, and SQL release needs only the
+			// exact owner and token, so keep retrying from this live process.
+			if l.request.Port.Provider != "ogmios" {
+				l.logReleaseFailed(e)
+				go l.retryRelease(releaseRetryDelays)
+			}
 		}
 	})
 	return l.closeErr
 }
+
+// releaseRetryDelays bounds the background release retries (about three minutes in
+// all). It is a variable only so tests can shorten it.
+var releaseRetryDelays = []time.Duration{time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second, 15 * time.Second, 30 * time.Second, 30 * time.Second, 30 * time.Second, 30 * time.Second, 30 * time.Second}
+
+// retryRelease repeats the SQL release of a lease whose transport is already
+// closed. A decision of "not allowed" means the row no longer names this owner
+// and token (released, replaced or confirmed by an operator): nothing is left to do.
+func (l *AdmissionLease) retryRelease(delays []time.Duration) {
+	for i, delay := range delays {
+		time.Sleep(delay)
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		_, err := l.client.Admission.ProviderSession(ctx, "release", l.request)
+		cancel()
+		if err == nil {
+			// Attempt 1 was the failed release that started these retries.
+			slog.Info("provider session release succeeded after retry", l.releaseLogFields(i+2)...)
+			return
+		}
+	}
+	slog.Error("provider session release abandoned", l.releaseLogFields(len(delays)+1)...)
+}
+
+// logReleaseFailed reports the first failed release at once, so a slot that
+// is about to stay blocked is visible before the retries finish. The error is
+// reduced to a fixed category: raw text may carry endpoint URLs.
+func (l *AdmissionLease) logReleaseFailed(err error) {
+	slog.Warn("provider session release failed", append(l.releaseLogFields(1), "error_category", releaseErrorCategory(err))...)
+}
+
+// releaseLogFields never carries the raw port: its ID is an opaque digest that
+// names the blocked row, not the endpoint.
+func (l *AdmissionLease) releaseLogFields(attempt int) []any {
+	return []any{"provider", l.request.Port.Provider, "network", l.request.Port.Network, "port", l.request.Port.ID, "token", l.request.Token, "attempt", attempt}
+}
+
+func releaseErrorCategory(err error) string {
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		return "timeout"
+	case errors.Is(err, context.Canceled):
+		return "canceled"
+	}
+	return "unavailable"
+}
+
 func (c *Client) admissionCooldown(ctx context.Context, name string, d time.Duration) error {
 	if c.Admission == nil {
 		return nil

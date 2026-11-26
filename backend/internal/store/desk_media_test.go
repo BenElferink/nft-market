@@ -6,15 +6,11 @@ import (
 	"testing"
 )
 
-// liveLatestMint is the reference: the whole-policy scans the desk used to run
-// on every request.
+// liveLatestMint is the reference: the whole-policy scan the desk used to run
+// on every request. Image and unit come from the same row.
 func liveLatestMint(t *testing.T, db *DB, p string) (string, string) {
 	t.Helper()
-	image, err := db.LatestMint(context.Background(), p)
-	if err != nil {
-		t.Fatal(err)
-	}
-	unit, err := db.LatestMintUnit(context.Background(), p)
+	image, unit, err := db.LatestMint(context.Background(), p)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -37,8 +33,9 @@ func requireDeskLatestMint(t *testing.T, db *DB, p, image, unit string) {
 	}
 }
 
-// The desk output equals the former whole-policy scans after every refresh,
-// including a newest imaged row that is not an ordinary NFT (no unit).
+// The desk output equals the whole-policy scan after every refresh, including a
+// newer imaged row that is not an ordinary NFT: it never supplies the art, so the
+// image and the unit stay the newest NFT's (#282).
 func TestDeskLatestMintMatchesLiveScansAfterRefresh(t *testing.T) {
 	db := catalogDB(t)
 	p := strings.Repeat("b", 56)
@@ -54,23 +51,23 @@ func TestDeskLatestMintMatchesLiveScansAfterRefresh(t *testing.T) {
 	catalogAsset(t, db, p, "03", "7", "Fungible newest", "ipfs://known/fungible.png", 3)
 	refresh(t, db, p)
 	image, unit = liveLatestMint(t, db, p)
-	// Newest imaged row is not an NFT: no unit, and the image stays the newest
-	// NFT's, exactly as the scans answer (the stored image would be the fungible's).
-	if image != "ipfs://known/second.png" || unit != "" {
+	// The newer imaged row is a fungible token: the art stays the newest NFT's,
+	// image and unit together.
+	if image != "ipfs://known/second.png" || unit != p+"02" {
 		t.Fatalf("fixture: live scans gave %q %q", image, unit)
 	}
 	requireDeskLatestMint(t, db, p, image, unit)
 }
 
-// Editions only: LatestMint considers NFTs alone, so the desk image is empty
-// although the stored image names an edition.
+// Editions only: with no imaged NFT the newest imaged edition supplies the art,
+// without a unit, and the desk answers the same image the stored row holds.
 func TestDeskLatestMintMatchesScansForEditionsOnlyCollection(t *testing.T) {
 	db := catalogDB(t)
 	p := strings.Repeat("a", 56)
 	catalogAsset(t, db, p, "01", "5", "Edition", "ipfs://edition.png", 1)
 	refresh(t, db, p)
 	image, unit := liveLatestMint(t, db, p)
-	if image != "" || unit != "" {
+	if image != "ipfs://edition.png" || unit != "" {
 		t.Fatalf("fixture: live scans gave %q %q", image, unit)
 	}
 	requireDeskLatestMint(t, db, p, image, unit)

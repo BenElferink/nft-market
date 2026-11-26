@@ -593,8 +593,8 @@ const discoveryUnits = 48
 
 // Native discovery stops after the whole block that reaches this many minted
 // units. Per-unit native work is SQL only and fixed per-pull proofs dominate
-// (NFT-375). The commit, measured at about 1.6 s + 8.3 ms/unit over 48-93
-// units, must stay well under the 10 s source-lease renewal window (NFT-404);
+// (archived NFT-375). The commit, measured at about 1.6 s + 8.3 ms/unit over 48-93
+// units, must stay well under the 10 s source-lease renewal window (archived NFT-404);
 // see docs/adder-source.md for the extrapolation limits.
 const nativeDiscoveryUnits = 250
 
@@ -839,6 +839,11 @@ func (e *Engine) discover(ctx context.Context, j *queue.Job) (resultErr error) {
 		}
 		if current != databaseHeight && (e.historyEnabled() || len(blocks) > 0) {
 			return errors.New("chain checkpoint changed during pull")
+		}
+		if e.historyEnabled() {
+			if err := lockHistoryDatums(ctx, tx, plans); err != nil {
+				return err
+			}
 		}
 		var historyPolicies map[string]*policyMediaState
 		if e.historyEnabled() && len(blocks) > 1 {

@@ -22,6 +22,8 @@ import {
 } from "@aggro/types";
 import { CollectionQuotes } from "@/components/collection-quotes";
 import { CollectionSettingsButton } from "@/components/collection-settings-form";
+import { OwnerOnly } from "@/components/owner-only";
+import { collectionOwnerKey } from "@/lib/owner";
 import { CopyButton } from "@/components/copy-button";
 import { OfferForm } from "@/components/offer-form";
 import { NativeAssets } from "@/components/native-assets";
@@ -32,10 +34,10 @@ import { AssetExplorer } from "@/components/catalog-desks";
 import { ActivityFeed } from "@/components/activity-feed";
 import { Drawer } from "@/components/drawer";
 import { TxConfirmDrawer } from "@/components/tx-confirm-drawer";
-import { VirtualList } from "@/components/virtual-grid";
+import { WindowFeed } from "@/components/window-feed";
 import { publicAPI } from "@/lib/public-api";
-import { useInfiniteResults } from "@/lib/use-infinite-results";
-import { InfiniteResultsStatus } from "@/components/infinite-results-status";
+import { useDeskFeed } from "@/lib/use-desk-feed";
+import { feedRestoreKey } from "@/lib/scroll-restore";
 import { XGlyph } from "@/components/brand-marks";
 import { TruncatedAddress } from "@/components/truncated-address";
 import { OfferRowActions } from "@/components/offer-row-actions";
@@ -88,6 +90,8 @@ function PanelStatus({ state, what }: { state: PanelState; what: string }) {
   );
 }
 
+const offerKey = (offer: Offer) => offer.projectionId ?? offer.id;
+
 export function CollectionDesk({
   collection,
   listings,
@@ -98,6 +102,7 @@ export function CollectionDesk({
   discovery,
   deskState,
   activityState,
+  onActivityOpen,
 }: {
   collection: CollectionRecord;
   listings: Listing[];
@@ -110,6 +115,8 @@ export function CollectionDesk({
   deskState?: PanelState;
   /** Set while activity is loading or has failed. */
   activityState?: PanelState;
+  /** Called as the activity drawer opens, so its feed is read only when someone looks. */
+  onActivityOpen?: () => void;
 }) {
   const session = useWalletSession();
   const identity = sessionIdentity(session);
@@ -157,19 +164,34 @@ export function CollectionDesk({
     [listings, venue],
   );
   const offerQueryKey = JSON.stringify({ policy: collection.policyId, venue });
-  const loadOffers = useCallback(async (offset: number, signal: AbortSignal) => {
+  const fetchOffers = useCallback(async (offset: number, limit: number, signal: AbortSignal) => {
     const { policy, venue } = JSON.parse(offerQueryKey);
-    const page = await publicAPI.collectionDesk({ path: { chain: "cardano", policy }, query: { view: "offers", venue, limit: 50, offset }, signal });
+    const page = await publicAPI.collectionDesk({ path: { chain: "cardano", policy }, query: { view: "offers", venue, limit, offset }, signal });
     return { items: page.offers, hasMore: page.hasMoreOffers ?? false };
   }, [offerQueryKey]);
-  const offerResults = useInfiniteResults({ enabled: infinite !== undefined, queryKey: offerQueryKey,
-    initialKey: JSON.stringify({ policy: collection.policyId, venue: undefined }), initialItems: offers,
-    initialHasMore: infinite?.hasMoreOffers ?? false, pageSize: 50, loadPage: loadOffers,
-    getKey: (offer: Offer) => offer.id });
-  const collectionOffers = useMemo(
-    () => offersForCollection(offerResults.items, collection.policyId).filter((offer) => matchesVenue(offer.venue, venue)),
-    [offerResults.items, collection.policyId, venue],
+  const ownOffers = useCallback(
+    (items: Offer[]) => offersForCollection(items, collection.policyId).filter((offer) => matchesVenue(offer.venue, venue)),
+    [collection.policyId, venue],
   );
+  const localOffers = useMemo(() => infinite ? [] : ownOffers(offers), [infinite, offers, ownOffers]);
+  const offerFeed = useDeskFeed({
+    infinite: infinite !== undefined, queryKey: offerQueryKey,
+    seedKey: JSON.stringify({ policy: collection.policyId, venue: undefined }), seed: offers, seedHasMore: infinite?.hasMoreOffers ?? false,
+    local: localOffers, fetchPage: fetchOffers, select: ownOffers, getKey: offerKey, label: "Results", estimatedItemHeight: 84,
+  });
+  // The depth chart reads the offers in memory: the server's first page until the feed has loaded.
+  const collectionOffers = useMemo(() => {
+    if (offerFeed.errorKind === "initial") return [];
+    if (!offerFeed.loaded) return ownOffers(offers);
+    const loaded: Offer[] = [];
+    for (let index = 0; index < offerFeed.count; index++) {
+      const offer = offerFeed.getItem(index);
+      if (offer) loaded.push(offer);
+    }
+    return loaded;
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the store reports changes through these counters
+  }, [offerFeed.loaded, offerFeed.errorKind, offerFeed.count, offerFeed.residentPages, offerFeed.key, offers, ownOffers]);
+  const offersPartial = (!offerFeed.loaded && (infinite?.hasMoreOffers ?? false)) || offerFeed.hasMore || offerFeed.atCheckpoint || offerFeed.residentPages < offerFeed.pageCount || offerFeed.ended === "ceiling";
   const pendingIntent: TxIntent | null = pending
     ? pending.kind === "buy"
       ? buyIntent([pending.listing], collectionRoyalty(pending.listing, [collection]))
@@ -239,7 +261,7 @@ export function CollectionDesk({
               </div>
             </div>
           </div>
-          <div className="absolute right-4 top-4 flex items-center gap-2">
+          <div className="absolute right-4 top-4 z-10 flex items-center gap-2">
             {collection.socials.twitter && !isDefaultCollectionTwitter(collection.socials.twitter) ? (
               <a
                 className="btn-ghost p-2"
@@ -252,23 +274,25 @@ export function CollectionDesk({
                 <XGlyph className="h-4 w-4" />
               </a>
             ) : null}
-            <CollectionSettingsButton
-              policyId={collection.policyId}
-              chain={collection.chain}
-              initial={{
-                revision: collection.revision,
-                title: collection.title,
-                description: collection.description,
-                ownerStakeKey: collection.ownerStakeKey ?? stakeAddressFrom(collection.ownerAddress) ?? "",
-                ownerAddress: collection.ownerAddress,
-                royaltyBps: collection.royaltyBps ?? 0,
-                logo: ownerCollectionMedia(collection.logo),
-                banner: ownerCollectionMedia(collection.banner),
-                twitter: collection.socials.twitter,
-                discord: collection.socials.discord,
-                website: collection.socials.website,
-              }}
-            />
+            <OwnerOnly ownerStakeKey={collectionOwnerKey(collection)}>
+              <CollectionSettingsButton
+                policyId={collection.policyId}
+                chain={collection.chain}
+                initial={{
+                  revision: collection.revision,
+                  title: collection.title,
+                  description: collection.description,
+                  ownerStakeKey: collection.ownerStakeKey ?? stakeAddressFrom(collection.ownerAddress) ?? "",
+                  ownerAddress: collection.ownerAddress,
+                  royaltyBps: collection.royaltyBps ?? 0,
+                  logo: ownerCollectionMedia(collection.logo),
+                  banner: ownerCollectionMedia(collection.banner),
+                  twitter: collection.socials.twitter,
+                  discord: collection.socials.discord,
+                  website: collection.socials.website,
+                }}
+              />
+            </OwnerOnly>
           </div>
         </div>
         <div className="border-t border-border p-3 sm:p-4">
@@ -293,7 +317,10 @@ export function CollectionDesk({
             data-active={activityOpen}
             aria-expanded={activityOpen}
             aria-haspopup="dialog"
-            onClick={() => setActivityOpen((open) => !open)}
+            onClick={() => {
+              if (!activityOpen) onActivityOpen?.();
+              setActivityOpen((open) => !open);
+            }}
           >
             <Activity aria-hidden="true" className="h-4 w-4" />Activity
           </button>
@@ -365,14 +392,17 @@ export function CollectionDesk({
               </label>
             ) : null}
             {ownAsks.length > 0 ? <p className="text-sm text-muted">Choose the exact NFT to sell. Compatible listed sources use one review. Other supported offers require recovery to your wallet and a new, separate review if the offer still applies.</p> : null}
-            <VirtualList
-              key={offerQueryKey}
-              items={collectionOffers}
-              getKey={(offer) => offer.projectionId ?? offer.id}
-              estimateRowHeight={72}
-              onEndReached={offerResults.loadMore}
-              empty={!offerResults.loading && !offerResults.error ? <p className="text-sm text-muted">No collection offers yet.</p> : null}
-              render={(offer) => {
+            <WindowFeed
+              feed={offerFeed}
+              variant="list"
+              label="Collection offers"
+              noun="offers"
+              restoreKey={feedRestoreKey(`/collections/${collection.policyId}/offers`, { venue })}
+              testId="offer-feed"
+              loadMoreTestId="offer-load-more"
+              estimateRowHeight={84}
+              empty={<p className="text-sm text-muted">No collection offers yet.</p>}
+              renderItem={(offer) => {
                 const isOfferor = controlsPayment(identity, offer.offeror);
                 const canFill = marketOrderCan(offer, "acceptOffer") && canFillOffers && !isOfferor && !networkError;
                 const chosen = selectedAsk;
@@ -381,7 +411,7 @@ export function CollectionDesk({
                 return (
                   <div
                     data-testid="offer-row"
-                    className="glass mb-2 flex flex-wrap items-center justify-between gap-3 p-3 text-sm"
+                    className="glass flex flex-wrap items-center justify-between gap-3 p-3 text-sm"
                   >
                     <div className="flex min-w-0 flex-wrap items-baseline gap-2">
                       <span>{formatAda(offer.amountLovelace, offer.chain ?? collection.chain)}</span>
@@ -416,14 +446,15 @@ export function CollectionDesk({
                 );
               }}
             />
-            <InfiniteResultsStatus loading={offerResults.loading} error={offerResults.error} retry={offerResults.retry} />
           </div>
-          <OfferDepthChart
-            offers={collectionOffers}
-            partial={offerResults.hasMore}
-            floorLovelace={collection.floorLovelace}
-            chain={collection.chain}
-          />
+          <div className="lg:sticky lg:top-24 lg:self-start">
+            <OfferDepthChart
+              offers={collectionOffers}
+              partial={offersPartial}
+              floorLovelace={collection.floorLovelace}
+              chain={collection.chain}
+            />
+          </div>
         </div>
       ) : null}
 

@@ -346,6 +346,8 @@ test("collection page shows assets first, offers on demand", async ({
   await expect(
     page.getByTestId("offer-row").first().getByTestId("offer-address"),
   ).toBeVisible();
+  // Rows scroll with the page and mount near the viewport: bring the last of them into view.
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
   await expect(
     page
       .getByTestId("offer-row")
@@ -459,17 +461,14 @@ test("lending is gone from the product", async ({ page }) => {
   await expectNotFoundPage(page);
 });
 
-test("collection settings open in a drawer and point non-owners at X", async ({
-  page,
-}) => {
+test("collection banners show guests no owner controls", async ({ page }) => {
   await openMarket(page, collectionPath(POLICY_HERO));
-  await page.getByTestId("collection-settings-open").click();
-  await expect(page.getByTestId("collection-settings-drawer")).toBeVisible();
-  await expect(page.getByTestId("owner-gate")).toBeVisible();
-  await expect(page.getByTestId("owner-x-link")).toHaveAttribute(
-    "href",
-    "https://x.com/aggro_pro",
-  );
+  await expect(
+    page.getByRole("heading", { name: "Aggro Heroes", exact: true }),
+  ).toBeVisible();
+  await expect(page.getByTestId("collection-settings-open")).toHaveCount(0);
+  await expect(page.getByTestId("collection-sync")).toHaveCount(0);
+  await expect(page.getByTestId("collection-resync")).toHaveCount(0);
 });
 
 test("cart opens as a drawer from the header", async ({ page }) => {

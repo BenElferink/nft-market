@@ -578,9 +578,26 @@ test("collection filters, tabs, activity and settings remain separate keyboard j
     "aria-selected",
     "true",
   );
-  await page.getByTestId("collection-settings-open").click();
-  await expect(page.getByTestId("owner-gate")).toBeVisible();
+  await expect(page.getByTestId("collection-settings-open")).toHaveCount(0);
+  await fits(page);
+});
+test("collection settings and sync are offered to the owner wallet and open in a drawer", async ({
+  page,
+}) => {
+  await prepare(page, "owner");
+  await open(page, collection);
+  const trigger = page.getByTestId("collection-settings-open");
+  await expect(trigger).toBeVisible();
+  await expect(page.getByTestId("collection-sync")).toBeVisible();
+  const resync = (await page.getByRole("button", { name: "Re-sync collection", exact: true }).boundingBox())!;
+  expect(resync.height).toBe(32);
+  expect(resync.width).toBeGreaterThanOrEqual(32);
+  await trigger.click();
+  await expect(page.getByTestId("collection-settings-drawer")).toBeVisible();
+  await expect(page.getByTestId("collection-settings")).toBeVisible();
+  await expect(page.getByTestId("owner-gate")).toHaveCount(0);
   await page.keyboard.press("Escape");
+  await expect(trigger).toBeFocused();
   await fits(page);
 });
 test("catalog failure retries and distinguishes unavailable from recovered not-found", async ({
@@ -1163,12 +1180,8 @@ for (const theme of ["light", "dark"] as const) {
     await expect(filters).toBeVisible();
     await page.keyboard.press("Escape");
     await open(page, collection);
-    const settingsTrigger = page.getByTestId("collection-settings-open");
-    await settingsTrigger.click();
-    await drawerGlass(page, "collection-settings-drawer", theme);
-    await expect(page.getByTestId("owner-gate")).toBeVisible();
-    await page.keyboard.press("Escape");
-    await expect(settingsTrigger).toBeFocused();
+    // A connected wallet that does not own the collection is not offered its settings.
+    await expect(page.getByTestId("collection-settings-open")).toHaveCount(0);
     const activityTrigger = page.getByTestId("collection-activity-open");
     await activityTrigger.click();
     const activity = await drawerGlass(page, "collection-activity-drawer", theme);

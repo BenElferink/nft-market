@@ -45,6 +45,20 @@ record on each call, and merging the filters into the lookup can do the same
 under stale or missing statistics
 (`TestArchiveDependenciesReadOnlyTheirTransaction`).
 
+Discovery and the archive's datum selection each write several
+`chain_history_datums` rows in one transaction. Discovery reveals datums in
+ledger order and holds them until its commit, so the selection must never wait
+on a datum row while it holds another (#273). The selection shares the
+eviction guard, then locks its rows in hash order with `FOR UPDATE SKIP LOCKED`
+before touching any archive row. It binds only the prefix below the first busy
+row, so the hash keyset skips nothing. If the first row is busy the pass leaves
+the keyset unchanged and still runs delivery and retention. A 5-second
+`lock_timeout` bounds its other waits. Discovery shares the guard and locks
+every existing row its pull reveals, in hash order, before the first block
+(`store.LockDatumRows`), the same order `PinHistoricalDatums` uses
+(`TestHistoryCommitAndArchiveDatumSelectionShareDatumRowOrder`,
+`TestArchiveDatumSelectionNeverWaitsOnDiscoveryDatumRows`).
+
 A worker claims at most 64 records and at most 16 MiB of original bytes. It
 individually gzip-compresses records, deterministically names the pack using both
 bytes and metadata, and conditionally creates it. Each record is at most
@@ -62,7 +76,10 @@ commit. A replaced/expired token cannot finalize a batch. Recovery claims are
 filtered by the configured network as well as fresh claims.
 
 Failures retain hot originals and pending outbox state, with a fixed failure
-code; they never manufacture a verified locator. Worker diagnostics expose counts
+code; they never manufacture a verified locator. The broker's maintenance loop
+retries object failures and SQL victims of a deadlock (`40P01`), serialization
+failure (`40001`) or lock wait (`55P03`) with backoff; any other SQL error
+stops the broker. Worker diagnostics expose counts
 and byte totals rather than credentials or object URLs. Archive maintenance is
 bounded background work, independent of browser traffic and source ingestion.
 
@@ -219,7 +236,7 @@ clear locators, drop receipts, reconstruct originals from JSON or loosen provide
 network, wallet or signing restrictions to work around an archive outage.
 
 Source/local qualification is separate from S3 IAM/lifecycle verification,
-production recovery, paid resource enrollment, deployment and NFT-199 activation.
+production recovery, paid resource enrollment, deployment and archived NFT-199 activation.
 No cloud objects or production payloads are changed by local fixture tests.
 
 ## Local verification

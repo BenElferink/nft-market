@@ -65,7 +65,7 @@ reporting latency or forced closure of an already-open stream. Qualification fla
 remain separate explicit gates; these error-handling changes do not enable them.
 
 Provider 429 cooldown is shared. Blockfrost remains default-off, with its existing
-absolute emergency expiry and durable per-minute/day budget from NFT-131. Admission
+absolute emergency expiry and durable per-minute/day budget from archived NFT-131. Admission
 does not enable paid fallback, change a tier or infer that an unknown datum is
 empty. A notice, authentication failure or unavailable database cannot silently
 route work to a paid source.
@@ -97,7 +97,7 @@ limits and are rejected by this implementation. Continuing Free program approval
 renewal and expiry are unavailable facts; a selected Free UI and displayed zero
 usage do not establish them. An operator must decide future capacity and any paid
 transition. Ben's one-time acceptance of the current Free key exposure permits the
-current Free work; [NFT-202](https://linear.app/yulegent/issue/NFT-202) requires
+current Free work; #214 requires
 rotation and secure handling before a future paid transition.
 
 ## Expired owners and confirmed recovery
@@ -140,12 +140,46 @@ bypassing backoff. Private conservative helpers are not granted to runtime roles
 
 `AdmissionLease.OnExpireChecked` remains bound before upstream I/O; ordinary
 shutdown closes the transport before release. An unconfirmed local close or lost
-release is recorded for automatic Ogmios recovery. Generic/UTxORPC sessions and
-the Adder relay keep their conservative confirmed-termination boundary. The
-schema-owner-only `provider_session_confirm_terminated` helper remains available
-for separately authorized conservative recovery outside an open automatic
-episode, with exact expired owner/token and reviewed physical-termination receipt.
-A receipt digest alone never proves remote closure.
+release is recorded for automatic Ogmios recovery. A generic/UTxORPC release that
+fails while its transport is already closed is retried in the background for
+about three minutes by the same process (SQL release needs only the exact owner
+and token), because nothing else reconciles that row. Generic sessions keep their
+conservative confirmed-termination boundary. UTxO RPC keeps it too, with one
+bounded exception (below). The schema-owner-only
+`provider_session_confirm_terminated` helper remains available for separately
+authorized conservative recovery outside an open automatic episode, with exact
+expired owner/token and reviewed physical-termination receipt. A receipt digest
+alone never proves remote closure.
+
+### UTxO RPC expiry reclaim
+
+With the `utxorpc-expiry-reclaim-v1` forward upgrade installed, a UTxO RPC `take`
+reclaims an owner whose lease expired at least **30 seconds** earlier. Under the
+port row lock it writes an `automatic-expiry` row to
+`operations.provider_session_recoveries` for the exact expired owner and token
+(the confirmation digest is the SHA-256 of a fixed text naming the upgrade,
+network, port, owner, token and expiry), clears the owner and then runs the
+unchanged conservative routine, so the fair queue still picks the next owner.
+That admission advances the token, so the expired owner's `check`, `release` and
+frame callbacks are fenced. At most **6 reclaims per rolling hour and 24 per
+rolling 24 hours** per port are allowed; past that, `take` stays refused as
+before until the window frees or an operator confirms termination. Ogmios,
+the conservative routine and the owner confirmation path are unchanged.
+
+Why 30 seconds: the Adder bridge child arms a 7 second hard `os.Exit` timer at
+spawn, and its parent kills and waits for it before releasing the session. The
+child's sockets therefore close within 7 seconds of spawn, which is no later than
+a few seconds past lease expiry even at the minimum hold, so 30 seconds past expiry
+leaves a wide margin on a live host.
+
+Residual risk: a frozen (paused VM or process) or partitioned host stops its
+own timers, so its child and socket may outlive the grace, and the provider may
+still count that half-open connection. A reclaim can then briefly overlap two
+connections on the port. The 6/hour and 24/day ceiling bounds how often this can
+happen, a provider `RESOURCE_EXHAUSTED` still imposes the shared 30 second
+cooldown, and each reclaim leaves a durable receipt row. A receipt here records
+expiry, not proof of remote closure. Install and rollback steps are in
+[database bootstrap](render-database-baseline.md#utxo-rpc-expiry-reclaim-forward-upgrade).
 
 Durable queue work defers typed provider admission/recovery failures by recording
 a fixed `last_error` and future `run_at` on the same unfinished job. It advances

@@ -4,12 +4,12 @@ import { useEffect, useState, type ReactNode } from "react";
 import { approvedReleases } from "@aggro/tx/approved-release";
 import { readAppNetwork } from "@aggro/tx";
 import { publicAPI } from "@/lib/public-api";
-import { TradingContext, useTradingUnavailable } from "@/components/trading-context";
+import { TradingContext, TRADING_CHECKING_MESSAGE, TRADING_RELEASE_PENDING_MESSAGE, useTradingUnavailable } from "@/components/trading-context";
 
 export { useTradingUnavailable } from "@/components/trading-context";
 
 export function TradingStatusProvider({ children }: { children: ReactNode }) {
-  const [message, setMessage] = useState<string | null>("Checking Aggro trading availability…");
+  const [message, setMessage] = useState<string | null>(TRADING_CHECKING_MESSAGE);
   useEffect(() => {
     const controller = new AbortController();
     async function check() {
@@ -19,7 +19,7 @@ export function TradingStatusProvider({ children }: { children: ReactNode }) {
         const approved = approvedReleases[network];
         if (controller.signal.aborted) return;
         if (config.network !== network) setMessage("Trading is unavailable: the API network differs from this storefront.");
-        else if (!approved || !config.tradingAvailable || !config.release) setMessage("Aggro trading is unavailable while its contract release is being prepared. You can browse the catalog and external listings.");
+        else if (!approved || !config.tradingAvailable || !config.release) setMessage(TRADING_RELEASE_PENDING_MESSAGE);
         else if (config.release.id !== approved.id || config.release.seed !== approved.seed) setMessage("Trading is unavailable: the contract release needs verification.");
         else setMessage(null);
       } catch {

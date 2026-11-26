@@ -4,6 +4,7 @@ package backup
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -14,6 +15,7 @@ import (
 	"io"
 	"os"
 	"path"
+	"regexp"
 	"runtime/debug"
 	"strings"
 	"sync"
@@ -30,12 +32,21 @@ import (
 const ChunkBytes int64 = 128 << 20
 const MaxDumpBytes int64 = 20 << 30
 
-// Interim bounds until the manifest is split (NFT-373). The byte bound holds
+// Interim bounds until the manifest is split (#249). The byte bound holds
 // maxReferences at 328 bytes each, the longest writer-generated locator with a
 // 32-character version ID; the job's 512 MiB and 45 minutes bound both.
 const MaxManifestBytes = 48 << 20
 const maxReferences = 150000
+
+// Reader ceilings for manifest v2 (#249). Raising any of them later needs a
+// reader with the new ceiling rolled out before a writer that uses it.
+const referenceSegmentBytes = 16 << 20 // largest reference segment object
+const maxReferenceSegments = 1024
+const maxReferencesV2 = 10_000_000
+
 const lockID int64 = 718300049
+
+var hexDigest = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 var ErrBusy = errors.New("another backup is running")
 
@@ -76,6 +87,37 @@ type Manifest struct {
 	Chunks           []objectstore.Locator `json:"chunks"`
 	References       []objectstore.Locator `json:"references"`
 }
+
+// ManifestV2 lists source references in hashed reference segments instead of
+// inline. Each segment is an immutable object in the run directory named
+// references-%06d.ndjson; every line is json.Marshal of one Locator plus "\n",
+// strictly increasing by (bucket, key, versionId) across all segments.
+// ReferencesSHA256 is the SHA-256 of all segment bytes concatenated in order.
+// The manifest bytes must equal json.Marshal of this struct, field order included.
+type ManifestV2 struct {
+	Version           int                   `json:"version"`
+	ID                string                `json:"id"`
+	DatabaseIdentity  string                `json:"databaseIdentity"`
+	SchemaChecksum    string                `json:"schemaChecksum"`
+	SnapshotAt        time.Time             `json:"snapshotAt"`
+	Format            string                `json:"format"`
+	DumpSHA256        string                `json:"dumpSha256"`
+	DumpBytes         int64                 `json:"dumpBytes"`
+	Chunks            []objectstore.Locator `json:"chunks"`
+	ReferenceSegments []objectstore.Locator `json:"referenceSegments"`
+	ReferenceCount    int                   `json:"referenceCount"`
+	ReferencesSHA256  string                `json:"referencesSha256"`
+}
+
+// manifestRecord is an authenticated manifest of either version. For v2 the
+// embedded References is nil: read references only through forEachReference.
+type manifestRecord struct {
+	Manifest
+	segments []objectstore.Locator
+	count    int
+	digest   string
+}
+
 type QualificationProof struct {
 	SnapshotAt       time.Time `json:"snapshotAt"`
 	Chunks           int       `json:"chunks"`
@@ -158,7 +200,7 @@ func Run(ctx context.Context, pool *pgxpool.Pool, objects Objects, options Optio
 			if e = conn.QueryRow(ctx, `SELECT sha256 FROM operations.database_identity WHERE singleton`).Scan(&checksum); e != nil || manifest.ID != result.ID || manifest.SchemaChecksum != checksum {
 				return Result{}, errors.New("qualification manifest identity mismatch")
 			}
-			proof, e := qualificationProof(ctx, conn, result, manifest)
+			proof, e := qualificationProof(ctx, conn, result, manifest.Manifest)
 			if e != nil {
 				return Result{}, e
 			}
@@ -396,12 +438,19 @@ func (w *boundedWriter) Write(p []byte) (int, error) {
 }
 
 // Reconstruct verifies an exact manifest version and every ordered chunk before
-// returning a private temporary file. It never connects to a restore database.
+// returning a private temporary file. For a v2 manifest it first downloads and
+// verifies every reference segment, so no file exists for a bad restore point.
+// It never connects to a restore database.
 // The caller must close and remove the file; partial files are always removed.
 func Reconstruct(ctx context.Context, objects Objects, locator objectstore.Locator) (file *os.File, err error) {
 	m, err := readManifest(ctx, objects, locator)
 	if err != nil {
 		return nil, err
+	}
+	if m.Version == 2 {
+		if err = forEachReference(ctx, objects, m, nil); err != nil {
+			return nil, err
+		}
 	}
 	file, err = os.CreateTemp("", "aggro-restore-*.dump")
 	if err != nil {
@@ -428,17 +477,49 @@ func Reconstruct(ctx context.Context, objects Objects, locator objectstore.Locat
 	return file, err
 }
 
-func readManifest(ctx context.Context, objects Objects, locator objectstore.Locator) (Manifest, error) {
+// ReadReferences authenticates the manifest and calls fn once per source
+// reference, in manifest order. For v2, each segment's lines reach fn only after
+// that segment's bytes are verified; the count and aggregate digest are checked
+// at the end. Any non-nil return means the caller must discard everything fn
+// received. fn may be nil (verify only); an error from fn is returned unchanged.
+func ReadReferences(ctx context.Context, objects Objects, manifest objectstore.Locator, fn func(objectstore.Locator) error) error {
+	m, err := readManifest(ctx, objects, manifest)
+	if err != nil {
+		return err
+	}
+	return forEachReference(ctx, objects, m, fn)
+}
+
+func readManifest(ctx context.Context, objects Objects, locator objectstore.Locator) (manifestRecord, error) {
 	if objects == nil || locator.Validate() != nil || locator.Size > MaxManifestBytes {
-		return Manifest{}, errors.New("invalid backup manifest locator")
+		return manifestRecord{}, errors.New("invalid backup manifest locator")
 	}
 	var buf bytes.Buffer
 	w := &boundedWriter{Writer: &buf, remaining: MaxManifestBytes}
 	if err := objects.Copy(ctx, locator, w); err != nil {
-		return Manifest{}, err
+		return manifestRecord{}, err
 	}
+	raw := buf.Bytes()
+	var probe struct {
+		Version int `json:"version"`
+	}
+	if json.Unmarshal(raw, &probe) != nil {
+		return manifestRecord{}, errors.New("invalid backup manifest")
+	}
+	switch probe.Version {
+	case 1:
+		m, err := readManifestV1(raw, locator)
+		return manifestRecord{Manifest: m}, err
+	case 2:
+		return readManifestV2(raw, locator)
+	}
+	return manifestRecord{}, errors.New("invalid backup manifest")
+}
+
+// readManifestV1 keeps the v1 rules exactly as they were before v2 existed.
+func readManifestV1(raw []byte, locator objectstore.Locator) (Manifest, error) {
 	var m Manifest
-	d := json.NewDecoder(&buf)
+	d := json.NewDecoder(bytes.NewReader(raw))
 	d.DisallowUnknownFields()
 	if d.Decode(&m) != nil || d.Decode(new(any)) != io.EOF || m.Version != 1 || m.DatabaseIdentity != baseline.Identity || m.Format != "postgresql-18-custom" || m.DumpBytes < 1 || m.DumpBytes > MaxDumpBytes || len(m.Chunks) == 0 || len(m.Chunks) > int(MaxDumpBytes/ChunkBytes)+1 || len(m.References) > maxReferences {
 		return Manifest{}, errors.New("invalid backup manifest")
@@ -467,9 +548,136 @@ func readManifest(ctx context.Context, objects Objects, locator objectstore.Loca
 	return m, nil
 }
 
+// readManifestV2 checks the canonical v2 manifest and its segment list. It never
+// fetches a segment; forEachReference verifies their contents.
+func readManifestV2(raw []byte, locator objectstore.Locator) (manifestRecord, error) {
+	var m ManifestV2
+	d := json.NewDecoder(bytes.NewReader(raw))
+	d.DisallowUnknownFields()
+	if d.Decode(&m) != nil || d.Decode(new(any)) != io.EOF {
+		return manifestRecord{}, errors.New("invalid backup manifest")
+	}
+	// Canonical bytes refuse what the decoder tolerates: other key cases,
+	// duplicate keys, whitespace, a null or absent segment list.
+	canonical, err := json.Marshal(m)
+	if err != nil || !bytes.Equal(raw, canonical) || m.Version != 2 || m.DatabaseIdentity != baseline.Identity || m.Format != "postgresql-18-custom" || m.DumpBytes < 1 || m.DumpBytes > MaxDumpBytes || len(m.Chunks) == 0 || len(m.Chunks) > int(MaxDumpBytes/ChunkBytes)+1 || !hexDigest.MatchString(m.DumpSHA256) {
+		return manifestRecord{}, errors.New("invalid backup manifest")
+	}
+	dir := path.Dir(locator.Key)
+	if id, e := uuid.Parse(m.ID); e != nil || id == uuid.Nil || id.String() != m.ID || m.SnapshotAt.IsZero() || !hexDigest.MatchString(m.SchemaChecksum) || path.Base(dir) != m.ID {
+		return manifestRecord{}, errors.New("invalid backup snapshot identity")
+	}
+	for _, l := range m.Chunks {
+		if l.Validate() != nil {
+			return manifestRecord{}, errors.New("invalid backup reference")
+		}
+	}
+	var total int64
+	keys := map[string]bool{locator.Key: true}
+	for i, l := range m.Chunks {
+		if keys[l.Key] || l.Bucket != locator.Bucket || l.Key != dir+fmt.Sprintf("/part-%06d.dump", i) || l.Size > ChunkBytes || total > m.DumpBytes-l.Size {
+			return manifestRecord{}, errors.New("invalid backup chunk sequence")
+		}
+		keys[l.Key] = true
+		total += l.Size
+	}
+	if total != m.DumpBytes {
+		return manifestRecord{}, errors.New("backup extent mismatch")
+	}
+	segs := m.ReferenceSegments
+	if segs == nil || m.ReferenceCount < 0 || m.ReferenceCount > maxReferencesV2 || (len(segs) == 0) != (m.ReferenceCount == 0) || len(segs) > maxReferenceSegments || m.ReferenceCount < len(segs) || !hexDigest.MatchString(m.ReferencesSHA256) {
+		return manifestRecord{}, errors.New("invalid backup reference segments")
+	}
+	for i, l := range segs {
+		if l.Validate() != nil || keys[l.Key] || l.Bucket != locator.Bucket || l.Key != dir+fmt.Sprintf("/references-%06d.ndjson", i) || l.Size > referenceSegmentBytes {
+			return manifestRecord{}, errors.New("invalid backup reference segments")
+		}
+		keys[l.Key] = true
+	}
+	return manifestRecord{
+		Manifest: Manifest{Version: 2, ID: m.ID, DatabaseIdentity: m.DatabaseIdentity, SchemaChecksum: m.SchemaChecksum, SnapshotAt: m.SnapshotAt, Format: m.Format, DumpSHA256: m.DumpSHA256, DumpBytes: m.DumpBytes, Chunks: m.Chunks},
+		segments: segs, count: m.ReferenceCount, digest: m.ReferencesSHA256,
+	}, nil
+}
+
+// compareReferences orders references by the pin key (bucket, key, versionId).
+func compareReferences(a, b objectstore.Locator) int {
+	return cmp.Or(strings.Compare(a.Bucket, b.Bucket), strings.Compare(a.Key, b.Key), strings.Compare(a.VersionID, b.VersionID))
+}
+
+// forEachReference calls fn for every reference of an authenticated manifest.
+// A v2 segment is buffered (at most referenceSegmentBytes, one reused buffer) and
+// parsed only after Copy returns nil: Copy may write bytes before its hash check.
+func forEachReference(ctx context.Context, objects Objects, m manifestRecord, fn func(objectstore.Locator) error) error {
+	if m.Version != 2 {
+		for _, l := range m.References {
+			if fn != nil {
+				if err := fn(l); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	}
+	h := sha256.New()
+	n := 0
+	var prev objectstore.Locator
+	var buf bytes.Buffer
+	for i, seg := range m.segments {
+		buf.Reset()
+		buf.Grow(int(seg.Size))
+		if err := objects.Copy(ctx, seg, &boundedWriter{Writer: &buf, remaining: seg.Size}); err != nil {
+			return fmt.Errorf("backup reference segment %d unavailable: %w", i, err)
+		}
+		data := buf.Bytes()
+		if int64(len(data)) != seg.Size || data[len(data)-1] != '\n' {
+			return fmt.Errorf("invalid backup reference at segment %d line %d", i, bytes.Count(data, []byte{'\n'})+1)
+		}
+		h.Write(data)
+		rest := data[:len(data)-1]
+		for line := 1; ; line++ {
+			raw, next, more := bytes.Cut(rest, []byte{'\n'})
+			var l objectstore.Locator
+			if len(raw) == 0 || json.Unmarshal(raw, &l) != nil || l.Validate() != nil {
+				return fmt.Errorf("invalid backup reference at segment %d line %d", i, line)
+			}
+			if canonical, err := json.Marshal(l); err != nil || !bytes.Equal(canonical, raw) {
+				return fmt.Errorf("invalid backup reference at segment %d line %d", i, line)
+			}
+			if n++; n > m.count {
+				return errors.New("backup reference count mismatch")
+			}
+			if n > 1 && compareReferences(l, prev) <= 0 {
+				return fmt.Errorf("backup references out of order at segment %d line %d", i, line)
+			}
+			if fn != nil {
+				if err := fn(l); err != nil {
+					return err
+				}
+			}
+			prev = l
+			if !more {
+				break
+			}
+			rest = next
+		}
+	}
+	if n != m.count {
+		return errors.New("backup reference count mismatch")
+	}
+	if hex.EncodeToString(h.Sum(nil)) != m.digest {
+		return errors.New("backup references checksum mismatch")
+	}
+	return nil
+}
+
 // Validate every committed pin, not merely its count. Repeated source locators
 // are deduplicated exactly as the SQL primary key deduplicates them.
 func qualificationProof(ctx context.Context, conn *pgxpool.Conn, result Result, m Manifest) (*QualificationProof, error) {
+	// v2 pins only new references (#305), so its pin set is not m.References.
+	if m.Version != 1 {
+		return nil, errors.New("qualification manifest version unsupported")
+	}
 	type pin struct{ bucket, key, version string }
 	expected := map[pin]string{}
 	for _, l := range append(append(append([]objectstore.Locator{}, m.References...), m.Chunks...), result.Manifest) {

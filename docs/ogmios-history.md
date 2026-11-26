@@ -339,7 +339,7 @@ The original failure is resolved in the same transaction as the replacement job,
 handoff does not claim the replacement has finished.
 
 Track implementation status, audit findings, rollout evidence and backfill progress
-in [Linear](https://linear.app/yulegent/issue/YUL-6/finish-audit-and-deploy-ogmios-derived-historical-indexing).
+in GitHub Issues (formerly archived Linear issue YUL-6).
 Verify those results for the exact deployed source; earlier discovery progress
 does not establish complete catalog or market history.
 
@@ -392,8 +392,8 @@ Adder source does not silently select JSON replay.
 Ogmios and legacy discovery stops after a block reaches 48 distinct minted units,
 bounding the Ogmios session hold and the per-unit `sync-asset` burst. Native
 (`HISTORY_SOURCE=adder`) discovery uses 250, because its per-unit commit work is
-SQL only and the fixed per-pull proofs dominate (NFT-375); the commit
-must stay well under the 10 s source-lease renewal window (NFT-404); see
+SQL only and the fixed per-pull proofs dominate (archived NFT-375); the commit
+must stay well under the 10 s source-lease renewal window (archived NFT-404); see
 [the Adder source](adder-source.md) for the measured fit and its limits. Metadata-only repair also uses 250 to
 amortize authenticated connections through dense mint segments without
 increasing concurrency. Every threshold finishes the whole block, so the last
@@ -402,7 +402,9 @@ Each discovery pull logs one INFO line, `history pull`, whether it succeeds
 or fails: `source` (`native` or `ogmios`; a native outage that falls back to
 Ogmios logs both), `stop_reason`, `blocks`, `bytes`, `minted_units`,
 `from_height`/`from_slot`, `to_height`/`to_slot`, and millisecond durations
-`open_ms` (checkpoint proof plus process/session setup), `stream_ms`,
+`open_ms` (checkpoint proof plus process/session setup), `session_wait_ms`
+(the part of the open spent waiting for the shared native session slot; 0 on
+Ogmios), `stream_ms`,
 `stability_ms` (native only), `decode_ms`, `commit_ms`, `ack_ms` and
 `total_ms`, plus `media_queries`, the number of latest-mint artwork statements
 the multi-block commit ran. It counts only those evaluations: single-block pulls
@@ -413,7 +415,11 @@ or 90 s Ogmios time budget), `tip` (stable-tip cutoff), `provider_yield`
 (source ended after buffering blocks), `yield` (no new block; logged at
 DEBUG and not kept as the last pull), `target`
 (metadata repair; not logged) and `error`. Failures add a fixed `error_class`
-and never the raw error text. Compare `total_ms` against `stream_ms` to see
+and never the raw error text: `context`, `rollback`, `evidence`, `unavailable`,
+`throttled` (bridge resource-exhausted), `admission` (a capacity or session
+wait ran out), `admission_unavailable` (shared admission SQL failed),
+`lease_lost` and `other`. A failed native open also adds `error_phase`: `proof`,
+`spawn`, `request_rate`, `bridge_verify`, `session` or `bridge_open`. Compare `total_ms` against `stream_ms` to see
 fixed per-pull overhead; the last pull is also in the worker snapshot
 ([capacity snapshots](continuous-worker.md#private-capacity-snapshots)).
 
