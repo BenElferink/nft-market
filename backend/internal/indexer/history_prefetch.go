@@ -42,6 +42,9 @@ const (
 	// session wait, the bridge child's seven-second process budget and its
 	// one-second exit allowance.
 	prefetchBudget = prefetchSessionWait + 9*time.Second
+	// discardWait bounds how long a pull waits, under the gate, for a canceled
+	// prefetch to close its session.
+	discardWait = 2 * time.Second
 )
 
 type nativePrefetch struct {
@@ -54,11 +57,12 @@ type nativePrefetch struct {
 	done       chan struct{}
 
 	// Written by the prefetch goroutine before done closes.
-	pull      historyPull
-	stream    provider.ChainStream
-	err       error
-	streamDur time.Duration
-	streamSQL time.Duration
+	sessionWait time.Duration
+	pull        historyPull
+	stream      provider.ChainStream
+	err         error
+	streamDur   time.Duration
+	streamSQL   time.Duration
 }
 
 type prefetchState struct {
@@ -199,6 +203,9 @@ func (e *Engine) startNativePrefetch(ctx context.Context, cp provider.Checkpoint
 			pf.err = err
 			return
 		}
+		if w, ok := s.(provider.SessionWaiter); ok {
+			pf.sessionWait = w.SessionWait()
+		}
 		started := time.Now()
 		p, pullErr := pullNativeHistoryBounded(pctx, s, succ, nil, nativeDiscoveryUnits, nil)
 		closeErr := s.Close()
@@ -214,8 +221,17 @@ func (e *Engine) startNativePrefetch(ctx context.Context, cp provider.Checkpoint
 // caller holds the proof gate and has already taken the retained proof.
 func (e *Engine) consumeNativePrefetch(ctx context.Context, pf *nativePrefetch, cp provider.Checkpoint, blocks []Block, unitLimit int, target *Block, proof provider.CheckpointProof, reusable bool, tr *historyPullTrace) (historyPull, provider.ChainStream, string) {
 	discard := func(reason string) (historyPull, provider.ChainStream, string) {
+		// Canceling closes the bridge child at once. Wait briefly for its
+		// session to close so this pull's own open rarely queues behind it, but
+		// never hold the proof gate on it: the turn bounds any later wait.
 		pf.cancel()
-		<-pf.done
+		timer := time.NewTimer(discardWait)
+		defer timer.Stop()
+		select {
+		case <-pf.done:
+		case <-timer.C:
+		case <-ctx.Done():
+		}
 		return historyPull{}, nil, "discarded:" + reason
 	}
 	lease := store.WorkerLeaseFromContext(ctx)
@@ -254,6 +270,7 @@ func (e *Engine) consumeNativePrefetch(ctx context.Context, pf *nativePrefetch, 
 	tr.open = time.Since(tr.started)
 	tr.stream = pf.streamDur
 	tr.streamSQL = pf.streamSQL
+	tr.sessionWait = pf.sessionWait
 	return pf.pull, pf.stream, "used"
 }
 

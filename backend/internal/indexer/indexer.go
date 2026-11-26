@@ -892,6 +892,7 @@ func (e *Engine) discoverCommit(ctx context.Context, tx pgx.Tx, j *queue.Job, da
 	if pending, err := e.metadataRepairPending(ctx, tx); err != nil {
 		return err
 	} else if pending {
+		e.dropNativePrefetch("repair")
 		return e.enqueueMetadataRepair(ctx, tx, j.ID)
 	}
 	cursorSQL := `SELECT height FROM block_cursors WHERE chain='cardano' FOR UPDATE`
