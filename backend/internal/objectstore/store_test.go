@@ -68,7 +68,7 @@ func (f *fakeS3) GetObject(_ context.Context, in *s3.GetObjectInput, _ ...func(*
 	f.lastGet = in
 	b := append([]byte(nil), f.body...)
 	total := len(b)
-	out := &s3.GetObjectOutput{VersionId: aws.String(f.version), ContentLength: aws.Int64(int64(len(b)))}
+	out := &s3.GetObjectOutput{VersionId: aws.String(f.version), ContentLength: aws.Int64(int64(len(b))), ChecksumSHA256: aws.String(f.checksum)}
 	if in.Range != nil {
 		var first, last int
 		if _, err := fmt.Sscanf(*in.Range, "bytes=%d-%d", &first, &last); err != nil {
@@ -209,5 +209,22 @@ func TestRangePinsVersionAndValidatesBoundedResponse(t *testing.T) {
 	s, f, l = fixture()
 	if _, _, err := s.Range(context.Background(), l.Bucket, l.Key, l.VersionID, ^uint64(0), 2, 1024); err == nil || f.gets != 0 {
 		t.Fatal("overflow reached SDK")
+	}
+}
+
+func TestReadCurrentVerifiesChecksumAndBound(t *testing.T) {
+	store, fake, _ := fixture()
+	if got, err := store.ReadCurrent(context.Background(), "media/item", 1<<10); err != nil || !bytes.Equal(got, fake.body) || fake.lastGet.VersionId != nil {
+		t.Fatalf("%q %v", got, err)
+	}
+	if _, err := store.ReadCurrent(context.Background(), "media/item", 1); !errors.Is(err, ErrConflict) {
+		t.Fatalf("oversize object must be refused: %v", err)
+	}
+	fake.fault = "body"
+	if _, err := store.ReadCurrent(context.Background(), "media/item", 1<<10); !errors.Is(err, ErrConflict) {
+		t.Fatalf("corrupt bytes must be refused: %v", err)
+	}
+	if _, err := store.ReadCurrent(context.Background(), "other/item", 1<<10); err == nil {
+		t.Fatal("key outside the configured prefix must be refused")
 	}
 }

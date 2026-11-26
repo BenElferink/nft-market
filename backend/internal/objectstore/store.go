@@ -29,6 +29,9 @@ import (
 const MaxUploadBytes int64 = 256 * 1024 * 1024
 
 var ErrConflict = errors.New("immutable object identity conflicts")
+
+// ErrNotFound reports that no current version of a key exists.
+var ErrNotFound = errors.New("object not found")
 var bucketName = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$`)
 var digest = regexp.MustCompile(`^[a-f0-9]{64}$`)
 
@@ -184,6 +187,40 @@ func (s *Store) Copy(ctx context.Context, l Locator, to io.Writer) error {
 		return ErrConflict
 	}
 	return nil
+}
+
+// ReadCurrent reads the current version of a small immutable object whose
+// version was not recorded, verifying the bytes against the stored SHA-256
+// checksum. Keys are written once (If-None-Match), so the current version is the
+// only version. It never reads more than max bytes.
+func (s *Store) ReadCurrent(ctx context.Context, key string, max int64) ([]byte, error) {
+	if s.Client == nil || max < 1 || s.checkKey(key) != nil {
+		return nil, errors.New("invalid object read")
+	}
+	got, err := s.Client.GetObject(ctx, &s3.GetObjectInput{Bucket: aws.String(s.Bucket), Key: aws.String(key), ChecksumMode: types.ChecksumModeEnabled})
+	if err != nil {
+		var missing *types.NoSuchKey
+		if errors.As(err, &missing) {
+			return nil, ErrNotFound
+		}
+		return nil, errors.New("object unavailable")
+	}
+	if got == nil || got.Body == nil {
+		return nil, ErrConflict
+	}
+	defer got.Body.Close()
+	if aws.ToBool(got.DeleteMarker) || aws.ToInt64(got.ContentLength) > max || aws.ToString(got.ChecksumSHA256) == "" {
+		return nil, ErrConflict
+	}
+	body, err := io.ReadAll(io.LimitReader(got.Body, max+1))
+	if err != nil || int64(len(body)) > max {
+		return nil, ErrConflict
+	}
+	sum := sha256.Sum256(body)
+	if base64.StdEncoding.EncodeToString(sum[:]) != aws.ToString(got.ChecksumSHA256) {
+		return nil, ErrConflict
+	}
+	return body, nil
 }
 
 // VerifiedFile spools bounded data before returning a reader, so callers never

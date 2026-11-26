@@ -350,6 +350,40 @@ this independent snapshot. Full referenced-object downloads, packet comparison,
 populated native PITR, restored jobs/tail/readiness and RPO/RTO remain separate
 recovery acceptance steps.
 
+## Catalogue shrink alarm
+
+After a daily run's receipt is committed and its result printed, `dbbackup`
+counts the catalogue and compares it with the previous complete daily run
+(`internal/catalogueguard`). It cannot stop a backup from being written. A
+qualification run skips it.
+
+- **Counts:** `catalogue.collections`, `catalogue.assets` rows,
+  `catalogue.chain_history_assets` rows and its zero-quantity rows (burns), plus
+  the history cursor's slot and `covered_slot`. One read-only transaction,
+  exact `count(*)`, `statement_timeout` 120 s, no parallel workers. The guard
+  has its own 8-minute context.
+- **Where they live:** one small JSON object, `catalogue-counts.json`, in the
+  run's own object directory next to the manifest. No table and no new role
+  privilege. The previous run's object is found through its `backup_runs`
+  `object_key` (up to five runs back) and read by its stored SHA-256 checksum.
+  The counts are also logged to stderr as `catalogue counts: {...}`.
+- **Rule:** collections and history rows never drop; any drop alerts, with no
+  percentage slack. Asset rows may drop only by the burns allowance: the rise
+  in zero-quantity history rows since the previous check, carried forward until
+  matched (projection can delete an asset a day or more after the ledger burn)
+  and expiring after 7 days. Growth never alerts and the first run only records.
+- **Reasons:** `collections_dropped`, `history_assets_dropped`,
+  `assets_dropped_beyond_burns`, `assets_dropped_while_caught_up` (the cursor is
+  within 4,320 slots of its coverage, where the caught-up prune legitimately
+  removes provider-derived assets no burn explains), `counts_timed_out`,
+  `counts_unavailable` and `counts_not_recorded`. A measurement failure is an
+  alert, never a pass.
+- **How it reaches the operator:** the process exits with code 3 after the
+  backup result is printed, and logs `backup complete; catalogue alert: ...`.
+  Code 1 remains a backup failure. Render's cron failure notification fires for
+  either, so read the log line to tell them apart. A rerun of the same run
+  reports the same verdict without measuring again.
+
 ## Recovery tooling and activation boundary
 
 For local archive reconstruction, run the same binary with no arguments and:
