@@ -221,10 +221,30 @@ test("request-time sitemap index and pages expose the complete canonical catalog
   expect(urls.has(`https://aggro.pro/collections/cardano/${POLICY_HERO}`)).toBe(
     true,
   );
-  await request.post(`${apiURL}/__fixture/failures`, {
+  // A failed ranges lookup must not take the index down: it keeps the static
+  // page, which needs no API, and drops only the ranges it could not read.
+  const staticPage = "https://aggro.pro/sitemap-page.xml?static=1";
+  const rangePages = locations.filter((location) => location !== staticPage);
+  expect(locations).toContain(staticPage);
+  expect(rangePages.length).toBeGreaterThan(0);
+  expect((await request.post(`${apiURL}/__fixture/failures`, {
+    data: { paths: ["/sitemap/ranges"] },
+  })).ok()).toBe(true);
+  const degraded = await request.get("/sitemap.xml");
+  expect(degraded.status()).toBe(200);
+  expect(
+    [...(await degraded.text()).matchAll(/<loc>([^<]+)<\/loc>/g)].map(
+      (match) => match[1].replaceAll("&amp;", "&"),
+    ),
+  ).toEqual([staticPage]);
+  // A page that reads the API still fails closed rather than serving a
+  // truncated catalog; the static page is unaffected.
+  expect((await request.post(`${apiURL}/__fixture/failures`, {
     data: { paths: ["/sitemap"] },
-  });
-  expect((await request.get("/sitemap.xml")).status()).toBe(503);
+  })).ok()).toBe(true);
+  const rangePage = new URL(rangePages[0]);
+  expect((await request.get(rangePage.pathname + rangePage.search)).status()).toBe(503);
+  expect((await request.get("/sitemap-page.xml?static=1")).status()).toBe(200);
 });
 
 test("home and asset outages remain unavailable rather than empty or not found", async ({

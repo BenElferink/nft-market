@@ -162,6 +162,7 @@ for (const width of [320, 768, 1440]) test(`HTML and file media use one API URL 
   await page.setViewportSize({ width, height: 900 });
   expect((await request.post(`${apiURL}/__fixture/media`, { data: { enabled: true, interactiveIpfs: true } })).ok()).toBe(true);
   const htmlUrl = fileMedia(1, true);
+  const legacyHtmlUrl = `${apiURL}/ipfs/${cid}/interactive.html`;
   const scriptUrl = `${htmlUrl}interactive.js`;
   const styleUrl = `${htmlUrl}interactive.css`;
   const modelUrl = fileMedia(3);
@@ -194,6 +195,7 @@ for (const width of [320, 768, 1440]) test(`HTML and file media use one API URL 
   await expect(page.getByRole("link", { name: "Open file via dedicated gateway", exact: true })).toHaveCount(0);
   await expect(page.getByTestId("asset-media").locator("iframe")).toHaveCount(0);
   for (const url of [htmlUrl, scriptUrl, styleUrl]) expect(requests.filter(requested => requested === url)).toHaveLength(1);
+  expect(requests).not.toContain(legacyHtmlUrl);
   expect(requests).not.toContain(modelUrl);
   await page.getByRole("button", { name: "File", exact: true }).click();
   await expect(page.getByRole("link", { name: "Open file", exact: true })).toHaveAttribute("href", fileUrl);

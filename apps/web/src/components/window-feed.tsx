@@ -142,7 +142,16 @@ export function WindowFeed<T>({
   useIsomorphicLayoutEffect(() => {
     rowHeights.current.clear();
     virtualizer.measure();
-    for (const node of listRef.current?.querySelectorAll<HTMLElement>("[data-index]") ?? []) virtualizer.measureElement(node);
+    // measure() empties the size cache but leaves the measured rows as they were until the next read, and
+    // measureElement skips its own read while the page is scrolling. A row that has not changed since would then
+    // look unchanged, never be stored again, and fall back to its estimate for good (a resize observer reports
+    // only a change), so rows overlap or leave gaps. Reading the items rebuilds them from the estimate first, and
+    // each mounted row's height is then stored against it directly.
+    virtualizer.getVirtualItems();
+    for (const node of listRef.current?.querySelectorAll<HTMLElement>("[data-index]") ?? []) {
+      virtualizer.measureElement(node);
+      virtualizer.resizeItem(Number(node.getAttribute("data-index")), virtualizer.options.measureElement(node, undefined, virtualizer));
+    }
   }, [cols, seeded, feed.key, virtualizer]);
 
   const virtualRows = virtualizer.getVirtualItems();

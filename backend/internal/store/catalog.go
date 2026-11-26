@@ -378,12 +378,17 @@ const collectionArtRule = 2
 
 // collectionArtPendingSQL selects collections whose stored art may predate rule
 // 2: art derived from assets (no owner-set or /media/ art) that has an imaged
-// latest mint but names no NFT unit, and that no pass has settled. A row rule 1
-// derived from an NFT already carries latestMintUnit and is the same row under
-// rule 2, so it is not selected. $2 is the rule as text.
+// latest mint but is not served by unit (no latestMintUnit, and not both
+// logoUnit and bannerUnit), and that no pass has settled. Units exist only for
+// IPFS art, so this covers non-IPFS art too. A row with both unit keys is served
+// by unit, and one rule 1 derived from an NFT is the same row under rule 2, so
+// neither is selected; without that limit most collections, which predate the
+// latestMintUnit key, would queue ahead of the few that need it. Derived art has
+// the same logo and banner, so a row has both unit keys or neither; one with a
+// single key is a legacy row whose other art has no unit. $2 is the rule as text.
 const collectionArtPendingSQL = `chain='cardano' AND jsonb_typeof(body)='object'
  AND NOT COALESCE(media_owner_set,false) AND COALESCE(logo,'') NOT LIKE '%/media/%' AND COALESCE(banner,'') NOT LIKE '%/media/%'
- AND NOT (body ? 'latestMintUnit') AND COALESCE(body->>'latestMintImage',' ')<>''
+ AND NOT (body ? 'latestMintUnit' OR (body ? 'logoUnit' AND body ? 'bannerUnit')) AND COALESCE(body->>'latestMintImage',' ')<>''
  AND body->>'mediaArtRule' IS DISTINCT FROM $2`
 
 // BackfillCollectionArt re-derives, under the current rule, at most limit
@@ -415,6 +420,7 @@ func (db *DB) BackfillCollectionArt(ctx context.Context, limit int) (int, error)
 		return 0, err
 	}
 	settled := 0
+	var failed []error
 	for _, p := range policies {
 		done := false
 		err = db.WithTx(ctx, func(tx pgx.Tx) error {
@@ -437,13 +443,19 @@ func (db *DB) BackfillCollectionArt(ctx context.Context, limit int) (int, error)
 			return e
 		})
 		if err != nil {
-			return settled, err
+			// One policy that cannot be refreshed (a statement timeout, say) must not
+			// hold up the others on every pass; it is retried next time.
+			failed = append(failed, fmt.Errorf("policy %s: %w", p, err))
+			if ctx.Err() != nil {
+				break
+			}
+			continue
 		}
 		if done {
 			settled++
 		}
 	}
-	return settled, nil
+	return settled, errors.Join(failed...)
 }
 func (db *DB) Desk(ctx context.Context, policy string, limit, offset int) (Document, error) {
 	collection, e := db.Collection(ctx, policy)

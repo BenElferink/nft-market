@@ -20,10 +20,13 @@ import (
 )
 
 // collectionMediaUnitBatch bounds one periodic media-unit pass, and
-// collectionArtBatch one periodic art re-derivation pass.
+// collectionArtBatch one periodic art re-derivation pass. The art backlog is
+// a few hundred collections and one policy's refresh scans only that policy
+// (a token-only policy once more), so a larger batch drains it in hours, not
+// days; a drained pass selects none.
 const (
 	collectionMediaUnitBatch = 50
-	collectionArtBatch       = 50
+	collectionArtBatch       = 100
 )
 
 func (e *Engine) marketStart(ctx context.Context, j *queue.Job) error {
