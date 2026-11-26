@@ -1,4 +1,5 @@
 import { assetCard, pageFits } from "./asset-card-assertions";
+import { waitForStreamsRevealed } from "./design-lock";
 import {
   expect,
   test,
@@ -75,6 +76,9 @@ async function open(page: Page, path: string) {
     "data-qa-role",
     /guest|buyer|owner|holder|wrong-network|no-proof/,
   );
+  // Streamed Suspense content lands in batches after load; until then the page
+  // holds a hidden duplicate of controls such as asset-filters-open.
+  await waitForStreamsRevealed(page);
 }
 async function fits(page: Page) {
   expect(
@@ -132,6 +136,14 @@ async function drawerGlass(page: Page, id: string, theme: "light" | "dark") {
   await fits(page);
   await page.screenshot({ path: test.info().outputPath(`${id}-${theme}.png`), animations: "disabled" });
   return drawer;
+}
+// Window feeds mount only the rows near the viewport; scroll until one mounts.
+async function revealRow(page: Page, row: Locator) {
+  for (let step = 0; step < 40 && !(await row.count()); step++) {
+    await page.evaluate(() => window.scrollBy(0, Math.round(innerHeight * 0.75)));
+    await page.waitForTimeout(100);
+  }
+  await row.scrollIntoViewIfNeeded();
 }
 async function reviewBuy(page: Page) {
   await open(page, asset);
@@ -214,7 +226,12 @@ for (const route of routes)
         for (const control of await page.locator("main .btn-primary, main .btn-ghost, main .tool-select").all()) {
           if (!(await control.isVisible())) continue;
           const box = (await control.boundingBox())!;
-          expect(box.height).toBeGreaterThanOrEqual(44);
+          // docs/storefront-design.md: inline Copy and Re-sync utilities are 32px
+          // on fine pointers and 44px on coarse ones. Everything else is 44px.
+          const inline = await control.evaluate(node => node.classList.contains("btn-inline"));
+          const minimum = inline && !(await page.evaluate(() => matchMedia("(pointer: coarse)").matches)) ? 32 : 44;
+          expect(box.height, await control.evaluate(node => node.outerHTML.slice(0, 160))).toBeGreaterThanOrEqual(minimum);
+          if (inline) expect(box.width).toBeGreaterThanOrEqual(minimum);
           await expect(control).toHaveCSS("border-radius", "12px");
         }
         if (route.name !== "market") {
@@ -1067,6 +1084,17 @@ test("transaction recovery follows the active wallet without requesting another 
 test.describe("touchscreen navigation", () => {
   test.use({ hasTouch: true, isMobile: true });
 
+  test("inline Copy utility expands to a 44px target on coarse pointers", async ({ page }) => {
+    await prepare(page, "buyer", "light", 390);
+    await open(page, collection);
+    expect(await page.evaluate(() => matchMedia("(pointer: coarse)").matches)).toBe(true);
+    const copy = page.getByRole("button", { name: "Copy policy ID", exact: true });
+    await expect(copy).toBeVisible();
+    const box = (await copy.boundingBox())!;
+    expect(box.height).toBeGreaterThanOrEqual(44);
+    expect(box.width).toBeGreaterThanOrEqual(44);
+  });
+
   for (const theme of ["light", "dark"] as const) {
     test(`390px ${theme} native taps preserve search, cart and appearance journeys`, async ({
       page,
@@ -1083,7 +1111,7 @@ test.describe("touchscreen navigation", () => {
       const input = search.getByRole("combobox");
       await expect(input).toBeFocused();
       await input.fill("Alpha");
-      await search.getByRole("option", { name: /Alpha/ }).tap();
+      await search.getByRole("option", { name: /^Alpha/ }).tap();
       await expect(page).toHaveURL(new RegExp(`${asset}$`));
       await expect(
         page.getByRole("heading", { name: "Alpha", exact: true }),
@@ -1286,6 +1314,7 @@ for (const theme of ["light", "dark"] as const) for (const width of [320, 1440])
     await prepare(page, "owner", theme, width);
     await open(page, `/wallet/cardano/${owner}`);
     const owned = page.getByTestId("wallet-asset").filter({ hasText: "Alpha" });
+    await revealRow(page, owned);
     await assetCard(owned);
     await expect(owned.getByRole("button", { name: "Buy", exact: true })).toHaveCount(0);
     await expect(owned.getByRole("link", { name: "Buy", exact: true })).toHaveCount(0);
