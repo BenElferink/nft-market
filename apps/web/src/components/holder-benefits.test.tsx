@@ -81,6 +81,27 @@ it("gives the collection artwork a valid named image role",()=>{
  expect(screen.getByRole("img",{name:"Bad Fox 3D collection"})).toBeInTheDocument();
 });
 
+const logoCid = "QmSRFNTxHizrcoXuNb2oKbkSgKpt6npXw8PN7WEh6hLSbQ";
+const withCollection = (extra: Record<string, unknown>) => ({ ...summary, benefitCategories: [{ ...summary.benefitCategories![0], collection: { policyId: BAD_FOX_POLICY, chain: "cardano", title: "Bad Fox 3D", description: "", logo: `ipfs://${logoCid}/logo.png`, banner: "", socials: {}, ownerAddress: "addr", royaltyBps: 500, assetCount: 1, nftCount: 1, floorLovelace: "1", volumeLovelace: "1", ...extra } }] }) as unknown as Summary;
+
+it("loads an IPFS collection logo by its catalogue unit and never builds an /ipfs/{cid} URL", () => {
+  const unit = `${BAD_FOX_POLICY}01`;
+  render(view(withCollection({ logoUnit: unit })));
+  const src = screen.getByRole("img", { name: "Bad Fox 3D collection" }).querySelector("img")?.getAttribute("src") ?? "";
+  expect(src).toMatch(new RegExp(`/ipfs/asset/${unit}/thumb512$`));
+  expect(src).not.toContain(logoCid);
+});
+
+it("shows stock art, not an /ipfs/{cid} request, for an IPFS collection logo without a usable unit", () => {
+  for (const extra of [{}, { logoUnit: `${"b".repeat(56)}01` }]) {
+    const { unmount } = render(view(withCollection(extra)));
+    const src = screen.getByRole("img", { name: "Bad Fox 3D collection" }).querySelector("img")?.getAttribute("src") ?? "";
+    expect(src).toBe("/art/logo.svg");
+    expect(src).not.toMatch(/\/ipfs\//);
+    unmount();
+  }
+});
+
 it("keeps payment-identity loyalty without futile holder proofs or stale applied savings", async () => {
   const paymentWallet = { ...wallet, stakeAddress: null, canSignData: true, signLoyaltyData: sign } as unknown as WalletSession;
   await verifyLoyalty(paymentWallet);
