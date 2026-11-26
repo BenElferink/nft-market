@@ -121,6 +121,10 @@ func runOperator(ctx context.Context, c config.Config, args []string) (result er
 		if _, err := parseTraitFacetsArguments(args[1:]); err != nil {
 			return err
 		}
+	case venueBackfillOperation:
+		if _, err := parseVenueBackfillArguments(args[1:]); err != nil {
+			return err
+		}
 	case assetsDeskIndexInstall, assetImageIndexInstall:
 		if len(args) != 1 {
 			return errors.New(args[0] + " accepts no arguments")
@@ -224,6 +228,13 @@ func runOperator(ctx context.Context, c config.Config, args []string) (result er
 			return err
 		}
 		return write(store.Document{"queued": changed})
+	}
+	if args[0] == venueBackfillOperation {
+		value, err := venueBackfillOperator(operation, c, db, args[1:])
+		if err != nil {
+			return err
+		}
+		return write(value)
 	}
 	if args[0] == "media-ref-backfill" {
 		value, err := mediaRefOperator(operation, db, args[1:])

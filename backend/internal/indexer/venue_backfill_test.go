@@ -1,0 +1,262 @@
+package indexer
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"sort"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/benelferink/nft-market/backend/internal/cardano"
+	"github.com/benelferink/nft-market/backend/internal/provider"
+	"github.com/benelferink/nft-market/backend/internal/queue"
+	"github.com/benelferink/nft-market/backend/internal/store"
+	"github.com/benelferink/nft-market/backend/registry"
+	"github.com/fxamacker/cbor/v2"
+	"github.com/jackc/pgx/v5"
+)
+
+// legacyWatchHash is the fingerprint main computed before gated venues existed.
+func legacyWatchHash(network string, venues []Venue) string {
+	keys := []string{network, "historical-references-and-body-signers-v2"}
+	for _, v := range venues {
+		keys = append(keys, v.Venue+":"+v.Address)
+	}
+	sort.Strings(keys)
+	sum := sha256.Sum256([]byte(strings.Join(keys, "\n")))
+	return hex.EncodeToString(sum[:])
+}
+
+func registryEngine(t *testing.T, e *Engine) *Engine {
+	t.Helper()
+	if err := json.Unmarshal(registry.Venues, &e.Venues); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(registry.GatedVenues, &e.Gated); err != nil {
+		t.Fatal(err)
+	}
+	return e
+}
+
+func TestGatedVenuesLeaveTheInstalledWatchFingerprintUnchanged(t *testing.T) {
+	e := registryEngine(t, legacyJPGEngine())
+	if len(e.Gated) != 2 {
+		t.Fatal("gated SpaceBudz venues", e.Gated)
+	}
+	base := legacyWatchHash("mainnet", e.Venues)
+	if e.historyWatchHash() != base || e.historyWatchHashFor(false) != base {
+		t.Fatal("merged code must compute the pre-#338 fingerprint")
+	}
+	for _, v := range e.Watch() {
+		if v.Venue == "spacebudz" {
+			t.Fatal("gated venue watched before activation")
+		}
+	}
+	extended := e.historyWatchHashFor(true)
+	if extended == base || !e.syncWatchActivation(extended) || e.historyWatchHash() != extended || len(e.Watch()) != len(e.Venues)+2 {
+		t.Fatal("activated fingerprint")
+	}
+	if !e.syncWatchActivation(base) || len(e.Watch()) != len(e.Venues) || e.syncWatchActivation(strings.Repeat("ab", 32)) {
+		t.Fatal("base fingerprint must deactivate; unknown stays fatal")
+	}
+}
+
+func TestMergedBrokerKeepsPullingWithTheBaseWatchSet(t *testing.T) {
+	e := registryEngine(t, integrationEngine(t))
+	e.Provider.Config.HistorySource = "ogmios"
+	ctx := context.Background()
+	// The installed production cursor carries the fingerprint main computed.
+	if _, err := e.DB.Pool.Exec(ctx, `INSERT INTO chain_history_cursor(chain,height,slot,block_hash,watch_hash,covered_slot,updated_at) VALUES('cardano',7,700,$1,$2,700,0)`, strings.Repeat("e", 64), legacyWatchHash("mainnet", e.Venues)); err != nil {
+		t.Fatal(err)
+	}
+	height, slot, hash, err := e.historyCursor(ctx)
+	if err != nil || height != 7 || slot != 700 || hash != strings.Repeat("e", 64) {
+		t.Fatal("primary cursor refused with the merged gated registry", height, slot, err)
+	}
+	if err := e.refreshWatchActivation(ctx, e.DB.Pool); err != nil || e.gatedActive.Load() {
+		t.Fatal("gated venues activated without the backfill", err)
+	}
+}
+
+func sbBlock(height, slot int64, txs ...store.Document) Block {
+	return Block{Height: height, Slot: slot, Hash: strings.Repeat(string("0123456789abcdef"[height%16]), 64), Transactions: txs}
+}
+
+func TestVenueBackfillReReadsResumesAndActivates(t *testing.T) {
+	for _, scenario := range []string{"activate", "hold"} {
+		t.Run(scenario, func(t *testing.T) {
+			e := integrationEngine(t)
+			e.Provider.Config.HistorySource = "ogmios"
+			e.Venues = []Venue{{"jpg-v2", cardano.LegacyJPGAddress}}
+			e.Gated = []Venue{{"spacebudz", cardano.SpaceBudzLaunchAddress}, {"spacebudz", cardano.SpaceBudzV1Address}}
+			ctx := context.Background()
+			bud := cardano.SpaceBudzUnit("1599")
+			buyerKey := strings.Repeat("aa", 28)
+			seller, buyer := sbWallet(t, sbSellerKey), sbWallet(t, buyerKey)
+			owner1, owner2 := sbWallet(t, cardano.SpaceBudzOwner1Key), sbWallet(t, cardano.SpaceBudzOwner2Key)
+			listTx, buyTx := "4ccf8824c8b4286f7c7c2218cbfea65a933a97f212ba4cd36897e14c33d9f5e7", "e603f5ba48d389aba21c92e102f6004331f24cb6ad64fc5020e29e4e2f03d201"
+			list := historyRawTx(listTx, []any{historyBatchInput(strings.Repeat("21", 32))}, []any{sbOutput(cardano.SpaceBudzV1Address, "1851850", map[string]string{bud: "1"}, sbOfferHash)}, nil)
+			list["metadata"] = sbLabel405(t, map[uint64]string{0: sbOfferDatum})
+			other := historyRawTx(strings.Repeat("3c", 32), []any{historyBatchInput(strings.Repeat("22", 32))}, []any{sbOutput(sbWallet(t, strings.Repeat("dd", 28)), "5000000", nil, "")}, nil)
+			buy := historyRawTx(buyTx, []any{historyBatchInput(strings.Repeat("11", 32)), store.Document{"transaction": store.Document{"id": listTx}, "index": 0}}, []any{
+				sbOutput(seller, "4392000000", nil, ""), sbOutput(owner1, "90000000", nil, ""), sbOutput(buyer, "1851850", map[string]string{bud: "1"}, ""), sbOutput(owner2, "18000000", nil, ""),
+			}, nil)
+			buy["requiredExtraSignatories"] = []any{buyerKey}
+			buy["redeemers"] = []any{historyBatchRedeemer(1, cborHex(t, cbor.Tag{Number: 102, Content: []any{uint64(0), []any{}}}))}
+			start := BackfillPoint{Height: 10, Slot: 1000, Hash: sbBlock(10, 1000).Hash}
+			pages := [][]Block{{sbBlock(11, 1100, list, other)}, {sbBlock(12, 1200), sbBlock(13, 1300, buy)}}
+			target := pages[1][1]
+			base := e.historyWatchHashFor(false)
+			if _, err := e.DB.Pool.Exec(ctx, `INSERT INTO chain_history_cursor(chain,height,slot,block_hash,watch_hash,covered_slot,updated_at) VALUES('cardano',$1,$2,$3,$4,$2,0)`, target.Height, target.Slot, target.Hash, base); err != nil {
+				t.Fatal(err)
+			}
+			bounds := VenueBackfill{Venue: "spacebudz", Resume: start, MinSales: 1, MaxSales: 2, MinLovelace: "4000000000", MaxLovelace: "5000000000"}
+			if scenario == "hold" {
+				bounds.MinSales, bounds.MaxSales = 900, 1100
+			}
+			armed, err := e.ArmVenueBackfill(ctx, bounds)
+			if err != nil || armed.Target.Height != target.Height || armed.Watch != base {
+				t.Fatal("arm", armed, err)
+			}
+			if _, err := e.ArmVenueBackfill(ctx, bounds); err == nil {
+				t.Fatal("a second live backfill was armed")
+			}
+			// The primary yields while the backfill is live.
+			if pending, err := venueBackfillPending(ctx, e.DB.Pool, ""); err != nil || !pending {
+				t.Fatal("backfill not live", err)
+			}
+			claim := func() (*queue.Job, Work) {
+				t.Helper()
+				j, err := e.Queue.Claim(ctx, "chain-indexer-discover")
+				if err != nil || j == nil {
+					t.Fatal("no backfill page", err)
+				}
+				var w Work
+				if err = json.Unmarshal(j.Payload, &w); err != nil || w.Kind != venueBackfillKind || w.Backfill == nil {
+					t.Fatal("page payload", w, err)
+				}
+				return j, w
+			}
+			j, w := claim()
+			if err := e.commitVenueBackfill(ctx, j, *w.Backfill, pages[0], false, nil, provider.Checkpoint{}); err != nil {
+				t.Fatal(err)
+			}
+			// Resuming from a committed page never duplicates rows or fails.
+			if err := e.DB.WithTx(ctx, func(tx pgx.Tx) error {
+				s := *w.Backfill
+				return e.reduceVenueBackfillBlock(ctx, tx, pages[0][0], e.gatedAddresses("spacebudz"), &s)
+			}); err != nil {
+				t.Fatal("re-applied page", err)
+			}
+			j, w = claim()
+			if w.Backfill.Resume.Height != 11 || w.Backfill.Outputs != 1 || w.Backfill.Transactions != 1 || w.Backfill.Datums != 1 {
+				t.Fatal("first page progress", w.Backfill)
+			}
+			if err := e.commitVenueBackfill(ctx, j, *w.Backfill, pages[1], true, nil, provider.Checkpoint{}); err != nil {
+				t.Fatal(err)
+			}
+			var watch string
+			var outputs, unrelated int
+			if err := e.DB.Pool.QueryRow(ctx, `SELECT watch_hash,(SELECT count(*) FROM chain_history_outputs WHERE address=$1),(SELECT count(*) FROM chain_history_transactions WHERE transaction_id=$2) FROM chain_history_cursor`, cardano.SpaceBudzV1Address, strings.Repeat("3c", 32)).Scan(&watch, &outputs, &unrelated); err != nil {
+				t.Fatal(err)
+			}
+			if outputs != 1 || unrelated != 0 {
+				t.Fatal("backfill must keep only gated-address history", outputs, unrelated)
+			}
+			if pending, _ := venueBackfillPending(ctx, e.DB.Pool, ""); pending {
+				t.Fatal("finished backfill still live")
+			}
+			if scenario == "hold" {
+				if watch != base || e.gatedActive.Load() {
+					t.Fatal("out-of-bounds counts must not activate")
+				}
+				return
+			}
+			if watch != e.historyWatchHashFor(true) || !e.gatedActive.Load() {
+				t.Fatal("activation did not move the watch fingerprint")
+			}
+			// After activation the market reads the backfilled rows and proves the sale.
+			var m provider.Match
+			if err := e.DB.Pool.QueryRow(ctx, `SELECT body FROM chain_history_outputs WHERE outref=$1`, listTx+"#0").Scan(&m); err != nil || m.Spent == nil || m.Spent.TxHash != buyTx {
+				t.Fatal("backfilled spend", err)
+			}
+			rows, err := e.historyMatches(ctx, cardano.SpaceBudzV1Address, nil)
+			if err != nil || len(rows) != 1 {
+				t.Fatal("market cannot read the activated venue", rows, err)
+			}
+			produced, err := e.historyMatches(ctx, "*@"+buyTx, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if proof, err := e.spendEvidence(ctx, m, "spacebudz", produced); err != nil || proof.Action != "buy" || proof.PriceLovelace != "4500000000" {
+				t.Fatal("backfilled Buy is not a proven sale", proof, err)
+			}
+		})
+	}
+}
+
+// A parked native prefetch (#320) is the primary's successor segment. It must
+// never be consumed across an armed backfill, a backfill page or activation.
+func TestVenueBackfillNeverConsumesAParkedPrefetch(t *testing.T) {
+	e := integrationEngine(t)
+	e.Provider.Config.HistorySource = "ogmios"
+	e.Venues = []Venue{{"jpg-v2", cardano.LegacyJPGAddress}}
+	e.Gated = []Venue{{"spacebudz", cardano.SpaceBudzV1Address}}
+	ctx := context.Background()
+	base, extended := e.historyWatchHashFor(false), e.historyWatchHashFor(true)
+	if _, err := e.DB.Pool.Exec(ctx, `INSERT INTO chain_history_cursor(chain,height,slot,block_hash,watch_hash,covered_slot,updated_at) VALUES('cardano',13,1300,$1,$2,1300,0)`, strings.Repeat("d", 64), base); err != nil {
+		t.Fatal(err)
+	}
+	start := provider.Point{Slot: 1300, Hash: strings.Repeat("d", 64)}
+	park := func() *bool {
+		canceled := false
+		pf := &nativePrefetch{cp: provider.Checkpoint{Network: "mainnet", WatchHash: base, Height: 13, Point: &start, CoveredSlot: 1300}, deadline: time.Now().Add(time.Second), done: make(chan struct{})}
+		pf.cancel = func() {
+			if !canceled {
+				canceled = true
+				close(pf.done)
+			}
+		}
+		e.prefetch.mu.Lock()
+		e.prefetch.slot = pf
+		e.prefetch.mu.Unlock()
+		return &canceled
+	}
+	if _, err := e.ArmVenueBackfill(ctx, VenueBackfill{Venue: "spacebudz", Resume: BackfillPoint{Height: 10, Slot: 1000, Hash: strings.Repeat("a", 64)}, MinSales: 1, MaxSales: 2, MinLovelace: "1", MaxLovelace: "2"}); err != nil {
+		t.Fatal(err)
+	}
+	// Discovery yields to the armed backfill and drops the parked successor.
+	canceled := park()
+	if _, err := queue.Enqueue(ctx, e.DB.Pool, "qa-indexer", Work{Kind: "chain-discover"}, "", 0); err != nil {
+		t.Fatal(err)
+	}
+	j, err := e.Queue.Claim(ctx, "qa-indexer")
+	if err != nil || j == nil {
+		t.Fatal(err)
+	}
+	if err := e.discover(ctx, j); err != nil {
+		t.Fatal(err)
+	}
+	if !*canceled || e.takeNativePrefetch() != nil {
+		t.Fatal("discovery kept a parked prefetch across an armed backfill")
+	}
+	// A backfill page pull (fixed target, venue unit bound) discards one.
+	canceled = park()
+	pf := e.takeNativePrefetch()
+	target := &Block{Height: 13, Slot: 1300, Hash: start.Hash}
+	_, s, reason := e.consumeNativePrefetch(ctx, pf, pf.cp, nil, venueBackfillUnits, target, provider.CheckpointProof{Point: start, Height: 13}, true, &historyPullTrace{})
+	if s != nil || reason != "discarded:other_pull" || !*canceled {
+		t.Fatal("a backfill page consumed the primary's prefetch", reason)
+	}
+	// After activation the next ordinary pull's fingerprint no longer matches.
+	canceled = park()
+	pf = e.takeNativePrefetch()
+	cp := pf.cp
+	cp.WatchHash = extended
+	if _, s, reason = e.consumeNativePrefetch(ctx, pf, cp, nil, nativeDiscoveryUnits, nil, provider.CheckpointProof{Point: start, Height: 13}, true, &historyPullTrace{}); s != nil || reason != "discarded:checkpoint" || !*canceled {
+		t.Fatal("a prefetch survived activation", reason)
+	}
+}

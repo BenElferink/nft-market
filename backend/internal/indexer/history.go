@@ -193,15 +193,65 @@ func (e *Engine) historyEnabled() bool {
 	return e.Provider.Config.HistorySource == "ogmios" || e.Provider.Config.HistorySource == "adder"
 }
 func (e *Engine) historyWatchHash() string {
-	// Retention changes invalidate old coverage: an installed cursor cannot
-	// authenticate references, ordinals or body signers acquired after this version.
+	return e.historyWatchHashFor(e.gatedActive.Load())
+}
+
+// historyWatchHashFor is the fingerprint of the base watch set, or of the base
+// plus gated venues. Retention changes invalidate old coverage: an installed
+// cursor cannot authenticate references, ordinals or body signers acquired
+// after this version. Gated venues are covered only through the venue backfill.
+func (e *Engine) historyWatchHashFor(gated bool) string {
 	keys := []string{e.Provider.Config.Public.Network, "historical-references-and-body-signers-v2"}
-	for _, v := range e.Watch() {
+	venues := append([]Venue{}, e.Venues...)
+	if gated {
+		venues = append(venues, e.Gated...)
+	}
+	if r := e.Provider.Config.Public.Release; r != nil {
+		for _, name := range []string{"ask", "bid", "registry"} {
+			venues = append(venues, Venue{"aggro", r.Scripts[name].Address})
+		}
+	}
+	for _, v := range venues {
 		keys = append(keys, v.Venue+":"+v.Address)
 	}
 	sort.Strings(keys)
 	sum := sha256.Sum256([]byte(strings.Join(keys, "\n")))
 	return hex.EncodeToString(sum[:])
+}
+
+// syncWatchActivation adopts the watch set the installed cursor names: the
+// base set, or base plus gated venues once the backfill has activated them.
+// Any other fingerprint is a changed watch set and stays fatal.
+func (e *Engine) syncWatchActivation(watch string) bool {
+	if watch == e.historyWatchHashFor(false) {
+		e.gatedActive.Store(false)
+		return true
+	}
+	if len(e.Gated) > 0 && watch == e.historyWatchHashFor(true) {
+		e.gatedActive.Store(true)
+		return true
+	}
+	return false
+}
+
+// refreshWatchActivation reads the installed cursor's fingerprint. Without a
+// cursor (or without history) the base set applies.
+func (e *Engine) refreshWatchActivation(ctx context.Context, q store.Querier) error {
+	if !e.historyEnabled() || len(e.Gated) == 0 || q == nil {
+		return nil
+	}
+	var watch string
+	err := q.QueryRow(ctx, `SELECT watch_hash FROM chain_history_cursor WHERE chain='cardano'`).Scan(&watch)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !e.syncWatchActivation(watch) {
+		return errors.New("history watch set changed; isolated replay required")
+	}
+	return nil
 }
 func (e *Engine) historyPoint(ctx context.Context) (provider.Point, error) {
 	var p provider.Point
@@ -222,7 +272,7 @@ func (e *Engine) historyPoint(ctx context.Context) (provider.Point, error) {
 	if err != nil {
 		return p, err
 	}
-	if watch != e.historyWatchHash() {
+	if !e.syncWatchActivation(watch) {
 		e.discardHistoryProof()
 		return p, errors.New("history watch set changed; isolated replay required")
 	}
@@ -829,7 +879,7 @@ func (e *Engine) historyCursorFrom(ctx context.Context, q rowQuerier) (height, s
 		err = nil
 		return
 	}
-	if err == nil && watch != e.historyWatchHash() {
+	if err == nil && !e.syncWatchActivation(watch) {
 		err = fmt.Errorf("history watch set changed; isolated replay required")
 	}
 	return

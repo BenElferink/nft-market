@@ -58,6 +58,9 @@ func (e *Engine) collectionMediaPasses(ctx context.Context) {
 // Continuations schedule fairly without recomputing the whole home rollup on
 // every historical address window. The periodic market-start retains that job.
 func (e *Engine) marketDispatch(ctx context.Context, j *queue.Job) error {
+	if err := e.refreshWatchActivation(ctx, e.DB.Pool); err != nil {
+		return err
+	}
 	return e.Queue.Commit(ctx, j, func(tx pgx.Tx) error {
 		if e.historyEnabled() {
 			if err := e.retryHistoryFailures(ctx, tx, "market"); err != nil {

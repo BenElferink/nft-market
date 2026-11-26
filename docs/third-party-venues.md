@@ -674,10 +674,22 @@ uses bid-token policy `6bec713b…` and `spacebudz-v1` (from 18 Oct 2021) uses
   transaction's sole Buy/Sell spend and every other redeemed input is a retained
   SpaceBudz `Cancel`. `Cancel` and `BidHigher` follow the generic
   unlist and bid-cancel paths with no price or volume.
-- **Coverage.** Adding these addresses changes the versioned watch fingerprint,
-  so existing history coverage is not reused: SpaceBudz outputs were never
-  retained before the change. Rollout requires the reviewed canonical replay
-  above (#338); until then the 2021 SpaceBudz range has no listings or sales.
+- **Coverage and activation.** The addresses live in
+  `backend/registry/venues-gated.json`, outside the watch set and its
+  fingerprint, so merged code keeps the installed cursor valid. SpaceBudz
+  outputs were never retained, so the owner arms the bounded
+  `venue-history-backfill` (see [operator capabilities](operator-capabilities.md)).
+  The broker's discovery worker then re-reads from block 6352817 (the block
+  before the first SpaceBudz transaction) to the cursor at arming, keeping only
+  these addresses' outputs, their spends, transactions and referenced datums;
+  the primary walk yields until it finishes. Each page is one fenced commit, so
+  a failure resumes from the last committed block. The final commit compares
+  the observed Buy/Sell candidates with the armed bounds: inside them it moves
+  the cursor to the extended fingerprint in the same transaction, and the market
+  engine then indexes the venue from retained history; outside them the cursor
+  keeps the base fingerprint and the walk resumes without the venue. Changing
+  the gated set after activation is itself a fingerprint change, so every
+  gated address must be present before the owner run.
 
 Migration `026_historical_transaction_value.sql` retains nullable transaction
 mint Values, mint redeemers and validity slots for source-bound CNFT settlement.
