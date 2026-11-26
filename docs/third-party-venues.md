@@ -687,9 +687,12 @@ uses bid-token policy `6bec713b…` and `spacebudz-v1` (from 18 Oct 2021) uses
   the observed Buy/Sell candidates with the armed bounds: inside them it moves
   the cursor to the extended fingerprint in the same transaction, and the market
   engine then indexes the venue from retained history; outside them the cursor
-  keeps the base fingerprint and the walk resumes without the venue. Changing
-  the gated set after activation is itself a fingerprint change, so every
-  gated address must be present before the owner run.
+  keeps the base fingerprint and the walk resumes without the venue (a warning
+  logs the counts; re-arming re-reads idempotently). Activation also waits
+  while a metadata repair is pending. Changing the gated set after activation is
+  itself a fingerprint change, so every gated address must be present before
+  the owner run, and activation cannot be undone by an image rollback: a binary
+  without these gated venues refuses the extended fingerprint.
 
 Migration `026_historical_transaction_value.sql` retains nullable transaction
 mint Values, mint redeemers and validity slots for source-bound CNFT settlement.

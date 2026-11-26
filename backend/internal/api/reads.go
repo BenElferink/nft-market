@@ -236,6 +236,8 @@ func (s *Server) owner(r *http.Request) (any, error) {
 	var venues []indexer.Venue
 	json.Unmarshal(registry.Venues, &venues)
 	if s.Engine != nil {
+		// A stale gated flag only omits gated venues; never fail the read on it.
+		_ = s.Engine.RefreshWatchActivation(r.Context())
 		venues = s.Engine.Watch()
 	}
 	for _, row := range rows {

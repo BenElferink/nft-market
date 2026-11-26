@@ -234,6 +234,15 @@ func (e *Engine) syncWatchActivation(watch string) bool {
 	return false
 }
 
+// RefreshWatchActivation syncs a long-lived consumer (the API) with the
+// installed watch set before it reads Watch().
+func (e *Engine) RefreshWatchActivation(ctx context.Context) error {
+	if e.DB == nil {
+		return nil
+	}
+	return e.refreshWatchActivation(ctx, e.DB.Pool)
+}
+
 // refreshWatchActivation reads the installed cursor's fingerprint. Without a
 // cursor (or without history) the base set applies.
 func (e *Engine) refreshWatchActivation(ctx context.Context, q store.Querier) error {

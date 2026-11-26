@@ -72,7 +72,7 @@ func (e *Engine) replayCheckpoint(ctx context.Context, q store.Querier, floor in
 	var point replayCheckpoint
 	if e.historyEnabled() {
 		err := q.QueryRow(ctx, `SELECT slot,block_hash,covered_slot,watch_hash FROM chain_history_cursor WHERE chain='cardano'`).Scan(&point.slot, &point.hash, &point.covered, &point.watch)
-		if err != nil || point.covered < floor || point.watch != e.historyWatchHash() || !cardano.Hash.MatchString(point.hash) {
+		if err != nil || point.covered < floor || !e.syncWatchActivation(point.watch) || !cardano.Hash.MatchString(point.hash) {
 			return point, errors.New("replay authenticated history coverage is incomplete")
 		}
 	} else if err := q.QueryRow(ctx, "SELECT slot,block_hash FROM block_cursors WHERE chain='cardano'").Scan(&point.slot, &point.hash); err != nil || point.slot < floor || !cardano.Hash.MatchString(point.hash) {

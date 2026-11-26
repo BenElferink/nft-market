@@ -219,6 +219,20 @@ func (e *Engine) venueBackfill(ctx context.Context, j *queue.Job, w Work) error 
 
 func (e *Engine) commitVenueBackfill(ctx context.Context, j *queue.Job, saved VenueBackfill, blocks []Block, reached bool, native provider.ChainStream, checkpoint provider.Checkpoint) error {
 	addresses := e.gatedAddresses(saved.Venue)
+	network := e.Provider.Config.Public.Network
+	// Codec work happens before the global discovery fence, as in the primary.
+	plans := make([]decodedHistoryBlock, 0, len(blocks))
+	for _, b := range blocks {
+		plan := decodedHistoryBlock{block: b}
+		for _, raw := range b.Transactions {
+			t, err := decodeHistoryTransaction(raw, b, network)
+			if err != nil {
+				return err
+			}
+			plan.transactions = append(plan.transactions, t)
+		}
+		plans = append(plans, plan)
+	}
 	next := saved
 	activated := false
 	err := e.Queue.Commit(ctx, j, func(tx pgx.Tx) error {
@@ -229,11 +243,24 @@ func (e *Engine) commitVenueBackfill(ctx context.Context, j *queue.Job, saved Ve
 			return err
 		}
 		next = saved
-		for _, b := range blocks {
+		hashes := []string{}
+		for _, plan := range plans {
+			for _, t := range plan.transactions {
+				for hash := range t.Datums {
+					hashes = append(hashes, hash)
+				}
+			}
+		}
+		// The primary's #273 order: existing datum rows locked in hash order first.
+		if err := store.LockDatumRows(ctx, tx, hashes); err != nil {
+			return err
+		}
+		for _, plan := range plans {
+			b := plan.block
 			if b.Height <= next.Resume.Height {
 				return errors.New("venue backfill page does not follow its resume point")
 			}
-			if err := e.reduceVenueBackfillBlock(ctx, tx, b, addresses, &next); err != nil {
+			if err := e.reduceVenueBackfillBlock(ctx, tx, plan, addresses, &next); err != nil {
 				return err
 			}
 			next.Resume = BackfillPoint{Height: b.Height, Slot: b.Slot, Hash: b.Hash}
@@ -244,7 +271,12 @@ func (e *Engine) commitVenueBackfill(ctx context.Context, j *queue.Job, saved Ve
 		}
 		next.Resume = next.Target
 		next.State = "held"
-		if next.withinBounds() {
+		repair, err := e.metadataRepairPending(ctx, tx)
+		if err != nil {
+			return err
+		}
+		// A pending repair is bound to the base fingerprint; activating would strand it.
+		if next.withinBounds() && !repair {
 			tag, err := tx.Exec(ctx, `UPDATE chain_history_cursor SET watch_hash=$1 WHERE chain='cardano' AND watch_hash=$2 AND height=$3 AND slot=$4 AND block_hash=$5`, e.historyWatchHashFor(true), next.Watch, next.Target.Height, next.Target.Slot, next.Target.Hash)
 			if err != nil {
 				return err
@@ -286,17 +318,14 @@ func (b VenueBackfill) withinBounds() bool {
 // reduceVenueBackfillBlock applies one block to gated-address history only,
 // mirroring reduceHistoryBlock's retention, ordering and spend evidence.
 // Re-applying a committed block (a resumed page) is a no-op.
-func (e *Engine) reduceVenueBackfillBlock(ctx context.Context, tx pgx.Tx, b Block, addresses []string, state *VenueBackfill) error {
+func (e *Engine) reduceVenueBackfillBlock(ctx context.Context, tx pgx.Tx, plan decodedHistoryBlock, addresses []string, state *VenueBackfill) error {
 	gated := map[string]bool{}
 	for _, a := range addresses {
 		gated[a] = true
 	}
-	network := e.Provider.Config.Public.Network
-	for ordinal, raw := range b.Transactions {
-		t, err := decodeHistoryTransaction(raw, b, network)
-		if err != nil {
-			return err
-		}
+	b := plan.block
+	for ordinal, t := range plan.transactions {
+		var err error
 		relevant := false
 		refs := make([]string, 0, len(t.Inputs))
 		for _, ref := range t.Inputs {
@@ -328,15 +357,18 @@ func (e *Engine) reduceVenueBackfillBlock(ctx context.Context, tx pgx.Tx, b Bloc
 			}
 			relevant = true
 			if m.Spent != nil {
+				// The primary already applied this spend (an output retained by an
+				// earlier held or failed run); it records no market guard row for an
+				// unwatched address, so add it and count the spend here.
 				if m.Spent.TxHash != t.ID || m.Spent.Slot != b.Slot {
 					return errors.New("venue backfill output consumed twice")
 				}
-				continue
-			}
-			inputIndex := uint32(index)
-			m.Spent = &provider.MatchSpend{Point: provider.Point{Slot: b.Slot, Hash: b.Hash}, TxHash: t.ID, InputIndex: &inputIndex, Redeemer: t.Redeemers[index]}
-			if _, err = tx.Exec(ctx, `UPDATE chain_history_outputs SET spent_slot=$2,spend_tx=$3,body=$4::jsonb,spent_tx_index=$5 WHERE outref=$1`, ref.String(), b.Slot, t.ID, store.JSON(m), ordinal); err != nil {
-				return err
+			} else {
+				inputIndex := uint32(index)
+				m.Spent = &provider.MatchSpend{Point: provider.Point{Slot: b.Slot, Hash: b.Hash}, TxHash: t.ID, InputIndex: &inputIndex, Redeemer: t.Redeemers[index]}
+				if _, err = tx.Exec(ctx, `UPDATE chain_history_outputs SET spent_slot=$2,spend_tx=$3,body=$4::jsonb,spent_tx_index=$5 WHERE outref=$1`, ref.String(), b.Slot, t.ID, store.JSON(m), ordinal); err != nil {
+					return err
+				}
 			}
 			if _, err = tx.Exec(ctx, `INSERT INTO spent_market_outputs(outref,spend_tx,spent_slot) VALUES($1,$2,$3) ON CONFLICT DO NOTHING`, ref.String(), t.ID, b.Slot); err != nil {
 				return err
@@ -364,6 +396,20 @@ func (e *Engine) reduceVenueBackfillBlock(ctx context.Context, tx pgx.Tx, b Bloc
 			}
 			state.Outputs += tag.RowsAffected()
 		}
+		for hash, datum := range t.Datums {
+			if err = validateHistoryDatum(hash, datum); err != nil {
+				return err
+			}
+			var inserted string
+			err = tx.QueryRow(ctx, historyDatumInsertSQL, hash, datum).Scan(&inserted)
+			if errors.Is(err, pgx.ErrNoRows) {
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			state.Datums++
+		}
 		if !relevant {
 			continue
 		}
@@ -390,20 +436,7 @@ func (e *Engine) reduceVenueBackfillBlock(ctx context.Context, tx pgx.Tx, b Bloc
 				}
 			}
 		}
-		for hash, datum := range t.Datums {
-			if err = validateHistoryDatum(hash, datum); err != nil {
-				return err
-			}
-			var inserted string
-			err = tx.QueryRow(ctx, historyDatumInsertSQL, hash, datum).Scan(&inserted)
-			if errors.Is(err, pgx.ErrNoRows) {
-				continue
-			}
-			if err != nil {
-				return err
-			}
-			state.Datums++
-		}
+
 	}
 	return nil
 }

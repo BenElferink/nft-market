@@ -86,7 +86,7 @@ func sbBlock(height, slot int64, txs ...store.Document) Block {
 }
 
 func TestVenueBackfillReReadsResumesAndActivates(t *testing.T) {
-	for _, scenario := range []string{"activate", "hold"} {
+	for _, scenario := range []string{"activate", "hold", "primary-spent"} {
 		t.Run(scenario, func(t *testing.T) {
 			e := integrationEngine(t)
 			e.Provider.Config.HistorySource = "ogmios"
@@ -147,7 +147,15 @@ func TestVenueBackfillReReadsResumesAndActivates(t *testing.T) {
 			// Resuming from a committed page never duplicates rows or fails.
 			if err := e.DB.WithTx(ctx, func(tx pgx.Tx) error {
 				s := *w.Backfill
-				return e.reduceVenueBackfillBlock(ctx, tx, pages[0][0], e.gatedAddresses("spacebudz"), &s)
+				plan := decodedHistoryBlock{block: pages[0][0]}
+				for _, raw := range pages[0][0].Transactions {
+					decoded, err := decodeHistoryTransaction(raw, pages[0][0], "mainnet")
+					if err != nil {
+						return err
+					}
+					plan.transactions = append(plan.transactions, decoded)
+				}
+				return e.reduceVenueBackfillBlock(ctx, tx, plan, e.gatedAddresses("spacebudz"), &s)
 			}); err != nil {
 				t.Fatal("re-applied page", err)
 			}
@@ -155,8 +163,25 @@ func TestVenueBackfillReReadsResumesAndActivates(t *testing.T) {
 			if w.Backfill.Resume.Height != 11 || w.Backfill.Outputs != 1 || w.Backfill.Transactions != 1 || w.Backfill.Datums != 1 {
 				t.Fatal("first page progress", w.Backfill)
 			}
+			if scenario == "primary-spent" {
+				// The primary applied the Buy after an earlier held run retained the
+				// listing: the re-read still counts it and adds the market guard row.
+				spent := provider.Match{}
+				if err := e.DB.Pool.QueryRow(ctx, `SELECT body FROM chain_history_outputs WHERE outref=$1`, listTx+"#0").Scan(&spent); err != nil {
+					t.Fatal(err)
+				}
+				index := uint32(1)
+				spent.Spent = &provider.MatchSpend{Point: provider.Point{Slot: 1300, Hash: target.Hash}, TxHash: buyTx, InputIndex: &index, Redeemer: cborHex(t, cbor.Tag{Number: 102, Content: []any{uint64(0), []any{}}})}
+				if _, err := e.DB.Pool.Exec(ctx, `UPDATE chain_history_outputs SET spent_slot=1300,spend_tx=$2,body=$3::jsonb,spent_tx_index=0 WHERE outref=$1`, listTx+"#0", buyTx, store.JSON(spent)); err != nil {
+					t.Fatal(err)
+				}
+			}
 			if err := e.commitVenueBackfill(ctx, j, *w.Backfill, pages[1], true, nil, provider.Checkpoint{}); err != nil {
 				t.Fatal(err)
+			}
+			var guards int
+			if err := e.DB.Pool.QueryRow(ctx, `SELECT count(*) FROM spent_market_outputs WHERE outref=$1 AND spend_tx=$2`, listTx+"#0", buyTx).Scan(&guards); err != nil || guards != 1 {
+				t.Fatal("spent market guard row", guards, err)
 			}
 			var watch string
 			var outputs, unrelated int
@@ -177,6 +202,9 @@ func TestVenueBackfillReReadsResumesAndActivates(t *testing.T) {
 			}
 			if watch != e.historyWatchHashFor(true) || !e.gatedActive.Load() {
 				t.Fatal("activation did not move the watch fingerprint")
+			}
+			if scenario == "primary-spent" {
+				return
 			}
 			// After activation the market reads the backfilled rows and proves the sale.
 			var m provider.Match
