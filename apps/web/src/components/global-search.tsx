@@ -4,8 +4,10 @@ import { Button, IconButton } from "@/components/ui/button";
 import { publicAPI } from "@/lib/public-api";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { Search, X, RotateCw } from "lucide-react";
-import { mergeSearchHits, searchCatalog, type SearchHit } from "@/lib/catalog-search";
+import { useRouter } from "next/navigation";
+import { SearchThumb } from "@/components/search-thumb";
+import { ArrowRight, Search, X, RotateCw } from "lucide-react";
+import { SEARCH_DROPDOWN_LIMIT, mergeSearchHits, searchCatalog, type SearchHit } from "@/lib/catalog-search";
 import { useCatalogView } from "@/lib/catalog-view";
 
 export function GlobalSearch({
@@ -17,6 +19,7 @@ export function GlobalSearch({
   onNavigate?: () => void;
   autoFocus?: boolean;
 }) {
+  const router = useRouter();
   const { listings, collections } = useCatalogView();
   const [query, setQuery] = useState("");
   const [open, setOpen] = useState(false);
@@ -30,12 +33,22 @@ export function GlobalSearch({
   const [retry, setRetry] = useState(0);
   const rootRef = useRef<HTMLDivElement>(null);
   const local = useMemo(
-    () => searchCatalog({ listings, collections }, query),
+    () => searchCatalog({ listings, collections }, query, SEARCH_DROPDOWN_LIMIT),
     [listings, collections, query],
   );
   const hits = mergeSearchHits(remoteQuery === query.trim() ? remote : [], local);
   const show = open && query.trim().length > 0;
   const waiting = pending || remoteQuery !== query.trim();
+  // The last option opens the full results page; it sits after every hit.
+  const allIndex = hits.length;
+  const optionCount = hits.length + (show && !waiting && !failed && hits.length > 0 ? 1 : 0);
+  const resultsHref = `/search?q=${encodeURIComponent(query.trim())}`;
+  const seeAll = () => {
+    setOpen(false);
+    setActive(-1);
+    onNavigate?.();
+    router.push(resultsHref);
+  };
 
   useEffect(() => {
     const onDoc = (event: MouseEvent) => {
@@ -52,7 +65,7 @@ export function GlobalSearch({
     const timer = window.setTimeout(() => {
       setPending(true);
       setFailed(false);
-      void publicAPI.search({ query: { q: needle }, signal: ac.signal })
+      void publicAPI.search({ query: { q: needle, limit: SEARCH_DROPDOWN_LIMIT }, signal: ac.signal })
         .then((body: SearchHit[]) => {
           if (ac.signal.aborted) return;
           if (!Array.isArray(body)) throw new Error("search");
@@ -102,7 +115,7 @@ export function GlobalSearch({
           aria-haspopup="listbox"
           aria-expanded={show}
           aria-controls={show ? listId : undefined}
-          aria-activedescendant={show && active >= 0 && hits[active] ? `${listId}-${active}` : undefined}
+          aria-activedescendant={show && active >= 0 && active < optionCount ? `${listId}-${active}` : undefined}
           data-testid="global-search"
           className="search-field pl-10 pr-12"
           placeholder="Search collections and assets"
@@ -120,13 +133,14 @@ export function GlobalSearch({
             } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
               event.preventDefault();
               setOpen(true);
-              if (hits.length) setActive((index) => index < 0 ? event.key === "ArrowDown" ? 0 : hits.length - 1 : (index + (event.key === "ArrowDown" ? 1 : -1) + hits.length) % hits.length);
+              if (optionCount) setActive((index) => index < 0 ? event.key === "ArrowDown" ? 0 : optionCount - 1 : (index + (event.key === "ArrowDown" ? 1 : -1) + optionCount) % optionCount);
             } else if (show && (event.key === "Home" || event.key === "End") && active >= 0) {
               event.preventDefault();
-              setActive(event.key === "Home" ? 0 : hits.length - 1);
-            } else if (show && event.key === "Enter" && active >= 0) {
+              setActive(event.key === "Home" ? 0 : optionCount - 1);
+            } else if (show && event.key === "Enter") {
               event.preventDefault();
-              document.getElementById(`${listId}-${active}`)?.click();
+              if (active >= 0) document.getElementById(`${listId}-${active}`)?.click();
+              else if (query.trim()) seeAll();
             }
           }}
           aria-label="Search collections and assets"
@@ -136,7 +150,7 @@ export function GlobalSearch({
           setQuery(""); setOpen(false); setActive(-1); inputRef.current?.focus();
         }}><X className="h-4 w-4" aria-hidden="true" /></IconButton> : null}
       </div>
-      <span role="status" aria-live="polite" className="sr-only">{show ? waiting ? "Searching…" : failed ? "Search failed. Retry available." : `${hits.length} search results available. Use up and down arrows to explore.` : ""}</span>
+      <span role="status" aria-live="polite" className="sr-only">{show ? waiting ? "Searching…" : failed ? "Search failed. Retry available." : `${hits.length} search results available. Use up and down arrows to explore, or press Enter to see all results.` : ""}</span>
       {show ? (
         <div
           data-testid="global-search-results"
@@ -158,7 +172,7 @@ export function GlobalSearch({
                   aria-selected={active === index}
                   tabIndex={-1}
                   href={hit.href}
-                  className={`flex min-h-11 items-center justify-between gap-3 px-4 py-3 text-sm hover:bg-background/50 ${active === index ? "bg-background/70" : ""}`}
+                  className={`flex min-h-12 items-center gap-3 px-4 py-2 text-sm hover:bg-background/50 ${active === index ? "bg-background/70" : ""}`}
                   onMouseMove={() => setActive(index)}
                   onClick={() => {
                     setOpen(false);
@@ -166,13 +180,32 @@ export function GlobalSearch({
                     onNavigate?.();
                   }}
                 >
-                  <span className="truncate">{hit.title}</span>
+                  <SearchThumb unit={hit.unit} round={hit.kind === "collection"} />
+                  <span className="min-w-0 flex-1 truncate">{hit.title}</span>
                   <span className="shrink-0 text-[11px] uppercase tracking-[0.12em] text-muted">
                     {hit.kind === "collection" ? "Collection" : "Asset"}
                   </span>
                 </Link>
               </li>
             ))}
+            {optionCount > hits.length ? (
+              <li role="none">
+                <Link
+                  id={`${listId}-${allIndex}`}
+                  role="option"
+                  aria-selected={active === allIndex}
+                  tabIndex={-1}
+                  href={resultsHref}
+                  data-testid="global-search-see-all"
+                  className={`flex min-h-12 items-center justify-between gap-3 border-t border-border px-4 py-3 text-sm font-medium hover:bg-background/50 ${active === allIndex ? "bg-background/70" : ""}`}
+                  onMouseMove={() => setActive(allIndex)}
+                  onClick={(event) => { event.preventDefault(); seeAll(); }}
+                >
+                  <span className="truncate">See all results for “{query.trim()}”</span>
+                  <ArrowRight className="h-4 w-4 shrink-0" aria-hidden="true" />
+                </Link>
+              </li>
+            ) : null}
           </ul>
         </div>
       ) : null}

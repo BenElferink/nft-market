@@ -581,7 +581,16 @@ func (db *DB) Home(ctx context.Context) (Document, error) {
 // turn a collection hit into a 503.
 var assetSearchBudget = 300 * time.Millisecond
 
+// Search answers the first twelve mixed hits. It is SearchPage without paging.
 func (db *DB) Search(ctx context.Context, query string) ([]Document, error) {
+	return db.SearchPage(ctx, query, "", 12, 0)
+}
+
+// SearchPage returns collection and asset hits. kind "" mixes collections first
+// and fills with assets up to limit; "collection" or "asset" returns only that
+// kind and pages by offset. Every hit carries the catalogue unit that serves
+// its image: the collection's logoUnit, or the asset's own unit.
+func (db *DB) SearchPage(ctx context.Context, query, kind string, limit, offset int) ([]Document, error) {
 	ctx, cancel := context.WithTimeout(ctx, 750*time.Millisecond)
 	defer cancel()
 	runes := []rune(strings.TrimSpace(query))
@@ -593,6 +602,14 @@ func (db *DB) Search(ctx context.Context, query string) ([]Document, error) {
 	if len(runes) < 3 {
 		return []Document{}, nil
 	}
+	if limit < 1 {
+		limit = 12
+	}
+	if kind != "" {
+		offset = max(offset, 0)
+	} else {
+		offset = 0
+	}
 	q := string(runes)
 	id := strings.ToLower(strings.Join(strings.Fields(strings.TrimPrefix(strings.ToLower(q), "0x")), ""))
 	if !regexp.MustCompile(`^[a-f0-9]{8,120}$`).MatchString(id) {
@@ -600,26 +617,47 @@ func (db *DB) Search(ctx context.Context, query string) ([]Document, error) {
 	}
 	escaped := strings.NewReplacer("\\", "\\\\", "%", "\\%", "_", "\\_").Replace(q)
 	like, prefix := "%"+escaped+"%", escaped+"%"
-	collections, e := db.Documents(ctx, `SELECT `+collectionBodySQL("body", "policy_locked")+` FROM collections WHERE chain='cardano' AND COALESCE(nft_count,0)>0 AND (policy_id=$1 OR policy_id LIKE $2 OR title ILIKE $3 ESCAPE '\') ORDER BY (policy_id=$1) DESC,(lower(title)=lower($4)) DESC,(title ILIKE $5 ESCAPE '\') DESC,COALESCE(nft_count,0) DESC,title,policy_id LIMIT 12`, id, id+"%", like, q, prefix)
-	if e != nil {
-		return nil, e
-	}
 	out := []Document{}
-	for _, c := range collections {
-		p := String(c, "policyId")
-		title := String(c, "title")
-		if title == "" {
-			title = p[:min(8, len(p))]
+	if kind != "asset" {
+		collections, e := db.Documents(ctx, `SELECT `+collectionBodySQL("body", "policy_locked")+` FROM collections WHERE chain='cardano' AND COALESCE(nft_count,0)>0 AND (policy_id=$1 OR policy_id LIKE $2 OR title ILIKE $3 ESCAPE '\') ORDER BY (policy_id=$1) DESC,(lower(title)=lower($4)) DESC,(title ILIKE $5 ESCAPE '\') DESC,COALESCE(nft_count,0) DESC,title,policy_id LIMIT $6 OFFSET $7`, id, id+"%", like, q, prefix, limit, offset)
+		if e != nil {
+			return nil, e
 		}
-		out = append(out, Document{"kind": "collection", "title": title, "hint": p[:min(8, len(p))], "href": "/collections/cardano/" + p})
+		for _, c := range collections {
+			p := String(c, "policyId")
+			title := String(c, "title")
+			if title == "" {
+				title = p[:min(8, len(p))]
+			}
+			hit := Document{"kind": "collection", "title": title, "hint": p[:min(8, len(p))], "href": "/collections/cardano/" + p}
+			if u := String(c, "logoUnit"); u != "" {
+				hit["unit"] = u
+			}
+			out = append(out, hit)
+		}
+	}
+	if kind == "collection" {
+		return out, nil
 	}
 	// The asset name search is best effort. It goes through a trigram index that
 	// can match millions of rows for a common term, and an ORDER BY would have to
 	// gather every match first. Collections already answered the query, so cap the
 	// asset work to its own short budget and drop it rather than fail the request.
+	// Only a paged asset request pays for a stable order, since offsets need one.
 	actx, acancel := context.WithTimeout(ctx, assetSearchBudget)
 	defer acancel()
-	assets, e := db.Documents(actx, `SELECT body FROM assets WHERE chain='cardano' AND `+nftSQL+` AND (unit=$1 OR unit LIKE $2 OR name ILIKE $3 ESCAPE '\') LIMIT 8`, id, id+"%", like)
+	order := ""
+	if kind == "asset" {
+		order = " ORDER BY unit"
+	}
+	want := limit
+	if kind == "" {
+		want = max(limit-len(out), 0)
+	}
+	if want == 0 {
+		return out, nil
+	}
+	assets, e := db.Documents(actx, `SELECT body FROM assets WHERE chain='cardano' AND `+nftSQL+` AND (unit=$1 OR unit LIKE $2 OR name ILIKE $3 ESCAPE '\')`+order+` LIMIT $4 OFFSET $5`, id, id+"%", like, want, offset)
 	if e != nil {
 		if errors.Is(e, context.DeadlineExceeded) {
 			return out, nil
@@ -627,11 +665,8 @@ func (db *DB) Search(ctx context.Context, query string) ([]Document, error) {
 		return nil, e
 	}
 	for _, a := range assets {
-		if len(out) >= 12 {
-			break
-		}
 		u := String(a, "unit")
-		out = append(out, Document{"kind": "asset", "title": String(a, "name"), "hint": u[max(0, len(u)-8):], "href": "/asset/cardano/" + u})
+		out = append(out, Document{"kind": "asset", "title": String(a, "name"), "hint": u[max(0, len(u)-8):], "href": "/asset/cardano/" + u, "unit": u})
 	}
 	return out, nil
 }

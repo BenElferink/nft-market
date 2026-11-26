@@ -1429,6 +1429,7 @@ export interface components {
             title: string;
             hint: string;
             href: string;
+            unit?: string;
         };
         Script: {
             cbor: string;
@@ -3074,6 +3075,9 @@ export interface operations {
         parameters: {
             query?: {
                 q?: string;
+                kind?: "collection" | "asset";
+                limit?: number;
+                offset?: number;
             };
             header?: never;
             path?: never;

@@ -218,7 +218,13 @@ func (s *Server) search(r *http.Request) (any, error) {
 		return nil, publicError{429, "Search busy. Try again shortly."}
 	}
 	defer s.searches.Add(-1)
-	return s.DB.Search(r.Context(), r.URL.Query().Get("q"))
+	q := r.URL.Query()
+	kind := q.Get("kind")
+	if kind != "" && kind != "collection" && kind != "asset" {
+		return nil, invalid("Search kind must be collection or asset.")
+	}
+	limit, offset := boundedInt(q.Get("limit"), 12, 1, 50), boundedInt(q.Get("offset"), 0, 0, 1000)
+	return s.DB.SearchPage(r.Context(), q.Get("q"), kind, limit, offset)
 }
 func (s *Server) owner(r *http.Request) (any, error) {
 	u, err := assetUnit(r)

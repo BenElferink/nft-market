@@ -1503,6 +1503,35 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "in": "query",
+            "name": "kind",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "collection",
+                "asset"
+              ]
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 50
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 1000
+            }
           }
         ],
         "responses": {
@@ -7023,6 +7052,9 @@
             "type": "string"
           },
           "href": {
+            "type": "string"
+          },
+          "unit": {
             "type": "string"
           }
         },
