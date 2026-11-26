@@ -124,13 +124,19 @@ func (e *Engine) verifyStartup(ctx context.Context) error {
 	return e.Provider.Verify(provider.WithAdmissionClass(ctx, provider.AdmissionStartup), e.ProofAddresses())
 }
 
+// startupLogEvery throttles the startup wait warning; a variable for tests.
+var startupLogEvery = 10
+
 // Continuous workers must survive temporary shared admission contention during
 // a rolling deploy. Keep the existing proof and its per-attempt limits; wait
 // without marking readiness or starting queues until that proof succeeds.
-func (e *Engine) awaitStartup(ctx context.Context) error {
-	for ctx.Err() == nil {
+func (e *Engine) awaitStartup(ctx context.Context, pipeline string) error {
+	for attempt := 1; ctx.Err() == nil; attempt++ {
 		err := e.verifyStartup(ctx)
 		if err == nil {
+			if attempt > 1 {
+				slog.Info("startup proof succeeded after retry", "pipeline", pipeline, "attempt", attempt)
+			}
 			return nil
 		}
 		if ctx.Err() != nil {
@@ -140,7 +146,13 @@ func (e *Engine) awaitStartup(ctx context.Context) error {
 		if !e.continuousWorker || !retryable {
 			return err
 		}
-		if !pause(ctx, max(30*time.Second, delay)) {
+		wait := max(30*time.Second, delay)
+		// A stuck startup leaves the pipeline unready and the source lease
+		// unowned; say so on the first failure and every tenth after (#334).
+		if (attempt-1)%startupLogEvery == 0 {
+			slog.Warn("startup proof waiting for provider admission", "pipeline", pipeline, "attempt", attempt, "error_class", historyErrorClass(err), "retry_after_ms", delay.Milliseconds(), "next_attempt_ms", wait.Milliseconds())
+		}
+		if !pause(ctx, wait) {
 			return ctx.Err()
 		}
 	}
@@ -167,7 +179,7 @@ func (e *Engine) Run(ctx context.Context, pipeline string) error {
 	if err := cardano.VerifyRelease(e.Provider.Config.Public.Release); err != nil {
 		return err
 	}
-	if err := e.awaitStartup(ctx); err != nil {
+	if err := e.awaitStartup(ctx, pipeline); err != nil {
 		if ctx.Err() != nil {
 			return nil
 		}

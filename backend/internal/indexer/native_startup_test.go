@@ -1,15 +1,18 @@
 package indexer
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -115,7 +118,7 @@ func TestContinuousStartupWaitsForCapacityThenProvesNetwork(t *testing.T) {
 			return upstreamJSON(store.Document{"result": store.Document{"networkMagic": 764824073}}), nil
 		})
 		started := time.Now()
-		if err := e.awaitStartup(context.Background()); err != nil || calls != 3 || time.Since(started) != time.Minute {
+		if err := e.awaitStartup(context.Background(), "chain"); err != nil || calls != 3 || time.Since(started) != time.Minute {
 			t.Fatal("startup did not wait between admitted proof attempts", err, calls, time.Since(started))
 		}
 	})
@@ -157,7 +160,7 @@ func TestStartupDoesNotRetryStandaloneCapacityOrFatalAuthorization(t *testing.T)
 				return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(""))}, nil
 			})
 			started := time.Now()
-			err := e.awaitStartup(context.Background())
+			err := e.awaitStartup(context.Background(), "chain")
 			if err == nil || calls != 1 || time.Since(started) != 0 {
 				t.Fatal("one-shot/fatal startup retried", status, err, calls)
 			}
@@ -167,4 +170,70 @@ func TestStartupDoesNotRetryStandaloneCapacityOrFatalAuthorization(t *testing.T)
 			}
 		})
 	}
+}
+
+// #334: a continuous startup stuck on provider admission must be visible in the
+// logs, throttled to the first failure and every startupLogEvery-th after it.
+func TestContinuousStartupLogsAdmissionWaitThrottled(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var mu sync.Mutex
+		var out bytes.Buffer
+		previous := slog.Default()
+		slog.SetDefault(slog.New(slog.NewJSONHandler(lockedWriter{&mu, &out}, nil)))
+		defer slog.SetDefault(previous)
+		oldEvery := startupLogEvery
+		startupLogEvery = 3
+		defer func() { startupLogEvery = oldEvery }()
+		e := startupEngineFixture(t, "http://127.0.0.1:18189")
+		e.continuousWorker = true
+		calls := 0
+		e.Provider.HTTP.Transport = mockUpstreams(func(r *http.Request) (*http.Response, error) {
+			calls++
+			if calls < 6 {
+				return &http.Response{StatusCode: 429, Body: io.NopCloser(strings.NewReader(""))}, nil
+			}
+			return upstreamJSON(store.Document{"result": store.Document{"networkMagic": 764824073}}), nil
+		})
+		if err := e.awaitStartup(context.Background(), "market"); err != nil || calls != 6 {
+			t.Fatal("startup did not recover", err, calls)
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		var waits []map[string]any
+		var succeeded map[string]any
+		for _, raw := range bytes.Split(bytes.TrimSpace(out.Bytes()), []byte("\n")) {
+			var line map[string]any
+			if err := json.Unmarshal(raw, &line); err != nil {
+				t.Fatal(err, string(raw))
+			}
+			switch line["msg"] {
+			case "startup proof waiting for provider admission":
+				waits = append(waits, line)
+			case "startup proof succeeded after retry":
+				succeeded = line
+			}
+		}
+		if len(waits) != 2 || waits[0]["attempt"] != 1.0 || waits[1]["attempt"] != 4.0 {
+			t.Fatal("wait warning not throttled to attempts 1 and 4", waits)
+		}
+		for _, w := range waits {
+			if w["level"] != "WARN" || w["pipeline"] != "market" || w["error_class"] != "admission" || w["next_attempt_ms"] != 30000.0 {
+				t.Fatal("wait warning fields", w)
+			}
+		}
+		if succeeded == nil || succeeded["attempt"] != 6.0 || succeeded["pipeline"] != "market" {
+			t.Fatal("recovery after retry not logged", succeeded)
+		}
+	})
+}
+
+type lockedWriter struct {
+	mu *sync.Mutex
+	w  *bytes.Buffer
+}
+
+func (l lockedWriter) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.w.Write(p)
 }
