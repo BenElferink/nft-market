@@ -149,7 +149,9 @@ func TestVerificationBoundedAtScale(t *testing.T) {
 		// The slice is a hash partition: allow 2% over N/K.
 		case s.Verified > s.New+perCycle*102/100 || s.Verified < perCycle*98/100:
 			t.Fatal("HEADs per run not bounded by new + slice", s)
-		case s.PeakInFlight != ReferenceConcurrency:
+		// Never above 32. Without the race detector the merge outpaces the HEADs
+		// and fills every slot; under it the merge is the bottleneck.
+		case s.PeakInFlight > ReferenceConcurrency || s.PeakInFlight < 2 || !raceDetector && s.PeakInFlight != ReferenceConcurrency:
 			t.Fatal("in-flight HEADs", s)
 		case s.PeakGoBytes == 0 || s.PeakGoBytes > memoryBudget:
 			t.Fatal("verification exceeds 200 MiB", s)
