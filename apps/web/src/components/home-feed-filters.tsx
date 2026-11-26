@@ -8,6 +8,8 @@ import { TIME_RANGES } from "@/components/filter-drawer";
 import { replaceURLParam, useURLSearch } from "@/lib/feed-url-filters";
 
 export type FeedRange = (typeof TIME_RANGES)[number]["days"];
+/** Rolling windows are always present; the all-time window (0) is absent from older API payloads. */
+export type FeedWindows<T> = Record<1 | 7 | 30 | 90, T[]> & { 0?: T[] };
 
 type HomeFeedFiltersValue = {
   chain?: ChainId;
@@ -19,8 +21,8 @@ type HomeFeedFiltersValue = {
 
 const HomeFeedFiltersContext = createContext<HomeFeedFiltersValue | null>(null);
 
-export function HomeFeedFiltersProvider({ children }: { children: ReactNode }) {
-  const [range, setRange] = useState<FeedRange>(1);
+export function HomeFeedFiltersProvider({ children, initialRange = 1 }: { children: ReactNode; initialRange?: FeedRange }) {
+  const [range, setRange] = useState<FeedRange>(initialRange);
   const [walletChain, pickChain] = useChainFilterState();
   // An explicit chain in the URL (`chain=all` included) wins over the wallet's chain.
   const fromURL = useURLSearch().get("chain");
@@ -33,7 +35,7 @@ export function HomeFeedFiltersProvider({ children }: { children: ReactNode }) {
   function clearShared() {
     pickChain(undefined);
     replaceURLParam("chain", undefined);
-    setRange(1);
+    setRange(initialRange);
   }
 
   return (

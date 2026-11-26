@@ -19,9 +19,10 @@ import {
   RankedDesk,
   rankClass,
   rangePhrase,
+  allTimePhrase,
   type RankedViewMode,
 } from "@/components/ranked-desk";
-import type { FeedRange } from "@/components/home-feed-filters";
+import type { FeedWindows } from "@/components/home-feed-filters";
 
 export function SaleTile({ sale, rank }: { sale: Sale; rank?: number }) {
   const at = Date.parse(sale.soldAt);
@@ -92,8 +93,10 @@ export function TopSoldDesk({
   windows,
   defaultView = "carousel",
   homepage = false,
+  dataThrough,
 }: {
-  windows: Record<FeedRange, Sale[]>;
+  windows: FeedWindows<Sale>;
+  dataThrough?: string;
   defaultView?: RankedViewMode;
   homepage?: boolean;
 }) {
@@ -101,9 +104,10 @@ export function TopSoldDesk({
     <RankedDesk
       testId="top-sold"
       title={homepage ? "Top 10 sold assets" : "Top sold"}
-      describeRange={(range) =>
-        `Top 10 unique sales by price in ${rangePhrase(range)}.`
-      }
+      dataThrough={dataThrough}
+      describeRange={(range, through) => range === 0
+        ? `Top 10 unique sales by price. ${allTimePhrase(through)}.`
+        : `Top 10 unique sales by price in ${rangePhrase(range)}.`}
       windows={windows}
       defaultView={defaultView}
       presentation={homepage ? "sales" : undefined}

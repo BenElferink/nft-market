@@ -1365,17 +1365,21 @@ export interface components {
             offerTvlLovelace?: string;
             volume24hLovelace?: string;
             topSold?: {
+                0?: components["schemas"]["Sale"][];
                 1: components["schemas"]["Sale"][];
                 7: components["schemas"]["Sale"][];
                 30: components["schemas"]["Sale"][];
                 90: components["schemas"]["Sale"][];
             };
             topCollections?: {
+                0?: components["schemas"]["RankedCollection"][];
                 1: components["schemas"]["RankedCollection"][];
                 7: components["schemas"]["RankedCollection"][];
                 30: components["schemas"]["RankedCollection"][];
                 90: components["schemas"]["RankedCollection"][];
             };
+            /** @description Unix milliseconds of the most recent recorded sale; absent when none. */
+            lastSaleAt?: number;
         };
         CollectionDesk: {
             collection: components["schemas"]["CollectionRecord"] | null;

@@ -6711,6 +6711,12 @@
           "topSold": {
             "type": "object",
             "properties": {
+              "0": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/Sale"
+                }
+              },
               "1": {
                 "type": "array",
                 "items": {
@@ -6747,6 +6753,12 @@
           "topCollections": {
             "type": "object",
             "properties": {
+              "0": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/RankedCollection"
+                }
+              },
               "1": {
                 "type": "array",
                 "items": {
@@ -6779,6 +6791,10 @@
               "90"
             ],
             "additionalProperties": false
+          },
+          "lastSaleAt": {
+            "type": "integer",
+            "description": "Unix milliseconds of the most recent recorded sale; absent when none."
           }
         },
         "required": [

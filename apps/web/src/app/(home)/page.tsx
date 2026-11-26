@@ -4,6 +4,7 @@ import { loadActivityFirstPage, loadLatestMintImages, loadShellCatalog } from "@
 import { HomeMarket } from "@/components/home-market";
 import { HomeActivityGrid } from "@/components/home-activity-grid";
 import { ACTIVITY_PAGE_SIZE, activityQueryKey } from "@/lib/home-activity";
+import { defaultHomeRange } from "@/lib/home-range";
 import { HomePageFeeds } from "@/components/home-page-feeds";
 
 export const dynamic = "force-dynamic";
@@ -19,6 +20,7 @@ export default async function HomePage({ searchParams }: { searchParams?: Promis
   const catalog = await loadShellCatalog();
   if (catalog.loadError) return <UnavailableState title="The market could not be loaded" />;
   const collectionWindows = catalog.topCollections ?? { 1: [], 7: [], 30: [], 90: [] };
+  const salesWindows = catalog.topSold ?? { 1: [], 7: [], 30: [], 90: [] };
   const [mintImages, activity] = await Promise.all([
     loadLatestMintImages(Object.values(collectionWindows).flatMap(rows => rows.map(row => row.collection))),
     loadActivityFirstPage(chain, venue, ACTIVITY_PAGE_SIZE),
@@ -26,10 +28,10 @@ export default async function HomePage({ searchParams }: { searchParams?: Promis
 
   return (
     <div className="space-y-8">
-      <HomePageFeeds>
-        <HomeMarket salesWindows={catalog.topSold ?? { 1: [], 7: [], 30: [], 90: [] }} windows={collectionWindows} mintImages={mintImages}
+      <HomePageFeeds initialRange={defaultHomeRange(salesWindows, collectionWindows)}>
+        <HomeMarket salesWindows={salesWindows} windows={collectionWindows} mintImages={mintImages}
           stats={{ volume24hLovelace: catalog.volume24hLovelace ?? null, offerTvlLovelace: catalog.offerTvlLovelace ?? null,
-            listingCount: catalog.listingCount ?? null, collectionCount: catalog.collectionCount ?? null }} />
+            listingCount: catalog.listingCount ?? null, collectionCount: catalog.collectionCount ?? null, lastSaleAt: catalog.lastSaleAt ?? null }} />
         <HomeActivityGrid initial={activity ? { queryKey: activityQueryKey(chain, venue), page: activity } : undefined} />
       </HomePageFeeds>
     </div>
