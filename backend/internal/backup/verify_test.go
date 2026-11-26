@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"strings"
 	"sync"
 	"testing"
@@ -33,8 +34,8 @@ func TestSweepCycleGrowsInPowersOfTwo(t *testing.T) {
 	}
 }
 
-// Every version is HEADed within one cycle at a fixed cycle, and within
-// K_old + K_new days across a doubling. Slices are near N/K.
+// Every version is HEADed within one cycle at a fixed cycle, and within the
+// larger cycle across a doubling or halving. Slices are near N/K.
 func TestSweepCoversEveryVersion(t *testing.T) {
 	const n, slice = 16_000, 1_000
 	refs := make([]objectstore.Locator, n+1)
@@ -76,14 +77,22 @@ func TestSweepCoversEveryVersion(t *testing.T) {
 	if maxGap != 16 {
 		t.Fatal("fixed-cycle gap", maxGap)
 	}
-	// One more reference doubles K to 32: no gap reaches 16 + 32 days, and
-	// within two new cycles every reference is back to a gap of one cycle.
+	// One more reference doubles K to 32. Slots nest, so even across the
+	// doubling no gap exceeds the new cycle.
 	maxGap = 0
 	for d := 32; d < 32+64; d++ {
 		visit(d, n+1)
 	}
-	if maxGap >= 16+32 || maxGap < 32 {
+	if maxGap != 32 {
 		t.Fatal("doubling gap", maxGap)
+	}
+	// Shrinking back to K = 16 keeps every gap within the larger cycle.
+	maxGap = 0
+	for d := 96; d < 96+32; d++ {
+		visit(d, n)
+	}
+	if maxGap > 32 {
+		t.Fatal("halving gap", maxGap)
 	}
 	for i := range n + 1 {
 		if last[i] < 32+32 {
@@ -164,8 +173,30 @@ func TestVerifyPassHeadsNewAndSweptOnly(t *testing.T) {
 		t.Fatal("unselected reference HEADed", err)
 	}
 	// No verifier fails once any reference needs a HEAD; zero references pass.
-	if _, err = verifyPass(context.Background(), pinned(), objects, m, v2ID, fullSweep, nil, nil); err == nil {
-		t.Fatal("references accepted without a verifier")
+	for _, s := range []sweep{fullSweep, noSlot(t, a, b, c, d)} {
+		if _, err = verifyPass(context.Background(), &fakeTx{pins: pinRows(pinRow{l: a}, pinRow{l: b}, pinRow{l: c}, pinRow{l: d})}, objects, m, v2ID, s, nil, nil); err == nil {
+			t.Fatal("references accepted without a verifier", s)
+		}
+	}
+	// After a failed HEAD the merge stops at the next reference: later
+	// segments are read only once the failed HEAD has cancelled the pool.
+	line, _ := json.Marshal(a)
+	oneObjects := &memoryObjects{}
+	one, err := writeReferences(context.Background(), &fakeTx{refs: media(a, b, c, d)}, testWriter(oneObjects, Options{segmentBytes: len(line) + 1}))
+	if err != nil || len(one.segments) != 4 {
+		t.Fatal("need one reference per segment", err, len(one.segments))
+	}
+	failed := make(chan context.Context, 1)
+	gate := &gatedObjects{Objects: oneObjects, first: one.segments[0].Key, failed: failed}
+	failFirst := func(ctx context.Context, l objectstore.Locator) error {
+		if l == a {
+			failed <- ctx
+		}
+		return errors.New("missing")
+	}
+	tx := pinned()
+	if _, err = verifyPass(context.Background(), tx, gate, one, v2ID, fullSweep, failFirst, nil); err == nil || err.Error() != "pinned source object verification failed" || tx.closes != 0 || gate.after != 1 {
+		t.Fatal("merge continued past a failed HEAD", err, tx.closes, gate.after)
 	}
 	if _, err = verifyPass(context.Background(), &fakeTx{}, objects, writeRecord(t, &memoryObjects{}), v2ID, fullSweep, nil, nil); err != nil {
 		t.Fatal("zero references", err)
@@ -203,4 +234,21 @@ func TestResultVerificationFieldsPrintZero(t *testing.T) {
 	if err != nil || !strings.Contains(string(raw), `"verifySeconds":0,"verifiedReferences":0,"sweepCycleDays":1`) {
 		t.Fatal(string(raw), err)
 	}
+}
+
+// gatedObjects holds every segment after the first until the failing HEAD's
+// pool context is cancelled, so the merge's reaction to it is deterministic.
+type gatedObjects struct {
+	Objects
+	first  string
+	failed chan context.Context
+	after  int
+}
+
+func (g *gatedObjects) Copy(ctx context.Context, l objectstore.Locator, w io.Writer) error {
+	if l.Key != g.first {
+		g.after++
+		<-(<-g.failed).Done()
+	}
+	return g.Objects.Copy(ctx, l, w)
 }

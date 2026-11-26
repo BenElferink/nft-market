@@ -50,8 +50,11 @@ func LoadRenderConfigConns(ctx context.Context, conns int) (aws.Config, error) {
 }
 
 func renderHTTPClient(conns, idlePerHost int) (*http.Client, error) {
-	if conns < 1 || conns > MaxConns || idlePerHost < 1 || idlePerHost > conns {
+	if conns < 1 || conns > MaxConns {
 		return nil, errors.New("Render AWS connection cap must be between 1 and 32")
+	}
+	if idlePerHost < 1 || idlePerHost > conns {
+		return nil, errors.New("Render AWS idle connection cap must be between 1 and the connection cap")
 	}
 	transport := &http.Transport{
 		DialContext:           (&net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second}).DialContext,

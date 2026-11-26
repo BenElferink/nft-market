@@ -122,15 +122,19 @@ Which versions a run HEADs (#306):
   bytes, big-endian, of `sha256(bucket 0x00 key 0x00 versionId)`.
 - Up to 250,000 references, K = 1, so every run HEADs every reference. At 1M
   references K = 4, at 2M K = 8, and at the 10M ceiling K = 64.
-- A qualification run always HEADs every reference.
+- A qualification run always HEADs every reference. At 32 HEADs at once and
+  about 30 ms each, that passes the 10-minute budget somewhere above roughly
+  600,000 references. The warning line then fails qualification acceptance
+  (below), so qualification at that size needs a reviewed change first.
 
 Coverage:
 
 - At a fixed K, every pinned version is HEADed once in every K consecutive daily
   runs.
-- K only ever doubles as N grows. Because h uses its low bits, each slot splits
-  in two, and across a doubling the longest gap is under K_old + K_new days
-  (1.5 new cycles).
+- K doubles as N grows past a multiple of the slice, and halves if N shrinks.
+  Because h uses its low bits, slots nest: a version's days under the larger
+  cycle are a subset of its days under the smaller one. So across a change of K
+  no gap exceeds the larger cycle.
 - A day with no completed run skips its slot until the next cycle (a gap up to
   2K). A same-day rerun returns the existing receipt and HEADs nothing.
 - Pinned versions are never deleted, so a later HEAD only delays detecting an

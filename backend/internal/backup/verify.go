@@ -21,6 +21,8 @@ import (
 // the smallest power of two with ceil(N/K) <= sweepSliceReferences, and day D
 // HEADs the references whose hash is D mod K: every pinned version is HEADed
 // within K consecutive daily runs, so per-run work stays at the slice size.
+// Slots nest (low hash bits), so while K changes as N grows or shrinks, no gap
+// exceeds the larger of the two cycles.
 
 // ReferenceConcurrency is the number of HEADs in flight. The source stores
 // must allow as many connections per host: S3 serves one request per HTTP/1.1
@@ -139,8 +141,13 @@ type verifyStats struct {
 // HEAD. warn (optional) is told once if the pass outlasts verifyBudget.
 func verifyPass(ctx context.Context, tx sqlTx, objects Objects, m manifestRecord, id string, s sweep, verify func(context.Context, objectstore.Locator) error, warn func(string)) (verifyStats, error) {
 	start := time.Now()
-	pool := newHeadPool(ctx, verify)
 	var stats verifyStats
+	// Fail closed up front: with a sweep slot that misses every pinned
+	// reference, no HEAD would otherwise reveal a missing verifier.
+	if verify == nil && m.count > 0 {
+		return stats, errVerification
+	}
+	pool := newHeadPool(ctx, verify)
 	warned, merged := false, 0
 	budget := func() {
 		if !warned && warn != nil && time.Since(start) > verifyBudget {
@@ -149,6 +156,10 @@ func verifyPass(ctx context.Context, tx sqlTx, objects Objects, m manifestRecord
 		}
 	}
 	err := mergePins(ctx, tx, objects, m, id, func(l objectstore.Locator, match pinMatch) error {
+		// Stop merging as soon as any HEAD has failed.
+		if pool.ctx.Err() != nil {
+			return errVerification
+		}
 		merged++
 		if !match.pinned {
 			stats.newReferences++
