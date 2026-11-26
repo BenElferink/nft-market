@@ -213,10 +213,13 @@ func setLatestMint(collection Document, image, unit string) {
 
 const pinataIPFSPrefix = "https://gateway.pinata.cloud/ipfs/"
 
-// swapGatewayMedia is the last-line guard on the assets write: image and
-// files[].src never reach the catalogue in the Pinata gateway form (#289). It is
-// the same literal prefix swap as the #252 backfill; writers normalize first.
-func swapGatewayMedia(d Document) {
+// SwapGatewayMedia is the last-line guard on every write of stored media: an
+// asset, listing, offer, sale or activity document never reaches its table with
+// image or files[].src in the Pinata gateway form (#289). It is the same literal
+// prefix swap as the #252 backfill, applied in place to the document that is
+// serialized, so the ON CONFLICT update path is covered too. Writers normalize
+// first; the raw metadata subtree is left untouched.
+func SwapGatewayMedia(d Document) {
 	swap := func(v any) any {
 		if s, ok := v.(string); ok {
 			if rest, ok := strings.CutPrefix(s, pinataIPFSPrefix); ok && rest != "" {
@@ -660,7 +663,7 @@ func UpsertAsset(ctx context.Context, q Querier, d Document) error {
 // UpsertAssetInserted is UpsertAsset that also reports whether a new assets row
 // was inserted, as opposed to an existing row being updated or deleted.
 func UpsertAssetInserted(ctx context.Context, q Querier, d Document) (bool, error) {
-	swapGatewayMedia(d)
+	SwapGatewayMedia(d)
 	u := String(d, "unit")
 	if len(u) < 56 {
 		return false, errors.New("invalid asset")
@@ -675,6 +678,7 @@ func UpsertAssetInserted(ctx context.Context, q Querier, d Document) (bool, erro
 }
 func UpsertListing(ctx context.Context, q Querier, d Document, run string) error {
 	normalizeMarketOrder(d)
+	SwapGatewayMedia(d)
 	a, _ := d["asset"].(map[string]any)
 	u := String(a, "unit")
 	d["runId"] = run
@@ -683,6 +687,7 @@ func UpsertListing(ctx context.Context, q Querier, d Document, run string) error
 	return e
 }
 func UpsertOffer(ctx context.Context, q Querier, d Document, run string) error {
+	SwapGatewayMedia(d)
 	normalizeMarketOrder(d)
 	unit := String(d, "policyId") + String(d, "assetName")
 	if String(d, "kind") == "collection" {

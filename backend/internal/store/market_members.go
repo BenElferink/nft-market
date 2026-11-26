@@ -77,6 +77,7 @@ func MarketDocumentPolicies(d Document) []string {
 // UpsertSale stores one economic settlement. Membership triggers index traded
 // quantities atomically and the existing volume trigger applies the total once.
 func UpsertSale(ctx context.Context, q Querier, d Document) error {
+	SwapGatewayMedia(d)
 	asset, _ := d["asset"].(map[string]any)
 	_, err := q.Exec(ctx, `INSERT INTO sales(chain,id,collection_policy_id,unit,sold_at_ms,price_lovelace,body) VALUES('cardano',$1,$2,$3,$4,$5,market_order_price_scope($6::jsonb))
  ON CONFLICT(chain,id) DO UPDATE SET collection_policy_id=EXCLUDED.collection_policy_id,unit=EXCLUDED.unit,sold_at_ms=EXCLUDED.sold_at_ms,price_lovelace=EXCLUDED.price_lovelace,body=EXCLUDED.body`,

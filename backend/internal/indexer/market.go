@@ -411,6 +411,9 @@ func (e *Engine) decoded(ctx context.Context, m provider.Match, venue string) (s
 		if err != nil {
 			return nil, nil, err
 		}
+		// The listing shares meta's files slice; UpsertListing swaps gateway media
+		// in place, which converts both sides. That is harmless: meta is not
+		// written back, so do not copy only one side to "fix" it (#289).
 		for _, k := range []string{"name", "image", "files", "description", "traits"} {
 			if v := meta[k]; v != nil {
 				listing[k] = v
@@ -511,6 +514,7 @@ func PersistEvent(ctx context.Context, q store.Querier, d store.Document) error 
 			d["atMs"] = at.UnixMilli()
 		}
 	}
+	store.SwapGatewayMedia(d)
 	_, err := q.Exec(ctx, `INSERT INTO activity(chain,id,policy_id,unit,at_ms,kind,body) VALUES('cardano',$1,$2,NULLIF($3,''),$4,$5,market_order_price_scope($6::jsonb)) ON CONFLICT(chain,id) DO UPDATE SET policy_id=EXCLUDED.policy_id,unit=EXCLUDED.unit,kind=EXCLUDED.kind,at_ms=EXCLUDED.at_ms,body=EXCLUDED.body`, d["id"], d["policyId"], d["unit"], store.Number(d, "atMs"), d["kind"], store.JSON(d))
 	return err
 }

@@ -64,3 +64,68 @@ func TestCanonicalizeAssetMediaKeepsRawMetadata(t *testing.T) {
 		t.Fatal(d)
 	}
 }
+
+// #289: an asset the #252 backfill already converted stays in ipfs:// form when
+// it is reprojected from a history row that still holds the pre-#251 gateway
+// form, through the window projection and through the metadata repair UPDATE.
+func TestReprojectingBackfilledAssetNeverStoresGatewayMedia(t *testing.T) {
+	const cid = "QmSRFNTxHizrcoXuNb2oKbkSgKpt6npXw8PN7WEh6hLSbQ"
+	const gateway = "https://gateway.pinata.cloud/ipfs/"
+	e := integrationEngine(t)
+	e.Provider.Config.HistorySource = "ogmios"
+	ctx := context.Background()
+	p := strings.Repeat("c", 56)
+	unit := p + "01"
+	seedHistoryCursor(t, e, 5000)
+	commitHistoryPull(t, e, []Block{{Slot: 100, Transactions: []store.Document{metadataTx(p, "01", "1", store.Document{"name": "N", "image": "ipfs://" + cid + "/a%20b.png", "files": []any{store.Document{"src": "ipfs://" + cid + "/a%20b.png", "mediaType": "image/png"}}})}}})
+	// The retained history row holds the gateway form; the catalogue row is backfilled.
+	if _, err := e.DB.Pool.Exec(ctx, `UPDATE chain_history_assets SET metadata=jsonb_set(jsonb_set(metadata,'{image}',to_jsonb($2::text)),'{files}',jsonb_build_array(jsonb_build_object('src',$2::text,'mime','image/png'))) WHERE unit=$1`, unit, gateway+cid+"/a%20b.png"); err != nil {
+		t.Fatal(err)
+	}
+	check := func(path string) {
+		t.Helper()
+		var image, body string
+		if err := e.DB.Pool.QueryRow(ctx, `SELECT image,(body-'metadata')::text FROM assets WHERE unit=$1`, unit).Scan(&image, &body); err != nil {
+			t.Fatal(path, err)
+		}
+		if image != "ipfs://"+cid+"/a%20b.png" || strings.Contains(body, "gateway.pinata.cloud") {
+			t.Fatalf("%s stored image=%q body=%s", path, image, body)
+		}
+	}
+	for _, path := range []struct {
+		name    string
+		project func(tx pgx.Tx) error
+	}{
+		{"window projection", func(tx pgx.Tx) error { return e.projectHistoryAsset(ctx, tx, unit) }},
+		{"metadata repair", func(tx pgx.Tx) error { return e.updateRepairedAsset(ctx, tx, unit) }},
+	} {
+		if _, err := e.DB.Pool.Exec(ctx, `UPDATE assets SET image=replace(image,$2,'ipfs://'),body=replace(body::text,$2,'ipfs://')::jsonb WHERE unit=$1`, unit, gateway); err != nil {
+			t.Fatal(err)
+		}
+		if err := e.DB.WithTx(ctx, path.project); err != nil {
+			t.Fatal(path.name, err)
+		}
+		check(path.name)
+	}
+}
+
+// #289: activity copies media from a stored listing snapshot, which can predate
+// the backfill; the write itself converts it, on insert and on conflict update.
+func TestPersistEventSwapsGatewayMedia(t *testing.T) {
+	e := integrationEngine(t)
+	ctx := context.Background()
+	p := strings.Repeat("d", 56)
+	for _, cid := range []string{"QmInsert", "QmConflict"} {
+		d := store.Document{"id": "list:guard", "kind": "list", "venue": "aggro", "chain": "cardano", "at": "2026-11-26T00:00:00Z", "policyId": p, "unit": p + "01", "name": "n", "image": "https://gateway.pinata.cloud/ipfs/" + cid, "amountLovelace": "5"}
+		if err := PersistEvent(ctx, e.DB.Pool, d); err != nil {
+			t.Fatal(err)
+		}
+		var image, body string
+		if err := e.DB.Pool.QueryRow(ctx, `SELECT body->>'image',body::text FROM activity WHERE chain='cardano' AND id='list:guard'`).Scan(&image, &body); err != nil {
+			t.Fatal(err)
+		}
+		if image != "ipfs://"+cid || strings.Contains(body, "gateway.pinata.cloud") {
+			t.Fatalf("activity stored image=%q", image)
+		}
+	}
+}

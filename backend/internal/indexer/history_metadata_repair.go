@@ -425,6 +425,8 @@ func (e *Engine) updateRepairedAsset(ctx context.Context, tx pgx.Tx, unit string
 	if err != nil || d == nil {
 		return err
 	}
+	// The same guard as UpsertAssetInserted: this UPDATE bypasses it (#289).
+	store.SwapGatewayMedia(d)
 	display := store.Document{}
 	for _, key := range []string{"name", "description", "image", "files", "traits", "metadata", "decimals", "complete"} {
 		if value, present := d[key]; present {
