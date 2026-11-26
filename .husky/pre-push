@@ -1,2 +1,12 @@
 pnpm lint
-pnpm --filter web build
+# Build the storefront unless the helper says only non-storefront files changed
+# (exit 1 = skip). Any other result, including a crash, builds (docs/development.md).
+# husky runs hooks with `sh -e`, so capture the status instead of letting exit 1 abort.
+input=$(cat)
+status=0
+printf '%s\n' "$input" | node scripts/pre-push-needs-web-build.mjs || status=$?
+if [ "$status" -eq 1 ]; then
+  echo "pre-push: no storefront or shared changes, skipping web build"
+else
+  pnpm --filter web build
+fi
