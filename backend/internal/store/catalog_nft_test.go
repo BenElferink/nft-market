@@ -150,3 +150,28 @@ func TestCoinFilterKeepsHistoricalReadsAndOfferScopesConsistent(t *testing.T) {
 		t.Fatal("coin sale escaped homepage filter", top)
 	}
 }
+
+func TestSearchRanksGenuineCollectionFirstAndSurvivesSlowAssetScan(t *testing.T) {
+	db, ctx := catalogDB(t), context.Background()
+	real, fake := strings.Repeat("d", 56), strings.Repeat("e", 56)
+	for _, c := range []struct {
+		policy, title string
+		nfts          int
+	}{{fake, "SpaceBudz Fake Club", 5}, {real, "SpaceBudz", 10000}, {strings.Repeat("f", 56), "SpaceBudz", 3}} {
+		if _, err := db.Pool.Exec(ctx, `INSERT INTO collections(chain,policy_id,title,nft_count,body) VALUES('cardano',$1,$2,$3,$4::jsonb)`, c.policy, c.title, c.nfts, JSON(Document{"policyId": c.policy, "title": c.title})); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rows, err := db.Search(ctx, "spacebudz")
+	if err != nil || len(rows) < 3 || String(rows[0], "href") != "/collections/cardano/"+real {
+		t.Fatalf("genuine collection not first: %v %v", rows, err)
+	}
+	// A deadline that expires inside the asset query keeps the collection hits.
+	old := assetSearchBudget
+	assetSearchBudget = time.Nanosecond
+	defer func() { assetSearchBudget = old }()
+	rows, err = db.Search(ctx, "spacebudz")
+	if err != nil || len(rows) < 3 || String(rows[0], "href") != "/collections/cardano/"+real {
+		t.Fatalf("asset timeout dropped collections: %v %v", rows, err)
+	}
+}

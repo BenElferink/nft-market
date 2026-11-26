@@ -155,3 +155,32 @@ func TestBrowseDeskDoesNotRejectLargeLegitimateTraitFacets(t *testing.T) {
 		t.Fatalf("facets were truncated: %s", JSON(facets))
 	}
 }
+
+func TestBrowseCollectionsRanksLargerCollectionsFirstAmongEqualVolume(t *testing.T) {
+	db := catalogDB(t)
+	ctx := context.Background()
+	for i, c := range []struct {
+		title string
+		count int
+		vol   string
+	}{{"SpaceBud", 3, "0"}, {"SpaceBud", 5, "0"}, {"SpaceBudz", 9998, "0"}, {"Zed", 1, "7"}} {
+		p := fmt.Sprintf("%056x", i+1)
+		d := Document{"policyId": p, "title": c.title, "nftCount": c.count, "volumeLovelace": c.vol}
+		if _, err := db.Pool.Exec(ctx, `INSERT INTO collections(chain,policy_id,title,description,nft_count,volume_lovelace,body) VALUES('cardano',$1,$2,'',$3,$4,$5::jsonb)`, p, c.title, c.count, c.vol, JSON(d)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rows, err := db.BrowseCollections(ctx, "", BrowseOptions{Policy: "all", Sort: "volume", Direction: "desc", Limit: 10})
+	if err != nil || len(rows) != 4 {
+		t.Fatalf("rows %v %v", rows, err)
+	}
+	want := []string{"Zed", "SpaceBudz", "SpaceBud", "SpaceBud"}
+	for i, w := range want {
+		if got := String(rows[i], "title"); got != w {
+			t.Fatalf("row %d = %q, want %q", i, got, w)
+		}
+	}
+	if String(rows[2], "policyId") != fmt.Sprintf("%056x", 2) {
+		t.Fatalf("5-NFT copycat should precede 3-NFT one: %v", rows)
+	}
+}
