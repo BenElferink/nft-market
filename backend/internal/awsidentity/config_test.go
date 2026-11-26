@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -154,5 +155,53 @@ func TestRenderOIDCProductionTransportHasNoProxyRedirectOrTLSOverrides(t *testin
 	tr.CloseIdleConnections()
 	if _, ok := cfg.Credentials.(*aws.CredentialsCache); !ok {
 		t.Fatal("rotating credentials are not cached")
+	}
+}
+
+// The verification stores' transport differs from the default only in its
+// connection caps, so TLS, timeouts and redirects cannot drift between them.
+func TestRenderConnsTransportDiffersOnlyInConnectionCaps(t *testing.T) {
+	transport := func(conns, idle int) (*http.Client, *http.Transport) {
+		t.Helper()
+		c, err := renderHTTPClient(conns, idle)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c, c.Transport.(*http.Transport)
+	}
+	defClient, def := transport(4, 2)
+	wideClient, wide := transport(32, 32)
+	if def.MaxConnsPerHost != 4 || def.MaxIdleConns != 8 || def.MaxIdleConnsPerHost != 2 {
+		t.Fatal("default connection caps changed", def.MaxConnsPerHost, def.MaxIdleConns, def.MaxIdleConnsPerHost)
+	}
+	if wide.MaxConnsPerHost != 32 || wide.MaxIdleConns != 64 || wide.MaxIdleConnsPerHost != 32 {
+		t.Fatal("wide connection caps", wide.MaxConnsPerHost, wide.MaxIdleConns, wide.MaxIdleConnsPerHost)
+	}
+	a, b := def.Clone(), wide.Clone()
+	if (a.DialContext == nil) != (b.DialContext == nil) || a.DialContext == nil {
+		t.Fatal("dialer missing")
+	}
+	a.DialContext, b.DialContext = nil, nil
+	b.MaxConnsPerHost, b.MaxIdleConns, b.MaxIdleConnsPerHost = a.MaxConnsPerHost, a.MaxIdleConns, a.MaxIdleConnsPerHost
+	if !reflect.DeepEqual(a, b) {
+		t.Fatal("transports differ beyond connection caps")
+	}
+	if defClient.Timeout != wideClient.Timeout || wideClient.CheckRedirect(nil, nil) != http.ErrUseLastResponse {
+		t.Fatal("clients differ beyond connection caps")
+	}
+	for _, bad := range [][2]int{{0, 0}, {33, 33}, {-1, 1}, {4, 5}, {4, 0}} {
+		if _, err := renderHTTPClient(bad[0], bad[1]); err == nil {
+			t.Fatal("connection cap accepted", bad)
+		}
+	}
+	renderEnvironment(t)
+	for _, conns := range []int{0, 33} {
+		if _, err := LoadRenderConfigConns(context.Background(), conns); err == nil {
+			t.Fatal("out-of-range conns accepted", conns)
+		}
+	}
+	cfg, err := LoadRenderConfigConns(context.Background(), 32)
+	if err != nil || cfg.HTTPClient.(*http.Client).Transport.(*http.Transport).MaxConnsPerHost != 32 {
+		t.Fatal("conns config", err)
 	}
 }

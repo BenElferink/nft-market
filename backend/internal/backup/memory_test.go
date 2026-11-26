@@ -114,8 +114,8 @@ type pipelineStats struct {
 }
 
 // runReferencePipeline runs every reference step of a backup at n references:
-// the sorted stream into segments with per-reference verification, the
-// pre-dump pin merge, a manifest with 20 dump chunks, and the receipt's merge
+// the sorted stream into segments, the pre-dump pin merge with its HEADs
+// (#306), a manifest with 20 dump chunks, and the receipt's merge
 // and batched pin inserts. Every second reference is already pinned twice.
 func runReferencePipeline(n int) (pipelineStats, error) {
 	ctx := context.Background()
@@ -126,18 +126,15 @@ func runReferencePipeline(n int) (pipelineStats, error) {
 	refs := func(i int) (fakeRef, bool) { return fakeRef{l: synthRef(i)}, i < n }
 	pins := func(i int) (pinRow, bool) { return pinRow{l: synthRef(2 * (i / 2))}, 2*(i/2) < n }
 	var stats pipelineStats
-	m, err := writeReferences(ctx, &fakeTx{refs: refs}, newSegmentWriter(ctx, objects, "test-backups", dir, Options{VerifyReference: okVerify}))
+	m, err := writeReferences(ctx, &fakeTx{refs: refs}, newSegmentWriter(ctx, objects, "test-backups", dir, Options{}))
 	if err != nil {
 		return stats, err
 	}
-	if err = mergePins(ctx, &fakeTx{pins: pins}, objects, m, id, func(_ objectstore.Locator, match pinMatch) error {
-		if !match.pinned {
-			stats.New++
-		}
-		return nil
-	}); err != nil {
+	verified, err := verifyPass(ctx, &fakeTx{pins: pins}, objects, m, id, newSweep(m.count, 0, time.Date(2026, 11, 26, 0, 0, 0, 0, time.UTC)), okVerify, nil)
+	if err != nil {
 		return stats, err
 	}
+	stats.New = verified.newReferences
 	manifest := ManifestV2{Version: 2, ID: id, DatabaseIdentity: baseline.Identity, SchemaChecksum: strings.Repeat("a", 64), SnapshotAt: time.Date(2026, 11, 26, 3, 0, 0, 0, time.UTC), Format: "postgresql-18-custom", DumpSHA256: strings.Repeat("b", 64), ReferenceSegments: m.segments, ReferenceCount: m.count, ReferencesSHA256: m.digest}
 	for i := range 20 {
 		manifest.Chunks = append(manifest.Chunks, objectstore.Locator{Bucket: "test-backups", Key: fmt.Sprintf("%s/part-%06d.dump", dir, i), VersionID: "3HL4kqtJlcpXroDTDmJ+rmSpXd3dIbrH", SHA256: strings.Repeat("c", 64), Size: ChunkBytes})

@@ -35,9 +35,10 @@ MAX_MANIFEST_BYTES = 48 * 1024 * 1024
 MAX_CHUNKS = 161
 MAX_DUMP_BYTES = 20 * 1024 * 1024 * 1024
 # A newly completed run also reports its sizes (#249) and, since the v2 writer
-# (#305), the references it pinned first and its reference segments.
+# (#305), the references it pinned first and its reference segments, and since
+# bounded verification (#306), its verification pass.
 RECEIPT_KEYS = {'id', 'manifest', 'alreadyComplete', 'qualification', 'sourceReferences', 'dumpBytes', 'chunks',
-                'newReferences', 'referenceSegments'}
+                'newReferences', 'referenceSegments', 'verifySeconds', 'verifiedReferences', 'sweepCycleDays'}
 
 
 def trusted(env):
@@ -275,6 +276,10 @@ class Exercise:
                     and 1 <= item['dumpBytes'] <= MAX_DUMP_BYTES and 1 <= item['referenceSegments'] <= min(MAX_SEGMENTS, item['sourceReferences'])
                     and 0 <= item['newReferences'] <= item['sourceReferences']
                     and proof['pins'] == item['chunks'] + item['referenceSegments'] + item['newReferences'] + 1, 'receipt_sizes')
+            # A qualification run HEADs every reference: no sweep (#306).
+            require(type(item['verifySeconds']) in (int, float) and 0 <= item['verifySeconds'] <= 45 * 60
+                    and type(item['verifiedReferences']) is int and item['verifiedReferences'] == item['sourceReferences']
+                    and type(item['sweepCycleDays']) is int and item['sweepCycleDays'] == 1, 'receipt_verification')
             receipts.append(item)
         require(len(receipts) == 1 and len(instances) == 1, 'receipt_count')
         return receipts[0]

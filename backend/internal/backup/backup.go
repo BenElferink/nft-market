@@ -18,7 +18,6 @@ import (
 	"regexp"
 	"runtime/debug"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/benelferink/nft-market/backend/baseline"
@@ -72,7 +71,11 @@ type Options struct {
 	Bucket, Prefix  string
 	Dump            DumpFunc
 	MaxBytes        int64
-	chunkBytes      int64 // test-only override below ChunkBytes
+	// Warn, if set, receives non-fatal operator warnings (a verification pass
+	// over its budget). It never changes the outcome.
+	Warn       func(string)
+	chunkBytes int64 // test-only override below ChunkBytes
+	sweepSlice int   // test-only override of sweepSliceReferences
 	// Test-only overrides below the v2 reference ceilings.
 	segmentBytes, maxReferences, maxSegments int
 }
@@ -140,6 +143,12 @@ type Result struct {
 	// references still reports 0. Reused receipts omit both.
 	NewReferences     *int `json:"newReferences,omitempty"`
 	ReferenceSegments int  `json:"referenceSegments,omitempty"`
+	// The pre-dump verification pass (#306): its wall time in seconds (one
+	// decimal), the HEADs it made and the sweep cycle in days (1: every
+	// reference). Pointers so a 0 still prints.
+	VerifySeconds      *float64 `json:"verifySeconds,omitempty"`
+	VerifiedReferences *int     `json:"verifiedReferences,omitempty"`
+	SweepCycleDays     int      `json:"sweepCycleDays,omitempty"`
 }
 
 // Run uses one SQL session plus pg_dump's connection, within the backup cap of 2.
@@ -257,8 +266,7 @@ func Run(ctx context.Context, pool *pgxpool.Pool, objects Objects, options Optio
 	if e = tx.QueryRow(ctx, `SELECT pg_export_snapshot(),clock_timestamp(),sha256 FROM operations.database_identity WHERE singleton`).Scan(&snapshot, &manifest.SnapshotAt, &manifest.SchemaChecksum); e != nil {
 		return result, errors.New("backup snapshot identity unavailable")
 	}
-	// References stream into verified segments; every one is HEAD-checked before
-	// the dump, as in v1.
+	// References stream into hashed segments.
 	refs, e := writeReferences(ctx, tx, newSegmentWriter(ctx, objects, options.Bucket, path.Dir(key), options))
 	if e != nil {
 		return result, e
@@ -266,15 +274,17 @@ func Run(ctx context.Context, pool *pgxpool.Pool, objects Objects, options Optio
 	// A pin conflict comes from the data and would recur daily, so find it, and
 	// the new references, before the dump uploads gigabytes of chunks. The
 	// advisory lock and insert-only pins keep the receipt's second merge identical.
-	newReferences := 0
-	if e = mergePins(ctx, tx, objects, refs, result.ID, func(_ objectstore.Locator, m pinMatch) error {
-		if !m.pinned {
-			newReferences++
-		}
-		return nil
-	}); e != nil {
+	// The same pass HEADs every new reference plus today's sweep slice (#306);
+	// a qualification run HEADs every reference.
+	selection := newSweep(refs.count, options.sweepSlice, day)
+	if options.QualificationID != "" {
+		selection = fullSweep
+	}
+	verified, e := verifyPass(ctx, tx, objects, refs, result.ID, selection, options.VerifyReference, options.Warn)
+	if e != nil {
 		return result, e
 	}
+	newReferences := verified.newReferences
 	debug.FreeOSMemory() // return the segment buffers before the chunk buffer
 	chunkSize := ChunkBytes
 	if options.chunkBytes > 0 && options.chunkBytes < ChunkBytes {
@@ -358,6 +368,7 @@ func Run(ctx context.Context, pool *pgxpool.Pool, objects Objects, options Optio
 	}
 	result.SourceReferences, result.DumpBytes, result.Chunks = manifest.ReferenceCount, manifest.DumpBytes, len(manifest.Chunks)
 	result.NewReferences, result.ReferenceSegments = &added, len(manifest.ReferenceSegments)
+	result.VerifySeconds, result.VerifiedReferences, result.SweepCycleDays = &verified.seconds, &verified.verified, int(selection.cycle)
 	return result, nil
 }
 
@@ -744,46 +755,4 @@ func dumpFailure(ctx context.Context, e error, sink *chunkSink, bound *boundedWr
 		return fmt.Errorf("PostgreSQL 18 snapshot dump failed: %s", de.Reason)
 	}
 	return errors.New("PostgreSQL 18 snapshot dump failed")
-}
-
-const referenceConcurrency = 8
-
-// verifyReferences checks every pinned source object with bounded concurrency,
-// failing closed on the first error or cancellation.
-func verifyReferences(ctx context.Context, refs []objectstore.Locator, verify func(context.Context, objectstore.Locator) error) error {
-	fail := errors.New("pinned source object verification failed")
-	if len(refs) == 0 {
-		return nil
-	}
-	if verify == nil {
-		return fail
-	}
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	var wg sync.WaitGroup
-	var once sync.Once
-	var failed bool
-	sem := make(chan struct{}, referenceConcurrency)
-	for _, ref := range refs {
-		select {
-		case sem <- struct{}{}:
-		case <-ctx.Done():
-		}
-		if ctx.Err() != nil {
-			break
-		}
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			defer func() { <-sem }()
-			if verify(ctx, ref) != nil {
-				once.Do(func() { failed = true; cancel() })
-			}
-		}()
-	}
-	wg.Wait()
-	if failed || ctx.Err() != nil {
-		return fail
-	}
-	return nil
 }

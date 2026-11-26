@@ -97,7 +97,9 @@ func run() error {
 		if source == nil {
 			var close func()
 			var err error
-			source, close, err = objectstore.Open(ctx, l.Bucket, scope)
+			// One connection per concurrent HEAD (#306); the backup's own
+			// store keeps the default 4.
+			source, close, err = objectstore.OpenConns(ctx, l.Bucket, scope, backup.ReferenceConcurrency)
 			if err != nil {
 				sourcesMu.Unlock()
 				return err
@@ -109,7 +111,8 @@ func run() error {
 		return source.VerifyMetadata(ctx, l)
 	}
 
-	result, err := backup.Run(ctx, db.Pool, objects, backup.Options{QualificationID: qualificationID, Bucket: bucket, Prefix: prefix, MaxBytes: maxBytes, Dump: backup.PGDump("/usr/lib/postgresql/18/bin/pg_dump"), VerifyReference: verify})
+	result, err := backup.Run(ctx, db.Pool, objects, backup.Options{QualificationID: qualificationID, Bucket: bucket, Prefix: prefix, MaxBytes: maxBytes, Dump: backup.PGDump("/usr/lib/postgresql/18/bin/pg_dump"), VerifyReference: verify,
+		Warn: func(warning string) { fmt.Fprintln(os.Stderr, "backup warning:", warning) }})
 	if err != nil {
 		return err
 	}

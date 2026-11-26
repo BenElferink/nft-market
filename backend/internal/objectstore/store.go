@@ -70,11 +70,23 @@ type Store struct {
 }
 
 func Open(ctx context.Context, bucket, prefix string) (*Store, func(), error) {
+	return open(ctx, bucket, prefix, awsidentity.LoadRenderConfig)
+}
+
+// OpenConns is Open with conns (1..awsidentity.MaxConns) concurrent requests
+// instead of 4.
+func OpenConns(ctx context.Context, bucket, prefix string, conns int) (*Store, func(), error) {
+	return open(ctx, bucket, prefix, func(ctx context.Context) (aws.Config, error) {
+		return awsidentity.LoadRenderConfigConns(ctx, conns)
+	})
+}
+
+func open(ctx context.Context, bucket, prefix string, load func(context.Context) (aws.Config, error)) (*Store, func(), error) {
 	s := &Store{Bucket: bucket, Prefix: prefix}
 	if err := s.checkKey(prefix + "probe"); err != nil {
 		return nil, nil, err
 	}
-	cfg, err := awsidentity.LoadRenderConfig(ctx)
+	cfg, err := load(ctx)
 	if err != nil {
 		return nil, nil, err
 	}

@@ -21,9 +21,8 @@ import (
 // Pins are added only for references that no complete backup pins yet; both are
 // found by merging the segments with the sorted pin table, never by per-batch joins.
 
-const pinFetchRows = 10000   // rows per FETCH from the pin cursor
-const pinInsertRows = 10000  // reference pins per INSERT
-const verifyBatchRows = 4096 // references per bounded-concurrency HEAD batch
+const pinFetchRows = 10000  // rows per FETCH from the pin cursor
+const pinInsertRows = 10000 // reference pins per INSERT
 
 // referenceQuery lists every source reference in (bucket, key, versionId) byte
 // order, the order compareReferences and the v2 reader require. A pack row (kind
@@ -52,17 +51,15 @@ type sqlTx interface {
 	Query(context.Context, string, ...any) (pgx.Rows, error)
 }
 
-// segmentWriter dedupes the sorted reference stream, uploads it as immutable
-// segments of at most limit bytes through one reused buffer, and HEAD-checks
-// every reference in bounded batches. Its first error is final.
+// segmentWriter dedupes the sorted reference stream and uploads it as immutable
+// segments of at most limit bytes through one reused buffer. Its first error is
+// final. HEAD checks happen afterwards, in verifyPass.
 type segmentWriter struct {
 	ctx                          context.Context
 	objects                      Objects
 	bucket, dir                  string
 	limit, maxCount, maxSegments int
-	verify                       func(context.Context, objectstore.Locator) error
 	buf                          []byte
-	pending                      []objectstore.Locator
 	hash                         hash.Hash
 	count                        int
 	segments                     []objectstore.Locator
@@ -80,7 +77,7 @@ func newSegmentWriter(ctx context.Context, objects Objects, bucket, dir string, 
 	if options.maxSegments > 0 && options.maxSegments < segments {
 		segments = options.maxSegments
 	}
-	return &segmentWriter{ctx: ctx, objects: objects, bucket: bucket, dir: dir, limit: limit, maxCount: count, maxSegments: segments, verify: options.VerifyReference, hash: sha256.New(), segments: []objectstore.Locator{}}
+	return &segmentWriter{ctx: ctx, objects: objects, bucket: bucket, dir: dir, limit: limit, maxCount: count, maxSegments: segments, hash: sha256.New(), segments: []objectstore.Locator{}}
 }
 
 func (w *segmentWriter) add(l objectstore.Locator) error {
@@ -116,16 +113,7 @@ func (w *segmentWriter) add(l objectstore.Locator) error {
 	w.buf = append(append(w.buf, line...), '\n')
 	w.count++
 	w.prev = l
-	if w.pending = append(w.pending, l); len(w.pending) == verifyBatchRows {
-		return w.verifyPending()
-	}
 	return nil
-}
-
-func (w *segmentWriter) verifyPending() error {
-	err := verifyReferences(w.ctx, w.pending, w.verify)
-	w.pending = w.pending[:0]
-	return err
 }
 
 func (w *segmentWriter) flush() error {
@@ -154,16 +142,12 @@ func (w *segmentWriter) flush() error {
 	return nil
 }
 
-// finish uploads the last segment, verifies the last batch and releases the
-// buffer. The record is what a v2 manifest of these segments authenticates.
+// finish uploads the last segment and releases the buffer. The record is what a v2 manifest of these segments authenticates.
 func (w *segmentWriter) finish() (manifestRecord, error) {
 	if err := w.flush(); err != nil {
 		return manifestRecord{}, err
 	}
-	if err := w.verifyPending(); err != nil {
-		return manifestRecord{}, err
-	}
-	w.buf, w.pending = nil, nil
+	w.buf = nil
 	return manifestRecord{Manifest: Manifest{Version: 2}, segments: w.segments, count: w.count, digest: hex.EncodeToString(w.hash.Sum(nil))}, nil
 }
 
