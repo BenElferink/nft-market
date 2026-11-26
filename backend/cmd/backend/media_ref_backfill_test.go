@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -128,11 +130,14 @@ func TestMediaRefArguments(t *testing.T) {
 	if err != nil || o.Apply || o.Inverse || o.BatchSize != 1000 || o.Sleep != 200*time.Millisecond {
 		t.Fatal("defaults must be a dry run", o, err)
 	}
-	o, err = parseMediaRefArguments([]string{"--apply", "--inverse", "--batch-size", "50", "--sleep", "0s"})
-	if err != nil || !o.Apply || !o.Inverse || o.BatchSize != 50 || o.Sleep != 0 {
+	if o.ScanRows != 5000 {
+		t.Fatal("default scan window", o.ScanRows)
+	}
+	o, err = parseMediaRefArguments([]string{"--apply", "--inverse", "--batch-size", "50", "--scan-rows", "200", "--sleep", "0s"})
+	if err != nil || !o.Apply || !o.Inverse || o.BatchSize != 50 || o.ScanRows != 200 || o.Sleep != 0 {
 		t.Fatal(o, err)
 	}
-	for _, bad := range [][]string{{"--apply", "--dry-run"}, {"--batch-size", "0"}, {"--batch-size", "5001"}, {"--sleep", "-1s"}, {"--sleep", "2m"}, {"extra"}, {"--unknown"}} {
+	for _, bad := range [][]string{{"--apply", "--dry-run"}, {"--batch-size", "0"}, {"--batch-size", "5001"}, {"--scan-rows", "0"}, {"--scan-rows", "50001"}, {"--sleep", "-1s"}, {"--sleep", "2m"}, {"extra"}, {"--unknown"}} {
 		if _, err := parseMediaRefArguments(bad); err == nil {
 			t.Fatal("accepted", bad)
 		}
@@ -590,5 +595,124 @@ func TestMediaRefBackfillRetriesFenceLockContention(t *testing.T) {
 		if n != 0 {
 			t.Fatal(table, "still eligible", n)
 		}
+	}
+}
+
+// progressCancel cancels the run after the first committed batch is reported.
+type progressCancel struct {
+	cancel context.CancelFunc
+	lines  int
+}
+
+func (p *progressCancel) Write(b []byte) (int, error) {
+	p.lines++
+	p.cancel()
+	return len(b), nil
+}
+
+// #289: a sparse tail (eligible rows only near the end of a large table) must
+// not make any statement scan the table. Every batch reads one window of
+// scan-rows primary keys; a stopped run resumes; the final count is 0.
+func TestMediaRefBackfillScansBoundedWindowsAndResumes(t *testing.T) {
+	db := mediaDB(t)
+	pool := db.Pool
+	ctx := context.Background()
+	mediaReset(t, pool)
+	const rows = 20000
+	// Gateway form only at rows 7, 10000 and the last five; ipfs:// elsewhere.
+	mustExec(t, pool, `INSERT INTO catalogue.assets(chain,unit,policy_id,image,body)
+SELECT 'cardano',u,substr(u,1,56),img,jsonb_build_object('image',img,'files',jsonb_build_array(jsonb_build_object('src',img)))
+FROM (SELECT lpad(to_hex(g),64,'0') AS u, CASE WHEN g IN (7,10000) OR g>$1-5 THEN $2||'QmTail'||g ELSE 'ipfs://QmDone'||g END AS img FROM generate_series(1,$1) g) s`, rows, mediaGatewayPrefix)
+	mustExec(t, pool, `ANALYZE catalogue.assets`)
+
+	// Each statement is a primary-key range read, also as a generic plan.
+	assets := mediaTables[0]
+	conn, err := pool.Acquire(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Release()
+	for i, q := range []string{assets.windowEndSQL(false), assets.windowEndSQL(true), assets.selectSQL(true, true), assets.selectSQL(false, true)} {
+		var plan []string
+		tx, err := conn.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback(context.Background())
+		if _, err := tx.Exec(ctx, `SET LOCAL plan_cache_mode=force_generic_plan`); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tx.Exec(ctx, fmt.Sprintf("PREPARE bounded%d AS ", i)+q); err != nil {
+			t.Fatal(q, err)
+		}
+		n := 0
+		for _, m := range regexp.MustCompile(`\$(\d+)`).FindAllStringSubmatch(q, -1) {
+			if v, _ := strconv.Atoi(m[1]); v > n {
+				n = v
+			}
+		}
+		params := make([]string, n)
+		for i := range params {
+			params[i] = "NULL"
+		}
+		r, err := tx.Query(ctx, fmt.Sprintf("EXPLAIN EXECUTE bounded%d(", i)+strings.Join(params, ",")+")")
+		if err != nil {
+			t.Fatal(q, err)
+		}
+		for r.Next() {
+			var line string
+			if err := r.Scan(&line); err != nil {
+				t.Fatal(err)
+			}
+			plan = append(plan, line)
+		}
+		r.Close()
+		text := strings.Join(plan, "\n")
+		if strings.Contains(text, "Seq Scan") || !strings.Contains(text, "Index") {
+			t.Fatalf("not a bounded index range read:\n%s\n%s", q, text)
+		}
+		if err := tx.Rollback(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	conn.Release()
+
+	op, err := maintenance.BeginOperation(ctx, pool, "repair", "media-ref-windows")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer op.Release(context.Background())
+	opts := mediaRefOptions{Apply: true, BatchSize: 2, ScanRows: 500}
+	// Stop the run right after its first committed batch.
+	stopCtx, cancel := context.WithCancel(maintenance.WithOperation(ctx, op))
+	stop := &progressCancel{cancel: cancel}
+	if _, err := runMediaRefBackfill(stopCtx, pool, opts, stop); !errors.Is(err, context.Canceled) {
+		t.Fatal("run did not stop", err)
+	}
+	var left int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM catalogue.assets WHERE image LIKE $1`, mediaGatewayPrefix+"%").Scan(&left); err != nil || left != 6 || stop.lines != 1 {
+		t.Fatal("first batch did not commit alone", left, stop.lines, err)
+	}
+	// The rerun resumes (the run is idempotent) and walks every window.
+	value, err := runMediaRefBackfill(maintenance.WithOperation(ctx, op), pool, opts, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := value["changedRows"].(store.Document)["catalogue.assets"].(int64); n != 6 {
+		t.Fatal("rerun changed", n)
+	}
+	// 20000 keys in windows of 500 plus the full-batch continuations, plus one
+	// final empty window for each of the other five (empty) tables.
+	if b := value["batches"].(int); b < rows/500 || b > rows/500+10 {
+		t.Fatal("unexpected window count", b)
+	}
+	for table, n := range eligibleRows(value, "after") {
+		if n != 0 {
+			t.Fatal(table, "still eligible", n)
+		}
+	}
+	var mismatch int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM catalogue.assets WHERE image<>body->>'image' OR image<>body->'files'->0->>'src' OR image NOT LIKE 'ipfs://%'`).Scan(&mismatch); err != nil || mismatch != 0 {
+		t.Fatal("rows not fully converted", mismatch, err)
 	}
 }
