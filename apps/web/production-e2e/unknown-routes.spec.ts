@@ -12,6 +12,13 @@ test("a malformed collection, asset or wallet id is a real 404 with noindex", as
   }
 });
 
+test("an unknown collection explains it is not in the catalog yet, still as a 404", async ({ request }) => {
+  const response = await request.get("/collections/cardano/deadbeef");
+  expect(response.status()).toBe(404);
+  // Coverage comes from the unreachable API here, so the page keeps its plain copy rather than failing.
+  expect(await response.text()).toContain("Collection not in the catalog yet");
+});
+
 test("an unreachable API is an error, not a not-found page", async ({ request }) => {
   const response = await request.get(`/collections/cardano/${policy}`);
   expect(response.status()).toBeGreaterThanOrEqual(500);
