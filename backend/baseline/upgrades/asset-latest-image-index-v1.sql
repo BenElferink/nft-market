@@ -1,0 +1,1 @@
+CREATE INDEX CONCURRENTLY assets_policy_latest_image ON catalogue.assets USING btree (chain, policy_id, created_at_slot DESC NULLS LAST, fetched_at DESC, asset_name DESC) WHERE (("left"(lower(asset_name), 8) <> '000643b0'::text) AND (image <> ''::text));

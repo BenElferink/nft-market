@@ -467,3 +467,49 @@ in a window chosen as above. Nothing else depends on the index.
 needs a schema change. The previous images ignore the index, and an index left
 in place only costs storage and write overhead. Drop it as above only to reclaim
 that.
+
+## Asset latest image index (#257)
+
+`backend operator install-asset-latest-image-index-v1` builds the
+[asset latest image index](render-database-baseline.md#asset-latest-image-index).
+The latest-mint media lookup that collection refreshes and discovery run under
+the history lock reads it newest first: the newest imaged NFT, and only when
+there is none, the newest imaged row of any kind. Without the index the lookup
+returns the same row: a policy with an NFT is read once, as before, and one
+without is read twice.
+Run it exactly like the [desk index](#collection-desk-keyset-index-267): no
+arguments, the same workload configuration, `MARKET_IS_LIVE=false`, the temporary
+owner connection string in `DATABASE_URL`, `DATABASE_OWNER_URL_FILE` unset, and a
+two-hour bound that is also the session's `statement_timeout` (less 30 seconds).
+The output is `index`, `applied`, `baseIdentity` and `tradingEnabled:false`.
+
+**Before starting.**
+
+- Record free storage (autoscaling is off). The index is a little smaller than
+  `assets_policy_fetched`: locally 304 MB beside 352 MB for 2.64 million assets.
+- Record the `WITH mint AS` statements in the Postgres slow-statement log (count,
+  total, p50 and p95) and the history pull's `discover` commit time per KB
+  (`commit_ms` over the batch size) for the 6 hours before the build.
+- Pick the window: not between 03:00 and 03:45 UTC (the nightly backup holds a
+  snapshot the build's wait phases block on), and not during or overlapping a
+  broker or API release.
+
+**Run.** The image with the new lookup and the build can come in either
+order. Run the command once and expect `applied:true`, then again and
+expect `applied:false`. The build holds no lock that blocks the API or the
+broker, but adds load to the database while it runs.
+
+**After.** Record the same slow-statement figures and `discover` commit time
+per KB for the 6 hours after the build, once ingestion runs, and put both on
+#257.
+
+**Failure.** A cancelled or failed build can leave
+`catalogue.assets_policy_latest_image` INVALID; the command then refuses to
+continue. Inspect it with
+`SELECT indisvalid FROM pg_index WHERE indexrelid='catalogue.assets_policy_latest_image'::regclass`.
+The command never drops an index. The owner drops it with
+`DROP INDEX CONCURRENTLY catalogue.assets_policy_latest_image`, then reruns the
+command in a window chosen as above.
+
+**Rollback.** No image needs the index, and the previous images ignore it. Drop
+it as above only to reclaim storage and write overhead.

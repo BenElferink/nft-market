@@ -34,6 +34,20 @@ func sanitizeUpgradeError(err error) error {
 // fixed upgrade: the build needs longer than the fixed window allows.
 const assetsDeskIndexInstall = "install-assets-desk-name-index-v1"
 
+// assetImageIndexInstall builds the latest-mint media index (#257), the same
+// way and for the same reason.
+const assetImageIndexInstall = "install-asset-latest-image-index-v1"
+
+// concurrentIndexInstalls are the owner commands that build one optional index
+// with CREATE INDEX CONCURRENTLY under the long bound.
+var concurrentIndexInstalls = map[string]struct {
+	index   string
+	install func(context.Context, *pgx.Conn) (bool, error)
+}{
+	assetsDeskIndexInstall: {baseline.AssetsDeskNameIndex, baseline.InstallAssetsDeskNameIndex},
+	assetImageIndexInstall: {baseline.AssetLatestImageIndex, baseline.InstallAssetLatestImageIndex},
+}
+
 // fixedUpgrade names the fixed owner commands. Each takes no arguments and is the
 // only path that may use DATABASE_OWNER_URL_FILE.
 func fixedUpgrade(name string) bool {
@@ -107,9 +121,9 @@ func runOperator(ctx context.Context, c config.Config, args []string) (result er
 		if _, err := parseTraitFacetsArguments(args[1:]); err != nil {
 			return err
 		}
-	case assetsDeskIndexInstall:
+	case assetsDeskIndexInstall, assetImageIndexInstall:
 		if len(args) != 1 {
-			return errors.New(assetsDeskIndexInstall + " accepts no arguments")
+			return errors.New(args[0] + " accepts no arguments")
 		}
 	case "datum-accept-unavailable":
 		if len(args) < 2 || len(args) > 3 || len(args) == 3 && args[2] != "--apply" {
@@ -124,7 +138,7 @@ func runOperator(ctx context.Context, c config.Config, args []string) (result er
 		// expired bound stopped.
 		limit = 6 * time.Hour
 	}
-	if args[0] == assetsDeskIndexInstall {
+	if _, ok := concurrentIndexInstalls[args[0]]; ok {
 		// A concurrent build over every asset row outlasts the fixed-upgrade
 		// window; it holds no lock that blocks reads or writes meanwhile.
 		limit = 2 * time.Hour
@@ -169,17 +183,17 @@ func runOperator(ctx context.Context, c config.Config, args []string) (result er
 		}
 		return write(value)
 	}
-	if args[0] == assetsDeskIndexInstall {
+	if build, ok := concurrentIndexInstalls[args[0]]; ok {
 		conn, err := db.Pool.Acquire(operation)
 		if err != nil {
 			return err
 		}
 		defer conn.Release()
-		applied, err := baseline.InstallAssetsDeskNameIndex(operation, conn.Conn())
+		applied, err := build.install(operation, conn.Conn())
 		if err != nil {
 			return err
 		}
-		return write(store.Document{"index": baseline.AssetsDeskNameIndex, "applied": applied, "baseIdentity": baseline.Identity, "tradingEnabled": false})
+		return write(store.Document{"index": build.index, "applied": applied, "baseIdentity": baseline.Identity, "tradingEnabled": false})
 	}
 	if args[0] == "maintenance-status" {
 		fence, err := maintenance.ReadFence(operation, db.Pool)

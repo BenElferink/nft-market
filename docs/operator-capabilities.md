@@ -20,6 +20,7 @@ operation.
 | `collection-title-refresh [--dry-run|--apply] [--inverse MANIFEST] [--batch-size N] [--sleep D]` | Recomputes collection titles with the collection-refresh job's derivation; dry-run by default, fenced `repair` with `--apply`, conditional restore with `--inverse`. See [operator maintenance](operator-maintenance.md#collection-title-refresh-nft-440) |
 | `collection-trait-facets-backfill [--dry-run|--apply] [--refreshed-before RFC3339] [--sleep D]` | Fills the trait facet tables one collection per transaction; dry-run by default, fenced `repair` with `--apply`. See [operator maintenance](operator-maintenance.md#collection-trait-facets-nft-445) |
 | `install-assets-desk-name-index-v1` | Builds the desk's keyset index with `CREATE INDEX CONCURRENTLY` under an idle fence, two-hour bound; verifies an existing one and never drops it. See [operator maintenance](operator-maintenance.md#collection-desk-keyset-index-267) |
+| `install-asset-latest-image-index-v1` | Builds the latest-mint media index the same way, two-hour bound; verifies an existing one and never drops it. See [operator maintenance](operator-maintenance.md#asset-latest-image-index-257) |
 
 Provider operations use the private broker with the API TLS identity and named
 read operations. The operator does not gain provider credentials or arbitrary

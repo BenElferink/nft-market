@@ -144,12 +144,24 @@ const latestMintOrderSQL = `ORDER BY ` + latestMintKeysSQL
 // collection's derived art: the newest imaged ordinary NFT or, when the policy
 // has none, the newest imaged asset of any kind (a fungible token, RFT or
 // edition: art without a unit, since only NFTs are served by unit). Art taken
-// from a token while an NFT exists would have no unit (#282). One scan of the
-// policy, ordered NFT first, so the row, its image and its unit are one asset.
-// $1 is the policy.
-const latestMintCTE = `mint AS(SELECT image,unit,is_nft FROM(
- SELECT image,unit,COALESCE(` + nftSQL + `,false) AS is_nft FROM assets WHERE ` + latestMintRowSQL + `
- ORDER BY is_nft DESC,` + latestMintKeysSQL + ` LIMIT 1) latest)`
+// from a token while an NFT exists would have no unit (#282). The row, its image
+// and its unit are one asset. $1 is the policy.
+//
+// It is two newest-first lookups on assets_policy_latest_image (#257), whose
+// keys and predicate are latestMintRowSQL and latestMintKeysSQL: the newest
+// imaged NFT, then, only when the policy has none, the newest imaged row of any
+// kind. At most one returns a row. The NFT lookup stops at the first NFT, so it
+// reads only the newer non-NFT rows before it; the second is one probe. The
+// form it replaces ("ORDER BY is_nft DESC, keys") has a computed leading key no
+// index can serve, so it read the whole policy. Without the index, a policy
+// with an NFT is read once, as before, and one without is read twice.
+const latestMintCTE = `mint AS(WITH nft AS(
+ SELECT image,unit FROM assets WHERE ` + latestMintRowSQL + ` AND ` + nftSQL + `
+ ORDER BY ` + latestMintKeysSQL + ` LIMIT 1)
+ SELECT image,unit,true AS is_nft FROM nft
+ UNION ALL
+ (SELECT image,unit,false FROM assets WHERE ` + latestMintRowSQL + ` AND NOT EXISTS(SELECT FROM nft)
+  ORDER BY ` + latestMintKeysSQL + ` LIMIT 1))`
 
 // LatestMint returns the image and unit of the collection's latest mint, read
 // from one row so they always describe the same asset. The unit is "" when that

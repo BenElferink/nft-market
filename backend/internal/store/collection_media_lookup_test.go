@@ -173,8 +173,9 @@ func TestCollectionMediaRefreshScansPolicyOncePerAnswer(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer conn.Release()
-			// RETURNING must reuse the chosen row rather than scan again.
-			if _, scans := testsupport.PlanVisits(t, conn.Conn(), "assets", "force_generic_plan", counted.refresh, policy, true); scans != 1 {
+			// RETURNING must reuse the chosen row rather than scan again: the only
+			// assets scans are latestMintCTE's two lookups (#257).
+			if _, scans := testsupport.PlanVisits(t, conn.Conn(), "assets", "force_generic_plan", counted.refresh, policy, true); scans != 2 {
 				t.Fatalf("%s: refresh statement scans assets %d times", test.name, scans)
 			}
 			// pgx would expect values for the placeholders; GENERIC_PLAN needs none.
@@ -182,8 +183,8 @@ func TestCollectionMediaRefreshScansPolicyOncePerAnswer(t *testing.T) {
 			if err != nil || len(results) != 1 {
 				t.Fatal("no plan", err)
 			}
-			// The one scan classifies each row (NFT first, then newest): the unit and
-			// the image of the chosen row come out of it, never from a second lookup.
+			// The lookups return the chosen row's unit and image, never a second
+			// lookup by image.
 			scanning, checked := false, false
 			for _, row := range results[0].Rows {
 				line := string(row[0])

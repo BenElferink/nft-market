@@ -53,6 +53,22 @@ func applyAssetsDeskNameIndexTx(ctx context.Context, tx pgx.Tx) error {
 // an index: an existing one is only verified, and an INVALID one left by a
 // cancelled build is refused for the operator to inspect. The caller bounds it.
 func InstallAssetsDeskNameIndex(ctx context.Context, conn *pgx.Conn) (bool, error) {
+	return installIndexConcurrently(ctx, conn, concurrentIndex{
+		name: "catalogue." + AssetsDeskNameIndex, label: "assets desk index", sql: assetsDeskNameIndexSQL, verify: VerifyAssetsDeskNameIndex,
+	})
+}
+
+// concurrentIndex is one additive owner-built index on a live table.
+type concurrentIndex struct {
+	name, label, sql string
+	verify           func(context.Context, Querier) error
+}
+
+// installIndexConcurrently is the shared body of the CREATE INDEX CONCURRENTLY
+// installers: owner, identity, the baseline lock and an idle platform fence,
+// verify-only for an existing index, one build process, and a server-side
+// statement_timeout inside the caller's bound.
+func installIndexConcurrently(ctx context.Context, conn *pgx.Conn, index concurrentIndex) (bool, error) {
 	if err := verifyOwner(ctx, conn); err != nil {
 		return false, err
 	}
@@ -61,23 +77,23 @@ func InstallAssetsDeskNameIndex(ctx context.Context, conn *pgx.Conn) (bool, erro
 	}
 	var locked bool
 	if err := conn.QueryRow(ctx, `SELECT pg_try_advisory_lock($1)`, lockKey).Scan(&locked); err != nil || !locked {
-		return false, errors.New("assets desk index owner lock unavailable")
+		return false, errors.New(index.label + " owner lock unavailable")
 	}
 	defer unlockQuietly(conn, lockKey)
 	var idle bool
 	if err := conn.QueryRow(ctx, `SELECT pg_try_advisory_lock(1095191378)`).Scan(&idle); err != nil || !idle {
-		return false, errors.New("assets desk index maintenance fence unavailable")
+		return false, errors.New(index.label + " maintenance fence unavailable")
 	}
 	defer unlockQuietly(conn, 1095191378)
 	if err := conn.QueryRow(ctx, `SELECT kind='' FROM operations.platform_change_fence WHERE singleton`).Scan(&idle); err != nil || !idle {
-		return false, errors.New("assets desk index maintenance is active")
+		return false, errors.New(index.label + " maintenance is active")
 	}
 	var exists bool
-	if err := conn.QueryRow(ctx, `SELECT to_regclass('catalogue.assets_desk_name') IS NOT NULL`).Scan(&exists); err != nil {
+	if err := conn.QueryRow(ctx, `SELECT to_regclass($1) IS NOT NULL`, index.name).Scan(&exists); err != nil {
 		return false, err
 	}
 	if exists {
-		return false, VerifyAssetsDeskNameIndex(ctx, conn)
+		return false, index.verify(ctx, conn)
 	}
 	// One process, no parallel workers: the database serves the API meanwhile.
 	if _, err := conn.Exec(ctx, `SET max_parallel_maintenance_workers=0`); err != nil {
@@ -89,16 +105,16 @@ func InstallAssetsDeskNameIndex(ctx context.Context, conn *pgx.Conn) (bool, erro
 	if deadline, ok := ctx.Deadline(); ok {
 		limit := time.Until(deadline) - 30*time.Second
 		if limit < time.Second {
-			return false, errors.New("assets desk index bound too short")
+			return false, errors.New(index.label + " bound too short")
 		}
 		if _, err := conn.Exec(ctx, fmt.Sprintf(`SET statement_timeout=%d`, limit.Milliseconds())); err != nil {
 			return false, err
 		}
 	}
-	if _, err := conn.Exec(ctx, assetsDeskNameIndexSQL); err != nil {
-		return false, errors.New("assets desk index build failed; inspect any invalid index before retrying")
+	if _, err := conn.Exec(ctx, index.sql); err != nil {
+		return false, errors.New(index.label + " build failed; inspect any invalid index before retrying")
 	}
-	return true, VerifyAssetsDeskNameIndex(ctx, conn)
+	return true, index.verify(ctx, conn)
 }
 
 func unlockQuietly(conn *pgx.Conn, key int64) {

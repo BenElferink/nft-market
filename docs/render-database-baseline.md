@@ -312,6 +312,28 @@ command. A build that reaches its bound is stopped by the server
 owner. The API runs it at startup and only logs a warning when it fails: the desk
 is correct without the index, only slow on large collections.
 
+## Asset latest image index
+
+`upgrades/asset-latest-image-index-v1.sql` adds one partial index,
+`catalogue.assets_policy_latest_image`, on
+`(chain, policy_id, created_at_slot DESC NULLS LAST, fetched_at DESC, asset_name DESC)`
+for assets with an image that are not CIP-68 reference tokens. Its keys and
+predicate are exactly those of the latest-mint media lookup (`latestMintCTE` in
+`internal/store/catalog.go`) that collection refreshes and discovery run (#257),
+which reads it newest first; change them together. It changes no existing object, adds no privilege and
+writes **no** forward-upgrade receipt, so a code rollback needs nothing.
+
+The index is optional. No service checks for it, a fresh install does not
+create it, and queries return the same rows with or without it; only their plan
+changes. On an existing database,
+`/app/entrypoint operator install-asset-latest-image-index-v1` builds it with
+`CREATE INDEX CONCURRENTLY` under the same rules and two-hour bound as the desk
+index above (see
+[operator maintenance](operator-maintenance.md#asset-latest-image-index-257)).
+An existing index is only verified: an exact valid one answers `applied:false`,
+anything else is refused. `baseline.VerifyAssetLatestImageIndex` checks the
+exact definition, validity and owner.
+
 ## UTxO RPC expiry reclaim forward upgrade
 
 `upgrades/utxorpc-expiry-reclaim-v1.sql` replaces only
