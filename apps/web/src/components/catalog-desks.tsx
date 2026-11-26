@@ -194,7 +194,7 @@ export function AssetExplorer({
   onFiltersOpenChange?: (open: boolean) => void;
   onActiveFiltersChange?: (count: number) => void;
   filterButtonTestId?: string;
-  infinite?: { policy: string; hasMore: boolean; facets: { trait: string; values: string[] }[] };
+  infinite?: { policy: string; hasMore: boolean; nextCursor: string | null; facets: { trait: string; values: string[] }[] };
   discovery?: CollectionDiscovery;
 }) {
   const [localFilters, setLocalFilters] = useState(defaultCollectionFilters);
@@ -213,13 +213,19 @@ export function AssetExplorer({
   const deferred = useDeferredValue(query);
   const facets = useMemo(() => infinite?.facets ?? traitFacets(listings), [infinite?.facets, listings]);
   const queryKey = JSON.stringify({ policy: infinite?.policy, q: deferred.trim(), sort, dir, venue, traits });
-  const fetchPage = useCallback(async (offset: number, limit: number, signal: AbortSignal) => {
+  // The desk pages assets by an opaque keyset cursor (#267), so a deep page costs what the first does.
+  // A desk API without cursors pages by offset: the offset then travels as a numeric cursor, and a
+  // numeric cursor (also one restored from such a page) is sent as the offset.
+  const fetchCursorPage = useCallback(async (cursor: string | undefined, limit: number, signal: AbortSignal) => {
     const { policy, traits, ...query } = JSON.parse(queryKey);
+    const offset = cursor === undefined ? 0 : /^\d+$/.test(cursor) ? Number(cursor) : undefined;
     const page = await publicAPI.collectionDesk({ path: { chain: "cardano", policy }, query: {
-      ...query, view: "assets", limit, offset,
+      ...query, view: "assets", limit, ...(offset === undefined ? { cursor } : offset > 0 ? { offset } : {}),
       traits: JSON.stringify(Object.entries(traits).filter(([, value]) => value).map(([trait, value]) => ({ trait, value }))),
     }, signal });
-    return { items: page.listings, hasMore: page.hasMoreAssets ?? false };
+    const more = (page.hasMoreAssets ?? false) && page.listings.length > 0;
+    const fallback = offset === undefined ? null : String(offset + page.listings.length);
+    return { items: page.listings, nextCursor: more ? page.nextAssetCursor ?? fallback : null };
   }, [queryKey]);
   const localListings = useMemo(
     () => infinite ? [] : sortAssets(filterAssets(listings, { query: deferred, traits }), sort, dir),
@@ -228,8 +234,8 @@ export function AssetExplorer({
   const feed = useDeskFeed({
     infinite: infinite !== undefined, queryKey,
     seedKey: JSON.stringify({ policy: infinite?.policy, q: "", sort: "price", dir: "asc", venue: undefined, traits: {} }),
-    seed: listings, seedHasMore: infinite?.hasMore ?? false, local: localListings,
-    fetchPage, select: withoutReceipts, getKey: listingKey, label: "Results", estimatedItemHeight: 360,
+    seed: listings, seedHasMore: infinite?.hasMore ?? false, seedNextCursor: infinite?.nextCursor, local: localListings,
+    fetchCursorPage, select: withoutReceipts, getKey: listingKey, label: "Results", estimatedItemHeight: 360,
   });
   // A changed filter starts a new list: bring its top back into view rather than leave the page mid-list.
   const feedTop = useRef<HTMLDivElement>(null);

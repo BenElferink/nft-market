@@ -54,7 +54,7 @@ var admitInputs = []string{"p_action", "p_network", "p_provider", "p_port", "p_o
 func verifyRecoveryFunction(ctx context.Context, q Querier, body string) error {
 	if err := verifyAdmitFunction(ctx, q, recoveryFunction, body, []string{"allowed", "token", "usable_ms", "retry_after_ms", "recovery"},
 		"TABLE(allowed boolean, token bigint, usable_ms integer, retry_after_ms integer, recovery boolean)"); err != nil {
-		return errors.New("provider recovery function differs from reviewed artifact")
+		return stepError(StepRecoveryFn, "provider recovery function differs from reviewed artifact", err)
 	}
 	return nil
 }
@@ -84,7 +84,10 @@ func verifyAdmitFunction(ctx context.Context, q Querier, signature, body string,
  WHERE a.grantee NOT IN(p.proowner,'aggro_render_broker'::regrole) OR a.privilege_type<>'EXECUTE'
  OR (a.grantee='aggro_render_broker'::regrole AND a.is_grantable))
  FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_language l ON l.oid=p.prolang WHERE p.oid=pg_catalog.to_regprocedure($1)`, signature, body, names, modes, result).Scan(&safe)
-	if err != nil || !safe {
+	if err != nil {
+		return err // the caller tags it with its step and detects a deadline
+	}
+	if !safe {
 		return errors.New("admission function differs from reviewed artifact")
 	}
 	return nil
@@ -107,7 +110,7 @@ func VerifyForwardUpgrade(ctx context.Context, q Querier) error {
  FROM operations.forward_upgrades`, ProviderRecoveryUpgrade, ProviderRecoveryUpgradeSHA256(), checksum(), ConsoleRetirementUpgrade, ConsoleRetirementSHA256(),
 		UTxORPCReclaimUpgrade, UTxORPCReclaimSHA256()).Scan(&safe, &retired, &reclaimed)
 	if err != nil || !safe {
-		return errors.New("required forward upgrade receipt unavailable or differs")
+		return stepError(StepForwardReceipts, "required forward upgrade receipt unavailable or differs", err)
 	}
 	allowed := append(append([]string{}, forwardReaders...), "aggro_render_console")
 	required := 0
@@ -126,7 +129,7 @@ func VerifyForwardUpgrade(ctx context.Context, q Querier) error {
  WHERE a.grantee<>c.relowner AND a.privilege_type='SELECT' AND r.rolname=ANY($1))>=$2
  FROM pg_catalog.pg_class c WHERE c.oid='operations.forward_upgrades'::regclass`, allowed, required).Scan(&safe)
 	if err != nil || !safe {
-		return errors.New("forward upgrade receipt capability differs")
+		return stepError(StepReceiptACL, "forward upgrade receipt capability differs", err)
 	}
 	if reclaimed {
 		if err = verifySessionAdmitFunction(ctx, q, recoveryBody(utxorpcReclaimSQL)); err != nil {

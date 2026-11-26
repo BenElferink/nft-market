@@ -22,7 +22,6 @@ import (
 	"time"
 
 	"github.com/benelferink/nft-market/backend/baseline"
-	"github.com/benelferink/nft-market/backend/internal/archive"
 	"github.com/benelferink/nft-market/backend/internal/objectstore"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -74,6 +73,8 @@ type Options struct {
 	Dump            DumpFunc
 	MaxBytes        int64
 	chunkBytes      int64 // test-only override below ChunkBytes
+	// Test-only overrides below the v2 reference ceilings.
+	segmentBytes, maxReferences, maxSegments int
 }
 type Manifest struct {
 	Version          int                   `json:"version"`
@@ -135,6 +136,10 @@ type Result struct {
 	SourceReferences int   `json:"sourceReferences,omitempty"`
 	DumpBytes        int64 `json:"dumpBytes,omitempty"`
 	Chunks           int   `json:"chunks,omitempty"`
+	// References this run pinned first (#305); a pointer so a day without new
+	// references still reports 0. Reused receipts omit both.
+	NewReferences     *int `json:"newReferences,omitempty"`
+	ReferenceSegments int  `json:"referenceSegments,omitempty"`
 }
 
 // Run uses one SQL session plus pg_dump's connection, within the backup cap of 2.
@@ -142,6 +147,8 @@ type Result struct {
 // returns its existing daily receipt. A qualification ID is a single attempt:
 // only its complete, verified receipt may be reused. Failed/orphan uploads are
 // retained fail closed; a pending/failed qualification is never re-executed.
+// It writes manifest v2: references in hashed segments, and pins only for the
+// references no complete backup pins yet (#305).
 func Run(ctx context.Context, pool *pgxpool.Pool, objects Objects, options Options) (result Result, err error) {
 	if pool == nil || objects == nil || options.Dump == nil || options.MaxBytes < 1 || options.MaxBytes > MaxDumpBytes || options.Prefix == "" || !strings.HasSuffix(options.Prefix, "/") || path.Clean(options.Prefix)+"/" != options.Prefix {
 		return result, errors.New("invalid backup configuration")
@@ -200,7 +207,7 @@ func Run(ctx context.Context, pool *pgxpool.Pool, objects Objects, options Optio
 			if e = conn.QueryRow(ctx, `SELECT sha256 FROM operations.database_identity WHERE singleton`).Scan(&checksum); e != nil || manifest.ID != result.ID || manifest.SchemaChecksum != checksum {
 				return Result{}, errors.New("qualification manifest identity mismatch")
 			}
-			proof, e := qualificationProof(ctx, conn, result, manifest.Manifest)
+			proof, e := qualificationProof(ctx, conn, objects, result, manifest)
 			if e != nil {
 				return Result{}, e
 			}
@@ -246,20 +253,29 @@ func Run(ctx context.Context, pool *pgxpool.Pool, objects Objects, options Optio
 	}
 	defer rollback(tx)
 	var snapshot string
-	manifest := Manifest{Version: 1, ID: result.ID, DatabaseIdentity: baseline.Identity, Format: "postgresql-18-custom", References: []objectstore.Locator{}}
+	manifest := ManifestV2{Version: 2, ID: result.ID, DatabaseIdentity: baseline.Identity, Format: "postgresql-18-custom"}
 	if e = tx.QueryRow(ctx, `SELECT pg_export_snapshot(),clock_timestamp(),sha256 FROM operations.database_identity WHERE singleton`).Scan(&snapshot, &manifest.SnapshotAt, &manifest.SchemaChecksum); e != nil {
 		return result, errors.New("backup snapshot identity unavailable")
 	}
-	manifest.References, e = references(ctx, tx)
+	// References stream into verified segments; every one is HEAD-checked before
+	// the dump, as in v1.
+	refs, e := writeReferences(ctx, tx, newSegmentWriter(ctx, objects, options.Bucket, path.Dir(key), options))
 	if e != nil {
 		return result, e
 	}
-	if !referencesFit(manifest.References) {
-		return result, errors.New("backup source references exceed manifest bound")
-	}
-	if e = verifyReferences(ctx, manifest.References, options.VerifyReference); e != nil {
+	// A pin conflict comes from the data and would recur daily, so find it, and
+	// the new references, before the dump uploads gigabytes of chunks. The
+	// advisory lock and insert-only pins keep the receipt's second merge identical.
+	newReferences := 0
+	if e = mergePins(ctx, tx, objects, refs, result.ID, func(_ objectstore.Locator, m pinMatch) error {
+		if !m.pinned {
+			newReferences++
+		}
+		return nil
+	}); e != nil {
 		return result, e
 	}
+	debug.FreeOSMemory() // return the segment buffers before the chunk buffer
 	chunkSize := ChunkBytes
 	if options.chunkBytes > 0 && options.chunkBytes < ChunkBytes {
 		chunkSize = options.chunkBytes
@@ -287,13 +303,19 @@ func Run(ctx context.Context, pool *pgxpool.Pool, objects Objects, options Optio
 		return result, dumpFailure(ctx, nil, sink, bound, options.MaxBytes)
 	}
 	manifest.Chunks = sink.chunks
-	// The cron has no GOMEMLIMIT: return the chunk buffer before encoding a
-	// manifest that needs about as much memory again.
+	manifest.ReferenceSegments, manifest.ReferenceCount, manifest.ReferencesSHA256 = refs.segments, refs.count, refs.digest
+	// The cron has no GOMEMLIMIT: return the chunk buffer before the receipt
+	// rereads the segments.
 	sink.buf = nil
 	debug.FreeOSMemory()
 	body, e := json.Marshal(manifest)
 	if e != nil || len(body) > MaxManifestBytes {
 		return result, errors.New("backup manifest exceeds bound")
+	}
+	// Never upload a manifest this image's reader would refuse.
+	written, e := readManifestV2(body, objectstore.Locator{Bucket: options.Bucket, Key: key})
+	if e != nil {
+		return result, errors.New("backup manifest invalid")
 	}
 	result.Manifest, e = objects.PutBytes(ctx, key, body, "application/json")
 	if e != nil {
@@ -308,12 +330,18 @@ func Run(ctx context.Context, pool *pgxpool.Pool, objects Objects, options Optio
 		return result, errors.New("backup receipt transaction unavailable")
 	}
 	defer rollback(receipt)
-	pins := append(append([]objectstore.Locator{}, manifest.References...), manifest.Chunks...)
-	pins = append(pins, result.Manifest)
-	for _, l := range pins {
-		if _, e = receipt.Exec(ctx, `INSERT INTO operations.backup_object_versions(backup_id,bucket,object_key,version_id,sha256) VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING`, result.ID, l.Bucket, l.Key, l.VersionID, l.SHA256); e != nil {
-			return result, errors.New("backup retention pin failed")
-		}
+	// Pin only references no complete backup pins yet, read back from the
+	// uploaded, hashed segments, then this run's own objects.
+	added, e := pinNewReferences(ctx, receipt, objects, written, result.ID)
+	if e != nil {
+		return result, e
+	}
+	if added != newReferences {
+		return result, errors.New("backup new references changed before receipt")
+	}
+	own := append(append(append([]objectstore.Locator{}, manifest.Chunks...), manifest.ReferenceSegments...), result.Manifest)
+	if e = insertPins(ctx, receipt, result.ID, own); e != nil {
+		return result, e
 	}
 	tag, e := receipt.Exec(ctx, `UPDATE operations.backup_runs SET state='complete',completed_at=clock_timestamp(),version_id=$2,sha256=$3,size_bytes=$4 WHERE id=$1 AND state='pending'`, result.ID, result.Manifest.VersionID, result.Manifest.SHA256, result.Manifest.Size)
 	if e != nil || tag.RowsAffected() != 1 {
@@ -323,100 +351,14 @@ func Run(ctx context.Context, pool *pgxpool.Pool, objects Objects, options Optio
 		return result, errors.New("backup completion commit unavailable")
 	}
 	if options.QualificationID != "" {
-		result.Qualification, e = qualificationProof(ctx, conn, result, manifest)
+		result.Qualification, e = qualificationProof(ctx, conn, objects, result, written)
 		if e != nil {
 			return Result{}, e
 		}
 	}
-	result.SourceReferences, result.DumpBytes, result.Chunks = len(manifest.References), manifest.DumpBytes, len(manifest.Chunks)
+	result.SourceReferences, result.DumpBytes, result.Chunks = manifest.ReferenceCount, manifest.DumpBytes, len(manifest.Chunks)
+	result.NewReferences, result.ReferenceSegments = &added, len(manifest.ReferenceSegments)
 	return result, nil
-}
-
-func references(ctx context.Context, tx pgx.Tx) ([]objectstore.Locator, error) {
-	out := []objectstore.Locator{}
-	seen := map[string]objectstore.Locator{}
-	add := func(l objectstore.Locator) error {
-		if l.Validate() != nil {
-			return errors.New("invalid pinned source object")
-		}
-		key := l.Bucket + "\x00" + l.Key + "\x00" + l.VersionID
-		if prev, ok := seen[key]; ok {
-			if prev.SHA256 != l.SHA256 || prev.Size != l.Size {
-				return errors.New("conflicting source object digest")
-			}
-			return nil
-		}
-		if len(out) >= maxReferences {
-			return errors.New("backup source reference bound exceeded")
-		}
-		seen[key] = l
-		out = append(out, l)
-		return nil
-	}
-	rows, e := tx.Query(ctx, `SELECT object_bucket,object_key,object_version_id,content_hash,size_bytes FROM application.media ORDER BY object_bucket,object_key,object_version_id`)
-	if e != nil {
-		return nil, errors.New("media backup references unavailable")
-	}
-	for rows.Next() {
-		var l objectstore.Locator
-		if e = rows.Scan(&l.Bucket, &l.Key, &l.VersionID, &l.SHA256, &l.Size); e != nil {
-			rows.Close()
-			return nil, e
-		}
-		if e = add(l); e != nil {
-			rows.Close()
-			return nil, e
-		}
-	}
-	e = rows.Err()
-	rows.Close()
-	if e != nil {
-		return nil, e
-	}
-	rows, e = tx.Query(ctx, `SELECT bucket,pack_object,pack_version_id,manifest_object,manifest_version_id,sha256,body,compressed_bytes FROM operations.evidence_archive_manifests ORDER BY sha256`)
-	if e != nil {
-		return nil, errors.New("archive backup references unavailable")
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var pack, doc objectstore.Locator
-		var body []byte
-		if e = rows.Scan(&pack.Bucket, &pack.Key, &pack.VersionID, &doc.Key, &doc.VersionID, &doc.SHA256, &body, &pack.Size); e != nil {
-			return nil, e
-		}
-		doc.Bucket = pack.Bucket
-		doc.Size = int64(len(body))
-		sum := sha256.Sum256(body)
-		var m archive.Manifest
-		if json.Unmarshal(body, &m) != nil || hex.EncodeToString(sum[:]) != doc.SHA256 || m.Bucket != pack.Bucket || m.Object != pack.Key || m.VersionID != pack.VersionID || m.CompressedLength != uint64(pack.Size) {
-			return nil, errors.New("archive snapshot identity mismatch")
-		}
-		pack.SHA256 = m.PackSHA256
-		if e = add(pack); e != nil {
-			return nil, e
-		}
-		if e = add(doc); e != nil {
-			return nil, e
-		}
-	}
-	return out, rows.Err()
-}
-
-// referencesFit fails an impossible manifest before any upload. It counts only
-// the references, so it never rejects a manifest within the bound; the encoded
-// manifest is still checked before its own upload.
-func referencesFit(refs []objectstore.Locator) bool {
-	size := 0
-	for _, l := range refs {
-		b, err := json.Marshal(l)
-		if err != nil {
-			return false
-		}
-		if size += len(b) + 1; size > MaxManifestBytes {
-			return false
-		}
-	}
-	return true
 }
 
 var errByteBound = errors.New("backup byte bound exceeded")
@@ -671,13 +613,26 @@ func forEachReference(ctx context.Context, objects Objects, m manifestRecord, fn
 	return nil
 }
 
-// Validate every committed pin, not merely its count. Repeated source locators
-// are deduplicated exactly as the SQL primary key deduplicates them.
-func qualificationProof(ctx context.Context, conn *pgxpool.Conn, result Result, m Manifest) (*QualificationProof, error) {
-	// v2 pins only new references (#305), so its pin set is not m.References.
-	if m.Version != 1 {
-		return nil, errors.New("qualification manifest version unsupported")
+// qualificationProof validates every committed pin of a completed point, not
+// merely its count.
+func qualificationProof(ctx context.Context, conn *pgxpool.Conn, objects Objects, result Result, m manifestRecord) (*QualificationProof, error) {
+	switch m.Version {
+	case 1:
+		return qualificationProofV1(ctx, conn, result, m.Manifest)
+	case 2:
+		tx, e := conn.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+		if e != nil {
+			return nil, errors.New("backup pins unavailable")
+		}
+		defer rollback(tx)
+		return qualificationProofV2(ctx, tx, objects, result, m)
 	}
+	return nil, errors.New("qualification manifest version unsupported")
+}
+
+// A v1 point pins every reference itself. Repeated source locators are
+// deduplicated exactly as the SQL primary key deduplicates them.
+func qualificationProofV1(ctx context.Context, conn *pgxpool.Conn, result Result, m Manifest) (*QualificationProof, error) {
 	type pin struct{ bucket, key, version string }
 	expected := map[pin]string{}
 	for _, l := range append(append(append([]objectstore.Locator{}, m.References...), m.Chunks...), result.Manifest) {

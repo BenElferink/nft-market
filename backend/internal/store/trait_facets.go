@@ -31,9 +31,9 @@ const (
 )
 
 // collectionTraitPairsSQL yields (trait, value, count) for exactly the rows
-// browseAssetRows shows for policy $1, where count is the number of units with
+// the desk lists for policy $1 (browse_desk.go), where count is the number of units with
 // that pair. It avoids building each row's jsonb. Those rows take their traits:
-//   - from the asset, null-stripped as browseAssetRows does;
+//   - from the asset, null-stripped as the desk does;
 //   - from a plain listing, if the asset has no traits or a JSON null. A market
 //     order's projection only ever repeats the asset's traits, so adds nothing;
 //   - from a plain quantity-one listing whose unit has no asset row.

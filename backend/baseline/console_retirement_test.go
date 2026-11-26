@@ -241,6 +241,9 @@ func TestConsoleRetirementFreshInstallEqualsRetiredUpgrade(t *testing.T) {
 	if applied, err := baseline.ApplyUTxORPCReclaim(context.Background(), c); err != nil || !applied {
 		t.Fatal(applied, err)
 	}
+	if applied, err := baseline.InstallAssetsDeskNameIndex(context.Background(), c); err != nil || !applied {
+		t.Fatal("desk index install", applied, err)
+	}
 	if got := catalogFacts(t, c, true); got != fresh {
 		t.Fatalf("catalogs differ:\n%s", factsDiff(fresh, got))
 	}
@@ -594,6 +597,9 @@ func TestConsoleRetirementRestoresOlderDump(t *testing.T) {
 	}
 	if applied, err := baseline.ApplyUTxORPCReclaim(context.Background(), target); err != nil || !applied {
 		t.Fatal("reclaim upgrade of restored dump", applied, err)
+	}
+	if applied, err := baseline.InstallAssetsDeskNameIndex(context.Background(), target); err != nil || !applied {
+		t.Fatal("desk index install", applied, err)
 	}
 	if got := dumpNormalized(catalogFacts(t, target, false)); got != dumpNormalized(fresh) {
 		t.Fatalf("restored catalog differs from fresh:\n%s", factsDiff(dumpNormalized(fresh), got))

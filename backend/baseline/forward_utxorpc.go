@@ -49,7 +49,7 @@ func originalSessionAdmitBody() string {
 func verifySessionAdmitFunction(ctx context.Context, q Querier, body string) error {
 	if err := verifyAdmitFunction(ctx, q, sessionAdmitFunction, body, []string{"allowed", "token", "usable_ms", "retry_after_ms"},
 		"TABLE(allowed boolean, token bigint, usable_ms integer, retry_after_ms integer)"); err != nil {
-		return errors.New("provider session admission function differs from reviewed artifact")
+		return stepError(StepSessionAdmitFn, "provider session admission function differs from reviewed artifact", err)
 	}
 	return nil
 }

@@ -65,6 +65,40 @@ key and opaque object version identity.
 Native Render connection encryption and exact-host routing are separate from
 these SQL permissions. An encrypted transport is not proof of workload grants.
 
+### Reading a refused admission
+
+A runtime that fails to connect or fails `baseline.Verify` logs
+`database admission failed: step=<step>` (the backup cron prints
+`backup database admission failed: step=<step>`). The step is a fixed word; the
+log never carries the host, login, role, SQLSTATE text or driver message. Unless
+noted, the step is the first failing check, in this order:
+
+| Step | Meaning |
+| --- | --- |
+| `auth` | The server refused the login (SQLSTATE 28P01 or 28000). |
+| `role-conn-limit` | The server refused the connection for a connection cap (SQLSTATE 53300). |
+| `connect` | Any other failure to open or use the connection. |
+| `timeout` | A connect, startup or admission-check deadline ended first. |
+| `identity` | PG18 or the baseline identity/checksum receipt is missing or differs. |
+| `forward-receipts` | A `forward_upgrades` row is unknown, the required recovery receipt is missing or differs, or the login cannot read the table (a revoked SELECT is logged here, not as `receipt-acl`). |
+| `console-absent` | The console retirement receipt exists but console schemas or roles remain. |
+| `receipt-acl` | The `forward_upgrades` table's ownership or grants differ. |
+| `session-admit-fn` | The UTxO RPC reclaim receipt exists but the session admission function differs from the reviewed body. |
+| `recovery-fn` | The provider recovery admission function differs from the reviewed body. |
+| `login-capability` | The login's own privileges, memberships or connection cap differ from the workload capability. |
+| `owner` | Operator commands only: the connection is not the actual PG18 database owner. |
+
+A step names the check that did not pass, not always why. A connection dropped
+mid-check (a restart or failover) is logged as the check it interrupted, and a
+shutdown during startup is logged as `connect`. Retry once before acting on a
+step; a step that repeats is real.
+
+Diagnose a repeating step without database access: `forward-receipts` after a
+release usually means the database holds a receipt this image does not know
+(deploy the newer image), `receipt-acl` or `*-fn` means the database or image was
+changed out of band, and `login-capability` means the workload's login differs
+from `LoginForGroup`.
+
 ## Explicit provider recovery forward upgrade
 
 The immutable `schema.sql`, `grants.sql` and `database_identity` checksum remain
@@ -244,6 +278,39 @@ fixed-upgrade window; follow the
 [release and backfill runbook](operator-maintenance.md#collection-trait-facets-nft-445).
 After restoring a dump taken before this upgrade, run the same install and backfill
 before starting a current API or active broker.
+
+## Assets desk name index
+
+`upgrades/assets-desk-name-index-v1.sql` adds one partial index,
+`catalogue.assets_desk_name`, on
+`(policy_id, left(lower(COALESCE(NULLIF(name,''),asset_name)),256), asset_name)`
+for Cardano quantity-one assets that are not CIP-68 reference, fungible or rich
+fungible tokens. The name is cut to 256 characters because a btree entry over
+2,704 bytes would fail the asset write. The index orders a collection's unlisted
+NFTs for the desk's keyset pages
+([catalogue API](catalogue-api.md#collection-desk-pages)). It changes no
+existing object, adds no privilege and writes **no** forward-upgrade receipt, so
+a code rollback needs nothing.
+
+A fresh install creates it inside its single transaction. On an existing
+database, `/app/entrypoint operator install-assets-desk-name-index-v1` builds it
+with `CREATE INDEX CONCURRENTLY`: reads and writes of `catalogue.assets`
+continue, and the build runs without parallel workers. This is not a fixed
+upgrade, because a concurrent build over every asset outlasts the 56-second fixed
+window. It is an ordinary owner operator command with a two-hour bound, an
+explicit exception to the 30-minute owner deadline above (see
+[operator maintenance](operator-maintenance.md#collection-desk-keyset-index-267)).
+It requires an idle maintenance fence, holds the maintenance lock while it builds,
+and never drops or repairs an index. An existing index is only verified: an exact
+valid one answers `applied:false`, and anything else, including an INVALID index
+left by a cancelled build, is refused. To recover from an INVALID index, the
+owner runs `DROP INDEX CONCURRENTLY catalogue.assets_desk_name` and reruns the
+command. A build that reaches its bound is stopped by the server
+(`statement_timeout`), so it releases the fence and locks rather than running on.
+
+`baseline.VerifyAssetsDeskNameIndex` checks the exact definition, validity and
+owner. The API runs it at startup and only logs a warning when it fails: the desk
+is correct without the index, only slow on large collections.
 
 ## UTxO RPC expiry reclaim forward upgrade
 
