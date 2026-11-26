@@ -48,7 +48,10 @@ test("production CSP permits hydration/theme/navigation and rejects untrusted sc
 test("production disables the arbitrary remote image optimizer", async ({ request }) => {
   const response = await request.get("/_next/image?url=https%3A%2F%2Fexample.invalid%2Fimage.png&w=384&q=75");
   expect(response.status()).toBe(404);
-  expect((await request.get("/sitemap.xml")).status()).toBe(503);
+  // Since #303 the index always lists the static page and only adds ranges when the API has them.
+  const index = await request.get("/sitemap.xml");
+  expect(index.status()).toBe(200);
+  expect(await index.text()).toContain("/sitemap-page.xml?static=1");
   const staticPage = await request.get("/sitemap-page.xml?static=1");
   expect(staticPage.status()).toBe(200);
   expect(await staticPage.text()).toContain("https://aggro.pro/collections");
