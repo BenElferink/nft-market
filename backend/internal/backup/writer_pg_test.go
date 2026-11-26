@@ -152,7 +152,9 @@ func TestPostgreSQL18V2DaysAfterV1Fixture(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if result.AlreadyComplete || result.NewReferences == nil || *result.NewReferences != wantNew || result.SourceReferences != wantRefs || result.ReferenceSegments != 1 || int(verified.Load()) != wantRefs {
+		if result.AlreadyComplete || result.NewReferences == nil || *result.NewReferences != wantNew || result.SourceReferences != wantRefs || result.ReferenceSegments != 1 ||
+			result.VerifiedReferences == nil || int(verified.Load()) != *result.VerifiedReferences || result.VerifySeconds == nil || *result.VerifySeconds < 0 ||
+			opts.sweepSlice == 0 && (*result.VerifiedReferences != wantRefs || result.SweepCycleDays != 1) {
 			t.Fatal("v2 receipt", result, verified.Load())
 		}
 		// This day's rows: exactly the new references, its chunks, its segment and its manifest.
@@ -180,6 +182,28 @@ func TestPostgreSQL18V2DaysAfterV1Fixture(t *testing.T) {
 	day3 := run(0, 7, nil)
 	if receipt, _ := json.Marshal(day3); !bytes.Contains(receipt, []byte(`"newReferences":0`)) {
 		t.Fatalf("a day without new references must report 0: %s", receipt)
+	}
+	// Above the slice (1 here, so 8 references give an 8-day cycle) a run HEADs
+	// its new reference plus only today's slice of the pinned ones (#306).
+	day4Media := objectstore.Locator{Bucket: "aggro-media-fixture", Key: "cardano/eeee/avatar/0005", VersionID: "day4+v", SHA256: strings.Repeat("7", 64), Size: 1300}
+	addMedia("day4", day4Media)
+	opts.sweepSlice = 1
+	day4 := run(1, 8, []objectstore.Locator{day4Media})
+	opts.sweepSlice = 0
+	all, err := readAll(objects, day4.Manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	slot := newSweep(len(all), 1, time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC))
+	wantHeads := 0
+	for _, l := range all {
+		if l == day4Media || slot.selected(l) {
+			wantHeads++
+		}
+	}
+	if day4.SweepCycleDays != 8 || *day4.VerifiedReferences != wantHeads || wantHeads >= len(all) {
+		t.Fatal("day 4 sweep", day4.SweepCycleDays, *day4.VerifiedReferences, wantHeads)
 	}
 
 	// Every point reconstructs: the v1 fixture and each v2 day.

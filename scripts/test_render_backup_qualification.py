@@ -77,6 +77,7 @@ class Native(FakeRender):
                                     'key': 'database/qualification/' + b.QUALIFICATION_ID + '/manifest.json',
                                     'versionId': 'opaque+version', 'sha256': 'a' * 64, 'size': 651},
                        'sourceReferences': 2, 'dumpBytes': 4096, 'chunks': 1, 'newReferences': 2, 'referenceSegments': 1,
+                       'verifySeconds': 0.4, 'verifiedReferences': 2, 'sweepCycleDays': 1,
                        'qualification': {'snapshotAt': self.started, 'chunks': 1, 'sourceReferences': 2, 'pins': 5}}
             if self.receipt_change:
                 self.receipt_change(receipt)
@@ -218,7 +219,10 @@ class Qualification(unittest.TestCase):
                  lambda x:x.update(extra='secret'),lambda x:x.pop('newReferences'),lambda x:x.update(chunks=2),
                  lambda x:x.update(sourceReferences=3),lambda x:x.update(newReferences=3),lambda x:x.update(referenceSegments=0),
                  lambda x:x.update(referenceSegments=3),lambda x:x.update(dumpBytes=0),lambda x:x.update(newReferences=True),
-                 lambda x:x['qualification'].update(pins=4),lambda x:x['qualification'].update(pins=6)]
+                 lambda x:x['qualification'].update(pins=4),lambda x:x['qualification'].update(pins=6),
+                 lambda x:x.pop('verifySeconds'),lambda x:x.update(verifySeconds=-1),lambda x:x.update(verifySeconds=True),
+                 lambda x:x.update(verifySeconds='0.4'),lambda x:x.update(verifiedReferences=1),lambda x:x.update(verifiedReferences=2.0),
+                 lambda x:x.update(sweepCycleDays=2),lambda x:x.update(sweepCycleDays=True),lambda x:x.pop('sweepCycleDays')]
         for mutate in changes:
             f=self.fixture();f.api.receipt_change=mutate
             self.assertFalse(f.execute());self.assertTrue(f.read('cleanup-observation-0')['commandRestored']);self.assertFalse((f.x.root/'complete.json').exists())
@@ -239,7 +243,7 @@ class Qualification(unittest.TestCase):
         for size, references, accepted in ((limit, count, True), (limit+1, count, False), (limit, count+1, False)):
             with self.subTest(size=size, references=references):
                 f=self.fixture()
-                f.api.receipt_change=lambda x:(x['manifest'].update(size=size),x.update(sourceReferences=references,newReferences=references),
+                f.api.receipt_change=lambda x:(x['manifest'].update(size=size),x.update(sourceReferences=references,newReferences=references,verifiedReferences=references),
                                                x['qualification'].update(sourceReferences=references,pins=references+3))
                 self.assertEqual(f.execute(),accepted)
 

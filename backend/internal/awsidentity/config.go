@@ -22,23 +22,52 @@ const Region = "us-east-2"
 
 var roleARN = regexp.MustCompile(`^arn:aws:iam::[0-9]{12}:role/(?:[A-Za-z0-9_+=,.@-]+/)*[A-Za-z0-9_+=,.@-]{1,64}$`)
 
+// MaxConns bounds LoadRenderConfigConns. S3 speaks HTTP/1.1, so the per-host
+// connection cap is the store's request concurrency.
+const MaxConns = 32
+
 // LoadRenderConfig accepts no static credential or endpoint fallback. Render
 // supplies AWS_WEB_IDENTITY_TOKEN_FILE after AWS_ROLE_ARN is configured. The SDK
-// re-reads that token file when its cached STS credentials expire.
+// re-reads that token file when its cached STS credentials expire. It allows 4
+// connections per host.
 func LoadRenderConfig(ctx context.Context) (aws.Config, error) {
+	client, err := renderHTTPClient(4, 2)
+	if err != nil {
+		return aws.Config{}, err
+	}
+	return loadRenderConfig(ctx, client)
+}
+
+// LoadRenderConfigConns is LoadRenderConfig with conns (1..MaxConns) connections
+// per host, all of which may stay idle for reuse. Only the three connection caps
+// differ from LoadRenderConfig.
+func LoadRenderConfigConns(ctx context.Context, conns int) (aws.Config, error) {
+	client, err := renderHTTPClient(conns, conns)
+	if err != nil {
+		return aws.Config{}, err
+	}
+	return loadRenderConfig(ctx, client)
+}
+
+func renderHTTPClient(conns, idlePerHost int) (*http.Client, error) {
+	if conns < 1 || conns > MaxConns {
+		return nil, errors.New("Render AWS connection cap must be between 1 and 32")
+	}
+	if idlePerHost < 1 || idlePerHost > conns {
+		return nil, errors.New("Render AWS idle connection cap must be between 1 and the connection cap")
+	}
 	transport := &http.Transport{
 		DialContext:           (&net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
 		TLSClientConfig:       &tls.Config{MinVersion: tls.VersionTLS12},
 		ForceAttemptHTTP2:     true,
 		TLSHandshakeTimeout:   5 * time.Second,
 		ResponseHeaderTimeout: 15 * time.Second,
-		MaxConnsPerHost:       4,
-		MaxIdleConns:          8,
-		MaxIdleConnsPerHost:   2,
+		MaxConnsPerHost:       conns,
+		MaxIdleConns:          2 * conns,
+		MaxIdleConnsPerHost:   idlePerHost,
 		IdleConnTimeout:       60 * time.Second,
 	}
-	client := &http.Client{Transport: transport, Timeout: 20 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	return loadRenderConfig(ctx, client)
+	return &http.Client{Transport: transport, Timeout: 20 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, nil
 }
 
 func loadRenderConfig(ctx context.Context, client aws.HTTPClient) (aws.Config, error) {

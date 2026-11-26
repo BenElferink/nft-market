@@ -42,8 +42,8 @@ snapshot. A failed run may leave already-uploaded chunk objects (up to
 `BACKUP_MAX_BYTES`), which are retained as orphans. Because chunks upload while
 `pg_dump` runs, the exported snapshot and the dump's `ACCESS SHARE` locks are held
 for dump plus upload time; schedule forward schema upgrades outside the 03:00 UTC
-window. Pinned source objects are verified with a concurrency of 8 before the
-dump starts, failing closed on the first error.
+window. Source objects are HEAD-checked before the dump starts, failing closed
+on the first error; see [Source verification](#source-verification).
 Failures are classified in the command's error output, in cause-first order: the
 deadline or cancellation, a chunk upload failure, identity mismatch or immutable
 conflict (with the chunk index), the byte bound exceeded (with the bound), or
@@ -100,6 +100,66 @@ closed if they differ. A pinned version whose digest differs from the snapshot's
 fails the run before the dump with `conflicting backup pin`: the conflict comes
 from the data and would otherwise recur, after a full dump, every day.
 Version 1 restore points pinned all their references themselves.
+
+### Source verification
+
+Before the dump, in the same merge that finds new references, the run
+HEAD-checks source object versions: exact version, size and SHA-256 checksum,
+and no delete marker. Up to 32 HEADs run at once, and the media and evidence
+source stores open with 32 connections per host. S3 serves one request per
+HTTP/1.1 connection, and the default of 4 per store had capped the earlier
+"concurrency of 8" at 4. The backup's own store keeps 4. Any failed HEAD fails
+the run before the dump, so no chunks are written. Only that run's reference
+segments, about 23 MB at 80k references, remain as orphans.
+
+Which versions a run HEADs (#306):
+
+- **Every new reference**, one that no complete backup pins yet, always. Nothing
+  is pinned for the first time without a HEAD.
+- **Today's sweep slice of the rest.** With N references, the sweep cycle K is
+  the smallest power of two with ceil(N / K) ≤ 250,000. Day D (UTC days since
+  1970-01-01) HEADs the versions whose hash h ≡ D (mod K). h is the first 8
+  bytes, big-endian, of `sha256(bucket 0x00 key 0x00 versionId)`.
+- Up to 250,000 references, K = 1, so every run HEADs every reference. At 1M
+  references K = 4, at 2M K = 8, and at the 10M ceiling K = 64.
+- A qualification run always HEADs every reference. At 32 HEADs at once and
+  about 30 ms each, that passes the 10-minute budget somewhere above roughly
+  600,000 references. The warning line then fails qualification acceptance
+  (below), so qualification at that size needs a reviewed change first.
+
+Coverage:
+
+- At a fixed K, every pinned version is HEADed once in every K consecutive daily
+  runs.
+- K doubles as N grows past a multiple of the slice, and halves if N shrinks.
+  Because h uses its low bits, slots nest: a version's days under the larger
+  cycle are a subset of its days under the smaller one. So across a change of K
+  no gap exceeds the larger cycle.
+- A day with no completed run skips its slot until the next cycle (a gap up to
+  2K). A same-day rerun returns the existing receipt and HEADs nothing.
+- Pinned versions are never deleted, so a later HEAD only delays detecting an
+  out-of-band loss. It never releases a version.
+
+To find a version's slot by hand, take h mod K. The run HEADs it on the days D
+with D mod K equal to that value.
+
+Budget:
+
+- The verification pass is expected to fit 10 of the 45 minutes. The receipt
+  reports `verifySeconds` (the whole pre-dump merge, HEADs included, to 0.1 s),
+  `verifiedReferences` (HEADs made) and `sweepCycleDays` (K).
+- A pass that runs past 10 minutes logs one `backup warning:` line on stderr,
+  with its progress, as soon as it passes. It is not a failure; only the
+  45-minute deadline fails the run. Qualification acceptance refuses any
+  unknown log line, that one included.
+- Tune the 250,000 slice (`sweepSliceReferences` in
+  `backend/internal/backup/verify.go`) from production `verifySeconds`.
+
+New references have no cap, on purpose. A restore from a backup dump keeps its
+pins, so a restored database is not "all new". A genuinely fresh or bulk-imported
+database could put most references in one pass: about 1M new at a pessimistic
+50 ms per HEAD is about 26 minutes. Run it as an operator-approved
+qualification-style attempt with a longer deadline, not on the daily schedule.
 
 ### Manifest versions
 
@@ -198,7 +258,10 @@ Orphan versions remain retained. The no-argument command keeps its original
 newly completed run also reports `sourceReferences`, `dumpBytes`, `chunks`,
 `newReferences` (the references it pinned first, `0` included) and
 `referenceSegments`, so the daily log tracks growth toward the dump byte bound
-and the pin rows each day adds; a reused daily receipt omits them.
+and the pin rows each day adds. It also reports `verifySeconds`,
+`verifiedReferences` and `sweepCycleDays` for its
+[source verification](#source-verification). A reused daily receipt omits all
+of these.
 
 A successful qualification receipt adds `qualification` with `snapshotAt`,
 `chunks`, `sourceReferences` and the unique committed `pins` count to the existing

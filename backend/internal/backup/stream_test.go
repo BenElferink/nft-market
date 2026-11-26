@@ -164,8 +164,20 @@ func TestPgDumpExitReasonsAreBoundedAndSanitized(t *testing.T) {
 	}
 }
 
-func TestVerifyReferencesBoundedConcurrencyAndFailClosed(t *testing.T) {
-	refs := make([]objectstore.Locator, 40)
+func TestHeadPoolBoundedConcurrencyAndFailClosed(t *testing.T) {
+	run := func(ctx context.Context, n int, verify func(context.Context, objectstore.Locator) error) error {
+		p := newHeadPool(ctx, verify)
+		var err error
+		for range n {
+			if err = p.submit(objectstore.Locator{}); err != nil {
+				break
+			}
+		}
+		if e := p.wait(); err == nil {
+			err = e
+		}
+		return err
+	}
 	var active, peak atomic.Int32
 	slow := func(ctx context.Context, _ objectstore.Locator) error {
 		n := active.Add(1)
@@ -175,7 +187,8 @@ func TestVerifyReferencesBoundedConcurrencyAndFailClosed(t *testing.T) {
 		active.Add(-1)
 		return nil
 	}
-	if e := verifyReferences(context.Background(), refs, slow); e != nil || peak.Load() > referenceConcurrency || peak.Load() < 2 {
+	// All 32 slots fill: the old 8 (really 4 through the S3 transport) is gone.
+	if e := run(context.Background(), 200, slow); e != nil || peak.Load() != ReferenceConcurrency {
 		t.Fatal("concurrency", e, peak.Load())
 	}
 	var calls atomic.Int32
@@ -186,15 +199,15 @@ func TestVerifyReferencesBoundedConcurrencyAndFailClosed(t *testing.T) {
 		time.Sleep(time.Millisecond)
 		return nil
 	}
-	if e := verifyReferences(context.Background(), refs, failing); e == nil || e.Error() != "pinned source object verification failed" {
-		t.Fatal("failure accepted", e)
+	if e := run(context.Background(), 200, failing); e == nil || e.Error() != "pinned source object verification failed" || calls.Load() >= 200 {
+		t.Fatal("failure accepted or not cancelled", e, calls.Load())
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if e := verifyReferences(ctx, refs, slow); e == nil {
+	if e := run(ctx, 40, slow); e == nil {
 		t.Fatal("cancelled context accepted")
 	}
-	if verifyReferences(context.Background(), refs, nil) == nil || verifyReferences(context.Background(), nil, nil) != nil {
+	if run(context.Background(), 1, nil) == nil || run(context.Background(), 0, nil) != nil {
 		t.Fatal("nil verifier handling")
 	}
 }

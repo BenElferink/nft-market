@@ -281,20 +281,6 @@ func TestWriterDedupesAndRefuses(t *testing.T) {
 			t.Fatalf("got %v, want %q", err, want)
 		}
 	}
-	// Every reference is HEAD-checked; an unverifiable one or no verifier fails.
-	failing := Options{VerifyReference: func(_ context.Context, l objectstore.Locator) error {
-		if l == c {
-			return errors.New("missing")
-		}
-		return nil
-	}}
-	if _, err := writeReferences(context.Background(), &fakeTx{refs: media(a, b, c)}, testWriter(&memoryObjects{}, failing)); err == nil || err.Error() != "pinned source object verification failed" {
-		t.Fatal("unverifiable reference accepted", err)
-	}
-	w := newSegmentWriter(context.Background(), &memoryObjects{}, "test-backups", v2Dir, Options{})
-	if _, err := writeReferences(context.Background(), &fakeTx{refs: media(a)}, w); err == nil {
-		t.Fatal("reference accepted without a verifier")
-	}
 }
 
 func evidenceRows(t *testing.T, edit func(*archive.Manifest)) (pack, doc fakeRef, packDigest string) {

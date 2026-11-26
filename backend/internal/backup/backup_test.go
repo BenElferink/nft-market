@@ -283,13 +283,19 @@ func TestPostgreSQL18SnapshotBackupAndRestore(t *testing.T) {
 	if _, e = Run(ctx, pool, objects, opts); e == nil {
 		t.Fatal("unverified source version accepted")
 	}
+	// A failed HEAD fails the run before pg_dump starts, so no chunk is written (#306).
+	before := dumps
+	opts.VerifyReference = func(context.Context, objectstore.Locator) error { return errors.New("missing") }
+	if _, e = Run(ctx, pool, objects, opts); e == nil || e.Error() != "pinned source object verification failed" || dumps != before {
+		t.Fatal("failed source HEAD reached the dump", e, dumps-before)
+	}
 	opts.VerifyReference = func(context.Context, objectstore.Locator) error { return nil }
 	opts.MaxBytes = 1
 	if _, e = Run(ctx, pool, objects, opts); e == nil || !strings.Contains(e.Error(), "exceeded the 1 byte output bound") {
 		t.Fatal("oversized dump accepted or unclassified", e)
 	}
 	var complete, failed int
-	if e = owner.QueryRow(ctx, `SELECT count(*) FILTER(WHERE state='complete'),count(*) FILTER(WHERE state='failed') FROM operations.backup_runs`).Scan(&complete, &failed); e != nil || complete != 1 || failed != 3 {
+	if e = owner.QueryRow(ctx, `SELECT count(*) FILTER(WHERE state='complete'),count(*) FILTER(WHERE state='failed') FROM operations.backup_runs`).Scan(&complete, &failed); e != nil || complete != 1 || failed != 4 {
 		t.Fatal("incomplete run misreported", e)
 	}
 }
