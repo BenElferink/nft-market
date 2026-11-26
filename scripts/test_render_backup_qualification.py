@@ -76,7 +76,8 @@ class Native(FakeRender):
                        'manifest': {'bucket': 'aggro-backup-374315430813-us-east-2',
                                     'key': 'database/qualification/' + b.QUALIFICATION_ID + '/manifest.json',
                                     'versionId': 'opaque+version', 'sha256': 'a' * 64, 'size': 651},
-                       'qualification': {'snapshotAt': self.started, 'chunks': 1, 'sourceReferences': 2, 'pins': 4}}
+                       'sourceReferences': 2, 'dumpBytes': 4096, 'chunks': 1, 'newReferences': 2, 'referenceSegments': 1,
+                       'qualification': {'snapshotAt': self.started, 'chunks': 1, 'sourceReferences': 2, 'pins': 5}}
             if self.receipt_change:
                 self.receipt_change(receipt)
             rows = [{'message': json.dumps(receipt), 'timestamp': self.ended,
@@ -214,7 +215,10 @@ class Qualification(unittest.TestCase):
         changes=[lambda x:x.update(id='00000000-0000-4000-8000-000000000000'),lambda x:x.update(alreadyComplete=True),
                  lambda x:x['manifest'].update(key='database/daily/manifest.json'),lambda x:x['qualification'].update(sourceReferences=0),
                  lambda x:x['qualification'].update(pins=True),lambda x:x['qualification'].update(snapshotAt='2020-01-01T00:00:00Z'),
-                 lambda x:x.update(extra='secret')]
+                 lambda x:x.update(extra='secret'),lambda x:x.pop('newReferences'),lambda x:x.update(chunks=2),
+                 lambda x:x.update(sourceReferences=3),lambda x:x.update(newReferences=3),lambda x:x.update(referenceSegments=0),
+                 lambda x:x.update(referenceSegments=3),lambda x:x.update(dumpBytes=0),lambda x:x.update(newReferences=True),
+                 lambda x:x['qualification'].update(pins=4),lambda x:x['qualification'].update(pins=6)]
         for mutate in changes:
             f=self.fixture();f.api.receipt_change=mutate
             self.assertFalse(f.execute());self.assertTrue(f.read('cleanup-observation-0')['commandRestored']);self.assertFalse((f.x.root/'complete.json').exists())
@@ -224,7 +228,9 @@ class Qualification(unittest.TestCase):
         source = (Path(__file__).parent.parent/'backend/internal/backup/backup.go').read_text()
         shift = re.search(r'^const MaxManifestBytes = (\d+) << (\d+)$', source, re.M)
         limit = int(shift[1]) << int(shift[2])
-        count = int(re.search(r'^const maxReferences = (\d+)$', source, re.M)[1])
+        count = int(re.search(r'^const maxReferencesV2 = ([\d_]+)$', source, re.M)[1].replace('_', ''))
+        self.assertEqual((count, limit), (b.MAX_REFERENCES, b.MAX_MANIFEST_BYTES))
+        self.assertEqual(int(re.search(r'^const maxReferenceSegments = (\d+)$', source, re.M)[1]), b.MAX_SEGMENTS)
         f=self.fixture();f.a['minimumSourceReferences']=count
         self.assertIs(b.approved(f.a,f.clock()),f.a)
         f.a['minimumSourceReferences']=count+1
@@ -233,7 +239,8 @@ class Qualification(unittest.TestCase):
         for size, references, accepted in ((limit, count, True), (limit+1, count, False), (limit, count+1, False)):
             with self.subTest(size=size, references=references):
                 f=self.fixture()
-                f.api.receipt_change=lambda x:(x['manifest'].update(size=size),x['qualification'].update(sourceReferences=references,pins=references+2))
+                f.api.receipt_change=lambda x:(x['manifest'].update(size=size),x.update(sourceReferences=references,newReferences=references),
+                                               x['qualification'].update(sourceReferences=references,pins=references+3))
                 self.assertEqual(f.execute(),accepted)
 
     def test_bad_log_attribution_refuses(self):

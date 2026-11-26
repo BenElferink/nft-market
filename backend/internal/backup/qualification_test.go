@@ -112,12 +112,17 @@ func TestPostgreSQL18QualificationBackup(t *testing.T) {
 	if result.ID != opts.QualificationID || result.AlreadyComplete || result.Manifest.Key != "database/qualification/"+result.ID+"/manifest.json" || result.Qualification == nil {
 		t.Fatal("qualification identity/proof missing")
 	}
-	var manifest Manifest
-	if err = json.Unmarshal(objects.data[result.Manifest.Key], &manifest); err != nil {
-		t.Fatal(err)
+	var manifest ManifestV2
+	if err = json.Unmarshal(objects.data[result.Manifest.Key], &manifest); err != nil || manifest.Version != 2 {
+		t.Fatal("not a v2 manifest", err)
 	}
-	if len(manifest.References) != 1 || manifest.References[0].VersionID != "before+version" || !result.Qualification.SnapshotAt.Equal(manifest.SnapshotAt) || result.Qualification.Pins != len(manifest.Chunks)+2 {
-		t.Fatal("snapshot proof mismatch")
+	refs, err := readAll(objects, result.Manifest)
+	if err != nil || len(refs) != 1 || refs[0].VersionID != "before+version" || !result.Qualification.SnapshotAt.Equal(manifest.SnapshotAt) {
+		t.Fatal("snapshot proof mismatch", err)
+	}
+	// The first backup pins its one reference, its chunks, its segment and its manifest.
+	if result.NewReferences == nil || *result.NewReferences != 1 || result.ReferenceSegments != 1 || result.Qualification.Pins != len(manifest.Chunks)+3 || result.Qualification.SourceReferences != 1 {
+		t.Fatal("v2 receipt mismatch", result)
 	}
 	t.Run("actual snapshot restores before concurrent mutation", func(t *testing.T) {
 		file, err := Reconstruct(ctx, objects, result.Manifest)
@@ -196,6 +201,21 @@ func TestPostgreSQL18QualificationBackup(t *testing.T) {
 		}
 		execSQL(`DELETE FROM operations.backup_object_versions WHERE backup_id=$1 AND object_key='unexpected'`, result.ID)
 	})
+	t.Run("changed or missing reference pin refuses", func(t *testing.T) {
+		ref := refs[0]
+		execSQL(`UPDATE operations.backup_object_versions SET sha256=$3 WHERE backup_id=$1 AND object_key=$2`, result.ID, ref.Key, strings.Repeat("0", 64))
+		if _, err := Run(ctx, pool, objects, opts); err == nil || err.Error() != "conflicting backup pin" {
+			t.Fatal("changed reference pin accepted", err)
+		}
+		execSQL(`DELETE FROM operations.backup_object_versions WHERE backup_id=$1 AND object_key=$2`, result.ID, ref.Key)
+		if _, err := Run(ctx, pool, objects, opts); err == nil || err.Error() != "backup pins incomplete" {
+			t.Fatal("unretained reference accepted", err)
+		}
+		execSQL(`INSERT INTO operations.backup_object_versions VALUES($1,$2,$3,$4,$5)`, result.ID, ref.Bucket, ref.Key, ref.VersionID, ref.SHA256)
+		if _, err := Run(ctx, pool, objects, opts); err != nil || dumps != 1 {
+			t.Fatal("restored pins refused", err)
+		}
+	})
 	daily := opts
 	daily.QualificationID = ""
 	dailyResult, err := Run(ctx, pool, objects, daily)
@@ -264,7 +284,8 @@ func TestPostgreSQL18QualificationBackup(t *testing.T) {
 			t.Fatal("failed commit repeated")
 		}
 	})
-	t.Run("manifest above 16 MiB completes and replays", func(t *testing.T) {
+	t.Run("references across segments complete and replay", func(t *testing.T) {
+		// About 12 KB per escaped line: 1,500 of them span two 16 MiB segments.
 		execSQL(`INSERT INTO application.media(object_bucket,id,content_type,object_key,object_version_id,content_hash,size_bytes) SELECT 'fixture-media','large-'||g,'image/png','cardano/'||g||'/'||repeat('<',990),repeat('<',1000),encode(sha256(g::text::bytea),'hex'),4 FROM generate_series(1,1500) g`)
 		large := opts
 		large.Prefix, large.QualificationID = "large/", ""
@@ -272,77 +293,71 @@ func TestPostgreSQL18QualificationBackup(t *testing.T) {
 			_, err := w.Write([]byte("synthetic dump"))
 			return err
 		}
-		for _, id := range []string{"", uuid.NewString()} {
+		for i, id := range []string{"", uuid.NewString()} {
 			large.QualificationID = id
 			done, err := Run(ctx, pool, objects, large)
-			if err != nil || done.AlreadyComplete || done.Manifest.Size <= 16<<20 {
-				t.Fatal("large manifest not written", done.Manifest.Size, err)
+			if err != nil || done.AlreadyComplete || done.ReferenceSegments != 2 || done.SourceReferences != 1501 || done.Manifest.Size > 4<<10 {
+				t.Fatal("segmented manifest not written", done, err)
 			}
-			if got, err := readManifest(ctx, objects, done.Manifest); err != nil || len(got.References) != 1501 {
-				t.Fatal("large manifest not read", err)
+			// The daily run pins the 1,500 new references; the qualification after it none.
+			if want := []int{1500, 0}[i]; done.NewReferences == nil || *done.NewReferences != want {
+				t.Fatal("new references", done.NewReferences, want)
+			}
+			if got, err := readAll(objects, done.Manifest); err != nil || len(got) != 1501 {
+				t.Fatal("segmented manifest not read", err)
 			}
 			file, err := Reconstruct(ctx, objects, done.Manifest)
 			if err != nil {
-				t.Fatal("large manifest not reconstructed", err)
+				t.Fatal("segmented manifest not reconstructed", err)
 			}
 			body, err := os.ReadFile(file.Name())
 			file.Close()
 			os.Remove(file.Name())
 			if err != nil || string(body) != "synthetic dump" {
-				t.Fatal("large manifest reconstructed differently", err)
+				t.Fatal("segmented manifest reconstructed differently", err)
 			}
 			again, err := Run(ctx, pool, objects, large)
-			if err != nil || !again.AlreadyComplete || again.Manifest != done.Manifest {
-				t.Fatal("large manifest not reused", err)
+			if err != nil || !again.AlreadyComplete || again.Manifest != done.Manifest || (id != "" && again.Qualification.Pins != done.Qualification.Pins) {
+				t.Fatal("segmented manifest not reused", err)
 			}
 		}
 	})
-	t.Run("encoded manifest above bound commits nothing", func(t *testing.T) {
-		tx, err := owner.Begin(ctx)
-		if err != nil {
-			t.Fatal(err)
-		}
-		current, err := references(ctx, tx)
-		if rollbackErr := tx.Rollback(ctx); err != nil || rollbackErr != nil {
-			t.Fatal(err, rollbackErr)
-		}
-		used := 0
-		for _, l := range current {
-			b, _ := json.Marshal(l)
-			used += len(b) + 1
-		}
-		// Fill to within one reference of the bound, so the references alone fit and
-		// only the chunk list carries the encoded manifest over it.
-		row, _ := json.Marshal(objectstore.Locator{Bucket: "fixture-media", Key: "fill/100001/" + strings.Repeat("<", 990), VersionID: strings.Repeat("<", 1000), SHA256: strings.Repeat("a", 64), Size: 4})
-		execSQL(`INSERT INTO application.media(object_bucket,id,content_type,object_key,object_version_id,content_hash,size_bytes) SELECT 'fixture-media','fill-'||g,'image/png','fill/'||(100000+g)||'/'||repeat('<',990),repeat('<',1000),encode(sha256(g::text::bytea),'hex'),4 FROM generate_series(1,$1::int) g`, (MaxManifestBytes-used)/(len(row)+1))
-		defer execSQL(`DELETE FROM application.media WHERE id LIKE 'fill-%'`)
-		attempt := opts
-		attempt.Prefix, attempt.QualificationID, attempt.chunkBytes = "final/", uuid.NewString(), 1
-		attempt.Dump = func(_ context.Context, _ *pgx.Conn, _ string, w io.Writer) error {
-			_, err := w.Write([]byte(strings.Repeat("x", 100)))
-			return err
-		}
-		if _, err := Run(ctx, pool, objects, attempt); err == nil || err.Error() != "backup manifest exceeds bound" {
-			t.Fatal("encoded manifest above bound accepted", err)
-		}
-		if _, stored := objects.data["final/qualification/"+attempt.QualificationID+"/manifest.json"]; stored {
-			t.Fatal("oversized manifest stored")
-		}
+	noDump := func(t *testing.T) func(context.Context, *pgx.Conn, string, io.Writer) error {
+		return func(context.Context, *pgx.Conn, string, io.Writer) error { t.Error("dumped"); return nil }
+	}
+	failedWithoutPins := func(t *testing.T, id string) {
+		t.Helper()
 		var state string
 		var pins int
-		if err := owner.QueryRow(ctx, `SELECT state,(SELECT count(*) FROM operations.backup_object_versions WHERE backup_id=$1) FROM operations.backup_runs WHERE id=$1`, attempt.QualificationID).Scan(&state, &pins); err != nil || state != "failed" || pins != 0 {
-			t.Fatal("oversized manifest retained proof", state, pins, err)
+		if err := owner.QueryRow(ctx, `SELECT state,(SELECT count(*) FROM operations.backup_object_versions WHERE backup_id=$1) FROM operations.backup_runs WHERE id=$1`, id).Scan(&state, &pins); err != nil || state != "failed" || pins != 0 {
+			t.Fatal("failed run retained proof", state, pins, err)
 		}
+		for key := range objects.data {
+			if strings.Contains(key, id) && strings.HasSuffix(key, ".dump") {
+				t.Fatal("chunk uploaded before the failure", key)
+			}
+		}
+	}
+	t.Run("reference bound fails before the dump", func(t *testing.T) {
+		attempt := opts
+		attempt.Prefix, attempt.QualificationID, attempt.maxReferences = "bound/", uuid.NewString(), 2
+		attempt.Dump = noDump(t)
+		if _, err := Run(ctx, pool, objects, attempt); err == nil || err.Error() != "backup source reference bound exceeded" {
+			t.Fatal("reference bound not enforced", err)
+		}
+		failedWithoutPins(t, attempt.QualificationID)
 	})
-	t.Run("oversized references fail before verification and upload", func(t *testing.T) {
-		execSQL(`INSERT INTO application.media(object_bucket,id,content_type,object_key,object_version_id,content_hash,size_bytes) SELECT 'fixture-media','over-'||g,'image/png','cardano/'||g||'/'||repeat('<',990),repeat('<',1000),encode(sha256(g::text::bytea),'hex'),4 FROM generate_series(1501,4300) g`)
-		over := opts
-		over.Prefix, over.QualificationID = "over/", ""
-		over.VerifyReference = func(context.Context, objectstore.Locator) error { t.Error("verified"); return nil }
-		over.Dump = func(context.Context, *pgx.Conn, string, io.Writer) error { t.Error("dumped"); return nil }
-		stored := len(objects.data)
-		if _, err := Run(ctx, pool, objects, over); err == nil || err.Error() != "backup source references exceed manifest bound" || len(objects.data) != stored {
-			t.Fatal("oversized references not refused early", err)
+	t.Run("pin conflict fails before the dump", func(t *testing.T) {
+		// The live row's version is pinned already; a changed digest for the same
+		// version is a conflict that would recur every day.
+		execSQL(`UPDATE application.media SET content_hash=$1 WHERE id='qualification'`, strings.Repeat("d", 64))
+		defer execSQL(`UPDATE application.media SET content_hash=$1 WHERE id='qualification'`, strings.Repeat("a", 64))
+		attempt := opts
+		attempt.Prefix, attempt.QualificationID = "conflict/", uuid.NewString()
+		attempt.Dump = noDump(t)
+		if _, err := Run(ctx, pool, objects, attempt); err == nil || err.Error() != "conflicting backup pin" {
+			t.Fatal("pin conflict not refused before the dump", err)
 		}
+		failedWithoutPins(t, attempt.QualificationID)
 	})
 }
