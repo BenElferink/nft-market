@@ -25,7 +25,8 @@ func v2Ref(i int) objectstore.Locator {
 	return objectstore.Locator{Bucket: "aggro-media-fixture", Key: fmt.Sprintf("media/%06d", i), VersionID: fmt.Sprintf("v+/%d", i), SHA256: fmt.Sprintf("%064x", i), Size: int64(i + 1)}
 }
 
-// encodeSegment writes references the way the v2 writer (#305) must.
+// encodeSegment writes references the way the v2 writer does
+// (TestWriterMatchesGoldenSegment).
 func encodeSegment(refs ...objectstore.Locator) []byte {
 	var b bytes.Buffer
 	for _, l := range refs {
@@ -263,9 +264,11 @@ func TestV2CallbackErrorStopsRead(t *testing.T) {
 	}
 }
 
-func TestQualificationRefusesV2(t *testing.T) {
-	if _, err := qualificationProof(context.Background(), nil, Result{}, Manifest{Version: 2}); err == nil || err.Error() != "qualification manifest version unsupported" {
-		t.Fatal("v2 qualification proof attempted", err)
+// v1 and v2 qualification proofs are exercised against PostgreSQL 18 in
+// qualification_test.go; no other manifest version has a proof.
+func TestQualificationRefusesUnknownVersion(t *testing.T) {
+	if _, err := qualificationProof(context.Background(), nil, nil, Result{}, manifestRecord{Manifest: Manifest{Version: 3}}); err == nil || err.Error() != "qualification manifest version unsupported" {
+		t.Fatal("unknown qualification proof attempted", err)
 	}
 }
 

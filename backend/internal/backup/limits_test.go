@@ -12,7 +12,6 @@ import (
 
 	"github.com/benelferink/nft-market/backend/baseline"
 	"github.com/benelferink/nft-market/backend/internal/objectstore"
-	"github.com/jackc/pgx/v5"
 )
 
 func boundRef(i int) objectstore.Locator {
@@ -20,6 +19,7 @@ func boundRef(i int) objectstore.Locator {
 	return objectstore.Locator{Bucket: "aggro-evidence-000000000000-us-east-2", Key: "evidence/manifests/" + id + ".json", VersionID: id[32:], SHA256: id, Size: 45000}
 }
 
+// The v1 reader bounds still hold the longest locators the writers produce.
 func TestLongestWriterLocatorsFitManifest(t *testing.T) {
 	bucket, hash := strings.Repeat("b", 63), strings.Repeat("a", 64)
 	for _, l := range []objectstore.Locator{
@@ -33,58 +33,6 @@ func TestLongestWriterLocatorsFitManifest(t *testing.T) {
 		if l.Validate() != nil || int64(maxReferences*(len(b)+1))+overhead > MaxManifestBytes {
 			t.Fatal("reference bound exceeds manifest bound", len(b)+1)
 		}
-	}
-}
-
-func TestReferencesFit(t *testing.T) {
-	if !referencesFit(nil) || !referencesFit([]objectstore.Locator{boundRef(1)}) {
-		t.Fatal("fitting references refused")
-	}
-	l := boundRef(1)
-	l.Key = strings.Repeat("<", 1024)
-	b, _ := json.Marshal(l)
-	n := MaxManifestBytes / (len(b) + 1)
-	refs := make([]objectstore.Locator, n+1)
-	for i := range refs {
-		refs[i] = l
-	}
-	if !referencesFit(refs[:n]) || referencesFit(refs) {
-		t.Fatal("early bound")
-	}
-}
-
-type boundRows struct {
-	pgx.Rows
-	n, i int
-}
-
-func (r *boundRows) Next() bool { r.i++; return r.i <= r.n }
-func (r *boundRows) Err() error { return nil }
-func (r *boundRows) Close()     {}
-func (r *boundRows) Scan(d ...any) error {
-	l := boundRef(r.i)
-	*d[0].(*string), *d[1].(*string), *d[2].(*string), *d[3].(*string), *d[4].(*int64) = l.Bucket, l.Key, l.VersionID, l.SHA256, l.Size
-	return nil
-}
-
-type boundTx struct {
-	pgx.Tx
-	media int
-}
-
-func (x boundTx) Query(_ context.Context, sql string, _ ...any) (pgx.Rows, error) {
-	if strings.Contains(sql, "application.media") {
-		return &boundRows{n: x.media}, nil
-	}
-	return &boundRows{}, nil
-}
-
-func TestReferenceCountBound(t *testing.T) {
-	if got, err := references(context.Background(), boundTx{media: maxReferences}); err != nil || len(got) != maxReferences {
-		t.Fatal("count at bound refused", err)
-	}
-	if _, err := references(context.Background(), boundTx{media: maxReferences + 1}); err == nil || err.Error() != "backup source reference bound exceeded" {
-		t.Fatal("count above bound accepted", err)
 	}
 }
 

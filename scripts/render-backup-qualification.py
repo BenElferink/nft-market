@@ -27,6 +27,17 @@ COMMAND = '/usr/bin/timeout --preserve-status -k 15s 600s /app/entrypoint backup
 ADMISSION = Path(__file__).with_name('render-backup-qualification-admission.json')
 DIRECTORY = Path('backup-qualification-receipts')
 TERMINAL = {'successful', 'unsuccessful', 'canceled'}
+# Mirrors backend/internal/backup: the v2 reader's reference and segment
+# ceilings, the manifest byte bound and the dump chunk ceiling.
+MAX_REFERENCES = 10_000_000
+MAX_SEGMENTS = 1024
+MAX_MANIFEST_BYTES = 48 * 1024 * 1024
+MAX_CHUNKS = 161
+MAX_DUMP_BYTES = 20 * 1024 * 1024 * 1024
+# A newly completed run also reports its sizes (#249) and, since the v2 writer
+# (#305), the references it pinned first and its reference segments.
+RECEIPT_KEYS = {'id', 'manifest', 'alreadyComplete', 'qualification', 'sourceReferences', 'dumpBytes', 'chunks',
+                'newReferences', 'referenceSegments'}
 
 
 def trusted(env):
@@ -57,7 +68,7 @@ def approved(value, now):
         images.add((pin['image'], pin['platform']))
     require(len(images) == 1, 'shared_image')
     require(value['backupBucket'] == 'aggro-backup-374315430813-us-east-2' and value['backupPrefix'] == 'database/'
-            and type(value['minimumSourceReferences']) is int and 1 <= value['minimumSourceReferences'] <= 150000, 'output_scope')
+            and type(value['minimumSourceReferences']) is int and 1 <= value['minimumSourceReferences'] <= MAX_REFERENCES, 'output_scope')
     budget = value['budget']
     require(set(budget) == {'capCents', 'priorLedgerCents', 'incrementalMaxCents', 'ledgerSHA256', 'pricingVerifiedAt', 'pricingURL'}, 'budget_shape')
     require(all(type(budget[k]) is int and budget[k] >= 0 for k in ('capCents', 'priorLedgerCents', 'incrementalMaxCents'))
@@ -242,7 +253,7 @@ class Exercise:
             require(message.startswith('{') and re.fullmatch(re.escape(SID) + '-[a-z0-9]{5}', labels.get('instance', '')), 'unknown_log_or_instance')
             instances.add(labels['instance'])
             item = d.strict_json(message)
-            require(set(item) == {'id', 'manifest', 'alreadyComplete', 'qualification'} and item['id'] == QUALIFICATION_ID
+            require(set(item) == RECEIPT_KEYS and item['id'] == QUALIFICATION_ID
                     and item['alreadyComplete'] is False, 'qualification_receipt')
             locator = item['manifest']; proof = item['qualification']
             require(set(locator) == {'bucket', 'key', 'versionId', 'sha256', 'size'}
@@ -251,12 +262,19 @@ class Exercise:
                     and isinstance(locator['versionId'], str) and 1 <= len(locator['versionId']) <= 1024 and locator['versionId'] != 'null'
                     and all(32 <= ord(c) < 127 for c in locator['versionId'])
                     and isinstance(locator['sha256'], str) and re.fullmatch('[a-f0-9]{64}', locator['sha256'])
-                    and type(locator['size']) is int and 1 <= locator['size'] <= 48*1024*1024, 'manifest_locator')
+                    and type(locator['size']) is int and 1 <= locator['size'] <= MAX_MANIFEST_BYTES, 'manifest_locator')
             require(set(proof) == {'snapshotAt', 'chunks', 'sourceReferences', 'pins'}
                     and max(start, d.timestamp(self.a['notBeforeSnapshot'])) <= d.timestamp(proof['snapshotAt']) <= end
-                    and type(proof['chunks']) is int and 1 <= proof['chunks'] <= 161
-                    and type(proof['sourceReferences']) is int and self.a['minimumSourceReferences'] <= proof['sourceReferences'] <= 150000
-                    and type(proof['pins']) is int and proof['chunks'] + 1 <= proof['pins'] <= proof['chunks'] + proof['sourceReferences'] + 1, 'snapshot_proof')
+                    and type(proof['chunks']) is int and 1 <= proof['chunks'] <= MAX_CHUNKS
+                    and type(proof['sourceReferences']) is int and self.a['minimumSourceReferences'] <= proof['sourceReferences'] <= MAX_REFERENCES
+                    and type(proof['pins']) is int, 'snapshot_proof')
+            # The receipt's sizes are the proof's, and the committed pins are exactly
+            # the references this run pinned first plus its chunks, segments and manifest.
+            require(all(type(item[k]) is int for k in ('sourceReferences', 'dumpBytes', 'chunks', 'newReferences', 'referenceSegments'))
+                    and item['chunks'] == proof['chunks'] and item['sourceReferences'] == proof['sourceReferences']
+                    and 1 <= item['dumpBytes'] <= MAX_DUMP_BYTES and 1 <= item['referenceSegments'] <= min(MAX_SEGMENTS, item['sourceReferences'])
+                    and 0 <= item['newReferences'] <= item['sourceReferences']
+                    and proof['pins'] == item['chunks'] + item['referenceSegments'] + item['newReferences'] + 1, 'receipt_sizes')
             receipts.append(item)
         require(len(receipts) == 1 and len(instances) == 1, 'receipt_count')
         return receipts[0]

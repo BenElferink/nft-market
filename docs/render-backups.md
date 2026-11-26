@@ -30,7 +30,11 @@ SHA256 and size before a backup can complete.
 one reusable in-memory buffer of 128 MiB, and each full buffer is hashed and
 uploaded as an immutable chunk while the dump is still running, so the cron
 container's ephemeral disk is not used and dump memory is bounded by that one chunk.
-The buffer is released before the manifest, which is held in memory, is encoded.
+Source references never sit in memory as a list: they stream from SQL in sorted
+order through one 16 MiB segment buffer, which is released before the chunk
+buffer is allocated; later passes reread one segment at a time (see
+[Manifest versions](#manifest-versions)). A test holds 1,000,000 references under
+200 MiB.
 `pg_dump` uses custom-format `zstd:3` compression (`pg_restore` reads it
 transparently), so `BACKUP_MAX_BYTES` bounds the compressed archive. Chunks are at
 most 128 MiB. An exceeded bound fails the run; it does not silently truncate the
@@ -47,16 +51,20 @@ conflict (with the chunk index), the byte bound exceeded (with the bound), or
 line. The dump's broken pipe is only ever reported when nothing upstream failed.
 The database password is redacted and row data is never included; a connection
 error line may name the server host, port, user and database.
-The manifest is bounded to 48 MiB and at most 150,000 source references (interim
-bounds, #249); exceeding either limit also fails closed. The count, and
-references that alone exceed the byte bound, fail before the dump starts. An image
-from before archived NFT-462 cannot write, reuse, qualify or reconstruct a manifest above
-16 MiB or 100,000 references. Once the source exceeds either limit, every backup
-on such an image fails (on the byte limit only after the whole dump has uploaded),
-so an image rollback stops new restore points: roll forward instead, and restore
-existing large manifests with a current image. Reconstruction may temporarily
-require twice the archive size while the verified spool is copied into the new
-operator output.
+A run holds at most 10,000,000 source references in at most 1,024 reference
+segments of at most 16 MiB (the v2 reader ceilings); exceeding either fails
+closed before the dump starts, as do out-of-order rows, one version listed with
+two digests, and a pin conflict. Reference segments already uploaded by a
+failed run are retained as orphans (about 23 MB at 80,000 references).
+
+Rolling the cron back to an image from before #305 writes version 1 again, which
+holds every reference inline and fails closed above 150,000 references or a
+48 MiB manifest (an image from before archived NFT-462 already above 100,000 or
+16 MiB); such a rollback stops new restore points once the source passes them.
+An image from before #304 cannot read version 2 restore points at all. Roll
+forward instead, and restore with an image from #304 or later. Reconstruction may
+temporarily require twice the archive size while the verified spool is copied
+into the new operator output.
 
 ## Snapshot and receipt semantics
 
@@ -70,18 +78,33 @@ The image must contain `/usr/lib/postgresql/18/bin/pg_dump` and `pg_restore`; a
 non-18 dump client is refused.
 
 The versioned manifest includes the database identity/schema checksum, snapshot
-time, ordered chunk locators, complete SQL archive SHA256/size, and every source
-object locator. Each locator includes bucket, key, opaque VersionId, SHA256 and
-size; neither ETag nor an unversioned key is authority. A complete SQL receipt and
-all pins commit only after every chunk and manifest upload succeeds. Lost
-acknowledgements or crashes may leave orphan objects, which are retained.
+time, ordered chunk locators, complete SQL archive SHA256/size, and, through its
+reference segments, every source object locator. Each locator includes bucket,
+key, opaque VersionId, SHA256 and size; neither ETag nor an unversioned key is
+authority. A complete SQL receipt and all pins commit only after every chunk and
+manifest upload succeeds. Lost acknowledgements or crashes may leave orphan
+objects, which are retained.
+
+`operations.backup_object_versions` pins every version a complete backup needs
+retained. A version is retained once any complete backup pins it, and pins are
+never deleted, so a version 2 run pins only the references that no complete
+backup pins yet, plus its own chunks, reference segments and manifest. Its own
+rows are therefore not its reference set: its segments are. The run finds those
+references by merging its sorted segments with the sorted pin table (one cursor,
+`COLLATE "C"`, no per-batch join), first inside the snapshot before the dump and
+again in the receipt transaction, where it inserts them in batches of 10,000. The
+advisory lock and insert-only pins make both merges identical; the receipt fails
+closed if they differ. A pinned version whose digest differs from the snapshot's
+fails the run before the dump with `conflicting backup pin`: the conflict comes
+from the data and would otherwise recur, after a full dump, every day.
+Version 1 restore points pinned all their references themselves.
 
 ### Manifest versions
 
-The writer still writes only version 1, which lists every source reference
-inline in `references` under the bounds above. Since #304 the reader also
-accepts version 2 (#249), so every image can restore v2 before any image writes
-it. A v2 manifest:
+Since #305 the writer writes version 2 (#249); images since #304 read both
+versions. Version 1 lists every source reference inline in `references` and is
+still read under its own bounds: at most 150,000 references and 48 MiB. A v2
+manifest:
 
 - replaces `references` with `referenceSegments` (an array, `[]` when there are
   no references), `referenceCount` and `referencesSha256`. A v2 manifest with a
@@ -103,19 +126,23 @@ segments, so a reference appears once. `referenceCount` is the number of lines
 and `referencesSha256` is the SHA-256 of all segment bytes concatenated in
 order (`cat references-* | sha256sum`).
 
+The writer streams references from one query that orders media, evidence packs
+and evidence manifests together by (bucket, key, versionId) `COLLATE "C"`. It
+rechecks that order, drops an exactly repeated version, derives and checks each
+pack digest from its archive manifest body as before, and fills one 16 MiB buffer
+per segment. The manifest itself is about 8–30 KB, even at 1,000,000 references,
+and the writer checks it with its own reader before uploading it.
+
 Reading a v2 restore point downloads each segment into one reused buffer (at
 most 16 MiB)
 and parses its lines only after the segment's own size and SHA-256 verify, then
 checks the count and the aggregate digest. Reconstruction verifies every
 segment before it creates the output file, so it downloads up to the segments'
-total size (about 330 MB at 1,000,000 references) before the chunks.
-Qualification reuse (`BACKUP_QUALIFICATION_ID`) refuses a v2 manifest with
-`qualification manifest version unsupported` until #305 defines v2 pins.
+total size (about 300 MB at 1,000,000 references) before the chunks. A backup run
+rereads its own segments the same way for each pin merge.
 
 Images from before #304 refuse every v2 manifest with `invalid backup
-manifest`. The v2 writer (#305) may ship only after the backup cron and any
-restore tooling run an image with this reader; after that, an image rollback to
-any image with this reader still restores v2 points.
+manifest`, so restore tooling must run an image from #304 or later.
 
 `operations.backup_runs` points to the manifest, not one raw dump object. The most
 recent seven successful daily restore points are:
@@ -138,7 +165,9 @@ and source versions. No runtime deletion API or age-only bucket lifecycle rule
 is permitted. This conservatively preserves current SQL references, the native
 seven-day PITR window and every retained independent dump. Future garbage
 collection must prove reachability across all three before deletion; until that
-proof exists, collection fails closed. Retention is not a storage-cost cap.
+proof exists, collection fails closed. A version 2 point's pin rows list only the
+versions it pinned first, so its reachability comes from its reference segments,
+not from its rows. Retention is not a storage-cost cap.
 
 ## Named qualification snapshots
 
@@ -164,14 +193,19 @@ missing/extra/changed pin fails without another dump. A failed/uncertain attempt
 needs investigation; generating a new UUID is a separately reviewed new attempt.
 Orphan versions remain retained. The no-argument command keeps its original
 `id`, `manifest` and `alreadyComplete` receipt and daily retry semantics. A
-newly completed run also reports `sourceReferences`, `dumpBytes` and `chunks`,
-so the daily log tracks growth toward the 150,000 source-reference manifest
-bound (#249) and the dump byte bound; a reused daily receipt omits them.
+newly completed run also reports `sourceReferences`, `dumpBytes`, `chunks`,
+`newReferences` (the references it pinned first, `0` included) and
+`referenceSegments`, so the daily log tracks growth toward the dump byte bound
+and the pin rows each day adds; a reused daily receipt omits them.
 
 A successful qualification receipt adds `qualification` with `snapshotAt`,
 `chunks`, `sourceReferences` and the unique committed `pins` count to the existing
 `id`, exact `manifest` locator and `alreadyComplete` fields. These are emitted
-only after SQL receipt commit and pin verification. The timestamp identifies the
+only after SQL receipt commit and pin verification. For a version 2 point, pin
+verification merges every segment reference with the pin table: each needs a
+complete pin of the same digest and none of another, and the point's own rows
+must be exactly its first-pinned references plus its chunks, segments and
+manifest, so `pins` = `newReferences` + `chunks` + `referenceSegments` + 1. The timestamp identifies the
 exported snapshot, not the later download/packet collection. The receipt does not
 prove full object-byte availability or target recovery: reconstruct the exact
 manifest/chunks, validate referenced versions, restore privately, and compare the

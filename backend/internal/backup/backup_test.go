@@ -186,17 +186,18 @@ func TestPostgreSQL18SnapshotBackupAndRestore(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	var m Manifest
-	if e = json.Unmarshal(objects.data[result.Manifest.Key], &m); e != nil {
-		t.Fatal(e)
+	var m ManifestV2
+	if e = json.Unmarshal(objects.data[result.Manifest.Key], &m); e != nil || m.Version != 2 {
+		t.Fatal("not a v2 manifest", e)
 	}
-	if len(m.References) != 1 || m.References[0].VersionID != "before+version" || m.References[0].Bucket != "fixture-media" {
-		t.Fatal("object references did not share snapshot")
+	refs, e := readAll(objects, result.Manifest)
+	if e != nil || len(refs) != 1 || refs[0].VersionID != "before+version" || refs[0].Bucket != "fixture-media" {
+		t.Fatal("object references did not share snapshot", e)
 	}
 	if len(m.Chunks) < 2 {
 		t.Fatal("streamed dump did not exercise multiple chunks", len(m.Chunks))
 	}
-	if result.SourceReferences != len(m.References) || result.Chunks != len(m.Chunks) || result.DumpBytes != m.DumpBytes || result.DumpBytes < 1 {
+	if result.SourceReferences != len(refs) || result.Chunks != len(m.Chunks) || result.DumpBytes != m.DumpBytes || result.DumpBytes < 1 || result.ReferenceSegments != len(m.ReferenceSegments) || result.NewReferences == nil || *result.NewReferences != 1 {
 		t.Fatal("receipt sizes do not match the manifest", result)
 	}
 	again, e := Run(ctx, pool, objects, opts)
@@ -204,7 +205,7 @@ func TestPostgreSQL18SnapshotBackupAndRestore(t *testing.T) {
 		t.Fatal("daily retry was not idempotent", e)
 	}
 	var pins int
-	if e = owner.QueryRow(ctx, `SELECT count(*) FROM operations.backup_object_versions WHERE backup_id=$1`, result.ID).Scan(&pins); e != nil || pins != len(m.References)+len(m.Chunks)+1 {
+	if e = owner.QueryRow(ctx, `SELECT count(*) FROM operations.backup_object_versions WHERE backup_id=$1`, result.ID).Scan(&pins); e != nil || pins != len(refs)+len(m.Chunks)+len(m.ReferenceSegments)+1 {
 		t.Fatal("retention pins missing", e)
 	}
 	file, e := Reconstruct(ctx, objects, result.Manifest)
@@ -274,7 +275,7 @@ func TestPostgreSQL18SnapshotBackupAndRestore(t *testing.T) {
 	// Failed uploads cannot produce complete receipts or retention proof.
 	_, _ = owner.Exec(ctx, `UPDATE operations.backup_runs SET started_at=started_at-interval '1 day' WHERE id=$1`, result.ID)
 	objects.fail = true
-	if _, e = Run(ctx, pool, objects, opts); e == nil || !strings.Contains(e.Error(), "chunk 0 upload failed") {
+	if _, e = Run(ctx, pool, objects, opts); e == nil || !strings.Contains(e.Error(), "reference segment 0 upload failed") {
 		t.Fatal("upload failure accepted or unclassified", e)
 	}
 	objects.fail = false
