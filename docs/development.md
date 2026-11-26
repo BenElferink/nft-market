@@ -105,6 +105,16 @@ boundary conditions and failures. Run broader checks when a shared contract or
 risk warrants them. The [CI reference](ci.md) describes required jobs and their
 path selection; hosted checks and local checks are separate evidence.
 
+The `.husky/pre-push` hook runs `pnpm lint` on every push. It runs
+`pnpm --filter web build` only when the pushed commits touch `apps/web/`,
+`packages/`, `patches/`, root `package.json`, `pnpm-lock.yaml`,
+`pnpm-workspace.yaml`, `.npmrc`, root `tsconfig*.json`, `turbo.json` or the Node
+version files. `scripts/pre-push-needs-web-build.mjs` reads git's pre-push ref
+list; a new branch is compared with its merge-base with `origin/main`. If the
+range cannot be determined (unknown remote commit, no `origin/main`, deleted
+ref, helper failure) the hook builds. Test it with
+`node --test scripts/pre-push-needs-web-build.test.mjs`.
+
 Common commands from the repository root:
 
 | Surface | Checks |
