@@ -35,6 +35,7 @@ type Venue struct {
 type Engine struct {
 	mintStart          *Block
 	historyProof       historyProof
+	prefetch           prefetchState
 	DB                 *store.DB
 	Provider           *provider.Client
 	ChainSource        provider.ChainSource
@@ -723,6 +724,13 @@ func pullHistoryBlocks(ctx context.Context, s historyBlockStream, height, slot i
 
 func (e *Engine) discover(ctx context.Context, j *queue.Job) (resultErr error) {
 	defer func() {
+		// A failed pull, proof, commit or ack leaves the durable cursor where it
+		// was, so a prefetch from this pull's candidate can never be used.
+		if resultErr != nil {
+			e.dropNativePrefetch("job_failed")
+		}
+	}()
+	defer func() {
 		if errors.Is(resultErr, loyalty.ErrChainRegression) || errors.Is(resultErr, errHistoryRollback) || errors.Is(resultErr, provider.ErrChainCheckpointContradiction) {
 			suspensionCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 			defer cancel()
@@ -736,6 +744,7 @@ func (e *Engine) discover(ctx context.Context, j *queue.Job) (resultErr error) {
 	if pending, err := e.metadataRepairPending(ctx, e.DB.Pool); err != nil {
 		return err
 	} else if pending {
+		e.dropNativePrefetch("repair")
 		return e.Queue.Commit(ctx, j, func(tx pgx.Tx) error { return e.enqueueMetadataRepair(ctx, tx, j.ID) })
 	}
 	var height, slot int64
@@ -826,113 +835,29 @@ func (e *Engine) discover(ctx context.Context, j *queue.Job) (resultErr error) {
 		tr.decode = time.Since(decodeStart)
 	}
 	commitStart := time.Now()
+	// The native acknowledgement is read inside the commit, as the callback's
+	// last statements, while it still holds the history lock and the cursor row:
+	// exactly the row that commits, with no post-commit pool round trip. Only
+	// the attempt that commits is acknowledged.
+	var committed *provider.Checkpoint
 	// Both source paths have released their provider capacity before this fence.
 	err = e.Queue.Commit(ctx, j, func(tx pgx.Tx) error {
-		var current int64
-		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(714903519)"); err != nil {
+		committed = nil
+		if err := e.discoverCommit(ctx, tx, j, databaseHeight, blocks, plans, atTip, stableThrough, tr); err != nil {
 			return err
 		}
-		// Arming may have raced a previously opened pull. Discard that buffer
-		// under the same fence rather than advance the fixed repair checkpoint.
-		if pending, err := e.metadataRepairPending(ctx, tx); err != nil {
-			return err
-		} else if pending {
-			return e.enqueueMetadataRepair(ctx, tx, j.ID)
+		if sourceStream == nil {
+			return nil
 		}
-		cursorSQL := `SELECT height FROM block_cursors WHERE chain='cardano' FOR UPDATE`
-		if e.historyEnabled() {
-			cursorSQL = `SELECT height FROM chain_history_cursor WHERE chain='cardano' FOR UPDATE`
-		}
-		err := tx.QueryRow(ctx, cursorSQL).Scan(&current)
-		if errors.Is(err, pgx.ErrNoRows) {
-			current = -1
-		} else if err != nil {
+		h, s, hsh, err := e.historyCursorFrom(ctx, tx)
+		if err != nil {
 			return err
 		}
-		if current != databaseHeight && (e.historyEnabled() || len(blocks) > 0) {
-			return errors.New("chain checkpoint changed during pull")
-		}
-		if e.historyEnabled() {
-			if err := lockHistoryDatums(ctx, tx, plans); err != nil {
-				return err
-			}
-		}
-		var historyPolicies map[string]*policyMediaState
-		if e.historyEnabled() && len(blocks) > 1 {
-			historyPolicies = map[string]*policyMediaState{}
-		}
-		for blockIndex, b := range blocks {
-			if e.historyEnabled() {
-				if err := e.reduceHistoryBlock(ctx, tx, plans[blockIndex], historyPolicies); err != nil {
-					return err
-				}
-				if _, err := tx.Exec(ctx, `INSERT INTO chain_history_cursor(chain,height,slot,block_hash,watch_hash,covered_slot,updated_at) VALUES('cardano',$1,$2,$3,$4,$2,$5) ON CONFLICT(chain) DO UPDATE SET height=EXCLUDED.height,slot=EXCLUDED.slot,block_hash=EXCLUDED.block_hash,watch_hash=EXCLUDED.watch_hash,covered_slot=EXCLUDED.covered_slot,updated_at=EXCLUDED.updated_at`, b.Height, b.Slot, b.Hash, e.historyWatchHash(), time.Now().UnixMilli()); err != nil {
-					return err
-				}
-			} else {
-				units, err := MintUnits(b)
-				if err != nil {
-					return err
-				}
-				policies := map[string][]string{}
-				for unit := range units {
-					policies[unit[:56]] = append(policies[unit[:56]], unit)
-				}
-				ids := []string{}
-				for p := range policies {
-					ids = append(ids, p)
-				}
-				sort.Strings(ids)
-				for _, policy := range ids {
-					if err = store.EnsureCollection(ctx, tx, policy); err != nil {
-						return err
-					}
-					var epoch int64
-					err = tx.QueryRow(ctx, `UPDATE collections SET catalog_epoch=COALESCE(catalog_epoch,0)+1,catalog_window=NULL,assets_complete=false,body=(body-'catalogWindow')||jsonb_build_object('catalogEpoch',COALESCE(catalog_epoch,0)+1,'assetsComplete',false) WHERE chain='cardano' AND policy_id=$1 RETURNING catalog_epoch`, policy).Scan(&epoch)
-					if err != nil {
-						return err
-					}
-					window := windowID("mint", policy, b.Slot, b.Slot, epoch)
-					items := policies[policy]
-					_, err = tx.Exec(ctx, `INSERT INTO work_windows(id,pipeline,entity_key,epoch,start_slot,end_slot,pending,body) VALUES($1,'chain',$2,$3,$4,$4,$5,$6::jsonb) ON CONFLICT DO NOTHING`, window, policy, epoch, b.Slot, len(items), store.JSON(Work{Kind: "mint", Policy: policy, Epoch: epoch, Slot: b.Slot}))
-					if err != nil {
-						return err
-					}
-					for _, unit := range items {
-						_, err = queue.Enqueue(ctx, tx, "chain-indexer-asset", Work{Kind: "sync-asset", Unit: unit, Policy: policy, Epoch: epoch, Slot: b.Slot, Window: window, Item: unit}, "mint:"+unit+":"+fmt.Sprint(b.Slot), 0)
-						if err != nil {
-							return err
-						}
-					}
-				}
-			}
-			_, err = tx.Exec(ctx, `INSERT INTO block_cursors(chain,height,slot,block_hash,updated_at) VALUES('cardano',$1,$2,$3,$4) ON CONFLICT(chain) DO UPDATE SET height=EXCLUDED.height,slot=EXCLUDED.slot,block_hash=EXCLUDED.block_hash,updated_at=EXCLUDED.updated_at WHERE block_cursors.height<=EXCLUDED.height`, b.Height, b.Slot, b.Hash, time.Now().UnixMilli())
-			if err != nil {
-				return err
-			}
-			mirror := store.Document{"blockHeight": b.Height, "blockSlot": b.Slot, "blockHash": b.Hash}
-			_, err = tx.Exec(ctx, `INSERT INTO pipeline_runs(chain,pipeline,body) VALUES('cardano','chain',$1::jsonb) ON CONFLICT(chain,pipeline) DO UPDATE SET body=pipeline_runs.body||EXCLUDED.body WHERE COALESCE((pipeline_runs.body->>'blockHeight')::bigint,-1)<=($1::jsonb->>'blockHeight')::bigint`, store.JSON(mirror))
-			if err != nil {
-				return err
-			}
-		}
-		// All ledger and per-block asset effects are in this same fenced commit.
-		// Artwork is exact at commit; whole-collection aggregation is queued
-		// (collection-refresh) so it does not extend the global advisory lock.
-		if err := e.refreshHistoryCollections(ctx, tx, historyPolicies); err != nil {
+		saved, err := e.sourceCheckpointFrom(ctx, tx, j, h, s, hsh)
+		if err != nil {
 			return err
 		}
-		tr.mediaQueries = countMediaQueries(historyPolicies)
-		if e.historyEnabled() && atTip {
-			if _, err := tx.Exec(ctx, `UPDATE chain_history_cursor SET covered_slot=GREATEST(covered_slot,$1) WHERE chain='cardano'`, stableThrough); err != nil {
-				return err
-			}
-		}
-		if !atTip && len(blocks) > 0 {
-			// The current active key still exists until Commit finishes. Give the
-			// successor its own key so bounded backfill does not wait a minute.
-			return e.enqueueDiscover(ctx, tx, "discover-next:"+j.ID, j.ID)
-		}
+		committed = &saved
 		return nil
 	})
 	tr.commit = time.Since(commitStart)
@@ -943,20 +868,125 @@ func (e *Engine) discover(ctx context.Context, j *queue.Job) (resultErr error) {
 		ackStart := time.Now()
 		defer func() { tr.ack = time.Since(ackStart) }()
 		// ACK only the exact durable row, including an empty-origin commit.
-		// A crash/read error here safely replays the already committed prefix.
-		h, s, hsh, readErr := e.historyCursor(ctx)
-		if readErr != nil {
-			return readErr
+		// A crash here safely replays the already committed prefix.
+		if committed == nil {
+			return errors.New("committed native checkpoint was not read")
 		}
-		saved, readErr := e.sourceCheckpoint(ctx, j, h, s, hsh)
-		if readErr != nil {
-			return readErr
-		}
-		if err := sourceStream.Acknowledge(ctx, saved); err != nil {
+		if err := sourceStream.Acknowledge(ctx, *committed); err != nil {
 			return err
 		}
-		e.retainImmutableCheckpoint(ctx, saved, blocks, pull)
+		e.retainImmutableCheckpoint(ctx, *committed, blocks, pull)
 		return nil
+	}
+	return nil
+}
+
+// discoverCommit is discovery's fenced SQL effect, run inside Queue.Commit.
+func (e *Engine) discoverCommit(ctx context.Context, tx pgx.Tx, j *queue.Job, databaseHeight int64, blocks []Block, plans []decodedHistoryBlock, atTip bool, stableThrough int64, tr *historyPullTrace) error {
+	var current int64
+	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(714903519)"); err != nil {
+		return err
+	}
+	// Arming may have raced a previously opened pull. Discard that buffer
+	// under the same fence rather than advance the fixed repair checkpoint.
+	if pending, err := e.metadataRepairPending(ctx, tx); err != nil {
+		return err
+	} else if pending {
+		return e.enqueueMetadataRepair(ctx, tx, j.ID)
+	}
+	cursorSQL := `SELECT height FROM block_cursors WHERE chain='cardano' FOR UPDATE`
+	if e.historyEnabled() {
+		cursorSQL = `SELECT height FROM chain_history_cursor WHERE chain='cardano' FOR UPDATE`
+	}
+	err := tx.QueryRow(ctx, cursorSQL).Scan(&current)
+	if errors.Is(err, pgx.ErrNoRows) {
+		current = -1
+	} else if err != nil {
+		return err
+	}
+	if current != databaseHeight && (e.historyEnabled() || len(blocks) > 0) {
+		return errors.New("chain checkpoint changed during pull")
+	}
+	if e.historyEnabled() {
+		if err := lockHistoryDatums(ctx, tx, plans); err != nil {
+			return err
+		}
+	}
+	var historyPolicies map[string]*policyMediaState
+	if e.historyEnabled() && len(blocks) > 1 {
+		historyPolicies = map[string]*policyMediaState{}
+	}
+	for blockIndex, b := range blocks {
+		if e.historyEnabled() {
+			if err := e.reduceHistoryBlock(ctx, tx, plans[blockIndex], historyPolicies); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, `INSERT INTO chain_history_cursor(chain,height,slot,block_hash,watch_hash,covered_slot,updated_at) VALUES('cardano',$1,$2,$3,$4,$2,$5) ON CONFLICT(chain) DO UPDATE SET height=EXCLUDED.height,slot=EXCLUDED.slot,block_hash=EXCLUDED.block_hash,watch_hash=EXCLUDED.watch_hash,covered_slot=EXCLUDED.covered_slot,updated_at=EXCLUDED.updated_at`, b.Height, b.Slot, b.Hash, e.historyWatchHash(), time.Now().UnixMilli()); err != nil {
+				return err
+			}
+		} else {
+			units, err := MintUnits(b)
+			if err != nil {
+				return err
+			}
+			policies := map[string][]string{}
+			for unit := range units {
+				policies[unit[:56]] = append(policies[unit[:56]], unit)
+			}
+			ids := []string{}
+			for p := range policies {
+				ids = append(ids, p)
+			}
+			sort.Strings(ids)
+			for _, policy := range ids {
+				if err = store.EnsureCollection(ctx, tx, policy); err != nil {
+					return err
+				}
+				var epoch int64
+				err = tx.QueryRow(ctx, `UPDATE collections SET catalog_epoch=COALESCE(catalog_epoch,0)+1,catalog_window=NULL,assets_complete=false,body=(body-'catalogWindow')||jsonb_build_object('catalogEpoch',COALESCE(catalog_epoch,0)+1,'assetsComplete',false) WHERE chain='cardano' AND policy_id=$1 RETURNING catalog_epoch`, policy).Scan(&epoch)
+				if err != nil {
+					return err
+				}
+				window := windowID("mint", policy, b.Slot, b.Slot, epoch)
+				items := policies[policy]
+				_, err = tx.Exec(ctx, `INSERT INTO work_windows(id,pipeline,entity_key,epoch,start_slot,end_slot,pending,body) VALUES($1,'chain',$2,$3,$4,$4,$5,$6::jsonb) ON CONFLICT DO NOTHING`, window, policy, epoch, b.Slot, len(items), store.JSON(Work{Kind: "mint", Policy: policy, Epoch: epoch, Slot: b.Slot}))
+				if err != nil {
+					return err
+				}
+				for _, unit := range items {
+					_, err = queue.Enqueue(ctx, tx, "chain-indexer-asset", Work{Kind: "sync-asset", Unit: unit, Policy: policy, Epoch: epoch, Slot: b.Slot, Window: window, Item: unit}, "mint:"+unit+":"+fmt.Sprint(b.Slot), 0)
+					if err != nil {
+						return err
+					}
+				}
+			}
+		}
+		_, err = tx.Exec(ctx, `INSERT INTO block_cursors(chain,height,slot,block_hash,updated_at) VALUES('cardano',$1,$2,$3,$4) ON CONFLICT(chain) DO UPDATE SET height=EXCLUDED.height,slot=EXCLUDED.slot,block_hash=EXCLUDED.block_hash,updated_at=EXCLUDED.updated_at WHERE block_cursors.height<=EXCLUDED.height`, b.Height, b.Slot, b.Hash, time.Now().UnixMilli())
+		if err != nil {
+			return err
+		}
+		mirror := store.Document{"blockHeight": b.Height, "blockSlot": b.Slot, "blockHash": b.Hash}
+		_, err = tx.Exec(ctx, `INSERT INTO pipeline_runs(chain,pipeline,body) VALUES('cardano','chain',$1::jsonb) ON CONFLICT(chain,pipeline) DO UPDATE SET body=pipeline_runs.body||EXCLUDED.body WHERE COALESCE((pipeline_runs.body->>'blockHeight')::bigint,-1)<=($1::jsonb->>'blockHeight')::bigint`, store.JSON(mirror))
+		if err != nil {
+			return err
+		}
+	}
+	// All ledger and per-block asset effects are in this same fenced commit.
+	// Artwork is exact at commit; whole-collection aggregation is queued
+	// (collection-refresh) so it does not extend the global advisory lock.
+	if err := e.refreshHistoryCollections(ctx, tx, historyPolicies); err != nil {
+		return err
+	}
+	tr.mediaQueries = countMediaQueries(historyPolicies)
+	if e.historyEnabled() && atTip {
+		if _, err := tx.Exec(ctx, `UPDATE chain_history_cursor SET covered_slot=GREATEST(covered_slot,$1) WHERE chain='cardano'`, stableThrough); err != nil {
+			return err
+		}
+	}
+	if !atTip && len(blocks) > 0 {
+		// The current active key still exists until Commit finishes. Give the
+		// successor its own key so bounded backfill does not wait a minute.
+		return e.enqueueDiscover(ctx, tx, "discover-next:"+j.ID, j.ID)
 	}
 	return nil
 }
