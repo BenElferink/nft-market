@@ -57,7 +57,7 @@ for (const width of [320, 768, 1440]) for (const theme of ["light", "dark"] as c
       requests.length = 0;
       await page.reload();
       await restored(page);
-      const browse = requests.find(url => url.searchParams.get("q") === "Al" && url.searchParams.get("view") === "assets" && url.searchParams.get("venue") === "aggro" && url.searchParams.get("sort") === "name" && url.searchParams.get("dir") === "desc" && url.searchParams.get("offset") === "0");
+      const browse = requests.find(url => url.searchParams.get("q") === "Al" && url.searchParams.get("view") === "assets" && url.searchParams.get("venue") === "aggro" && url.searchParams.get("sort") === "name" && url.searchParams.get("dir") === "desc" && !url.searchParams.has("offset") && !url.searchParams.has("cursor"));
       expect(browse).toBeDefined();
       expect(JSON.parse(browse!.searchParams.get("traits")!)).toEqual([{ trait: "Class", value: "Captain" }]);
       // An unrelated collection starts with its own defaults; Back restores this one.

@@ -883,8 +883,19 @@
             "in": "query",
             "name": "offset",
             "schema": {
-              "type": "integer"
-            }
+              "type": "integer",
+              "minimum": 0
+            },
+            "description": "With any browse parameter (view, q, sort, dir, venue, traits or cursor), at most 10000; it pages offers, and assets for clients without cursors."
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "schema": {
+              "type": "string",
+              "maxLength": 8192
+            },
+            "description": "Opaque nextAssetCursor of the previous asset page. Requires view=assets and the same sort, dir, q, venue and traits; excludes offset."
           },
           {
             "in": "query",
@@ -6825,6 +6836,10 @@
           },
           "hasMoreOffers": {
             "type": "boolean"
+          },
+          "nextAssetCursor": {
+            "type": "string",
+            "description": "Opaque cursor of the next asset page, present exactly when a browse response (any of view, q, sort, dir, venue, traits or cursor given) has hasMoreAssets true. Pass it back as `cursor` with view=assets and the same filters. Pages are keyset pages: a listing created or ended between pages can show twice or be skipped."
           },
           "facets": {
             "type": "array",

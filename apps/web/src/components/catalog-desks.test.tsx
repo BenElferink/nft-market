@@ -255,6 +255,34 @@ describe("CollectionExplorer", () => {
   });
 });
 
+describe("AssetExplorer paged by the desk", () => {
+  const rows = (from: number, count: number) => Array.from({ length: count }, (_, i) => listing({ id: `a${from + i}`, name: `Asset ${from + i}`, priceLovelace: String(from + i + 1) }));
+  const json = (value: unknown) => new Response(JSON.stringify(value), { headers: { "content-type": "application/json" } });
+  const calls = () => vi.mocked(fetch).mock.calls.map(([url]) => new URL(String(url))).filter(url => url.pathname.endsWith("/desk"));
+  const desk = (listings: Listing[], more: Partial<{ hasMoreAssets: boolean; nextAssetCursor: string }>) => json({ collection: null, listings, offers: [], sales: [], latestMintImage: "", hasMore: false, ...more });
+  const mount = (nextCursor: string | null) => render(
+    <ToastProvider><CartProvider><AssetExplorer listings={rows(0, 4)} infinite={{ policy: "p", hasMore: true, nextCursor, facets: [] }} /></CartProvider></ToastProvider>,
+  );
+
+  it("continues after the server's page with its keyset cursor, never an offset (#267)", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => desk(rows(4, 2), { hasMoreAssets: false })));
+    mount("seed-cursor");
+    await waitFor(() => expect(screen.getByTestId("asset-feed")).toHaveAttribute("data-total", "6"));
+    const [only] = calls();
+    expect(calls()).toHaveLength(1);
+    expect(only.searchParams.get("cursor")).toBe("seed-cursor");
+    expect(only.searchParams.has("offset")).toBe(false);
+    expect(only.searchParams.get("view")).toBe("assets");
+  });
+
+  it("pages by offset when the desk answers without cursors", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => new URL(url).searchParams.get("offset") === "4" ? desk(rows(4, 4), { hasMoreAssets: true }) : desk(rows(8, 1), { hasMoreAssets: false })));
+    mount(null);
+    await waitFor(() => expect(screen.getByTestId("asset-feed")).toHaveAttribute("data-total", "9"));
+    expect(calls().map(url => [url.searchParams.get("offset"), url.searchParams.has("cursor")])).toEqual([["4", false], ["8", false]]);
+  });
+});
+
 function listing(overrides: Partial<Listing> & Pick<Listing, "id" | "name" | "priceLovelace">): Listing {
   return {
     venue: "aggro",

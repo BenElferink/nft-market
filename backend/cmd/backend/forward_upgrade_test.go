@@ -101,10 +101,23 @@ func TestUpgradeDeadlineAdmission(t *testing.T) {
 func TestUpgradeCommandRejectsConflictingInputsBeforeConnection(t *testing.T) {
 	t.Setenv("DATABASE_OWNER_URL_FILE", ownerURLFile)
 	c := config.Config{DatabaseURL: "postgresql://leak-canary@localhost/unused"}
-	for _, args := range [][]string{{"upgrade-provider-recovery-v1"}, {"upgrade-provider-recovery-v1", "arbitrary.sql"}, {"install-collection-trait-facets-v1"}, {"install-collection-trait-facets-v1", "arbitrary.sql"}, {"install-metadata-datum-index-v1"}, {"install-metadata-datum-index-v1", "arbitrary.sql"}, {"upgrade-retire-console-v1"}, {"upgrade-retire-console-v1", "arbitrary.sql"}, {"check-retire-console-v1"}, {"check-retire-console-v1", "arbitrary.sql"}, {"provision-retired-console-group-v1"}, {"provision-retired-console-group-v1", "arbitrary.sql"}, {"upgrade-utxorpc-reclaim-v1"}, {"upgrade-utxorpc-reclaim-v1", "arbitrary.sql"}, {"revert-utxorpc-reclaim-v1"}, {"revert-utxorpc-reclaim-v1", "arbitrary.sql"}, {"maintenance-status"}} {
+	for _, args := range [][]string{{"upgrade-provider-recovery-v1"}, {"upgrade-provider-recovery-v1", "arbitrary.sql"}, {"install-collection-trait-facets-v1"}, {"install-collection-trait-facets-v1", "arbitrary.sql"}, {"install-metadata-datum-index-v1"}, {"install-metadata-datum-index-v1", "arbitrary.sql"}, {"upgrade-retire-console-v1"}, {"upgrade-retire-console-v1", "arbitrary.sql"}, {"check-retire-console-v1"}, {"check-retire-console-v1", "arbitrary.sql"}, {"provision-retired-console-group-v1"}, {"provision-retired-console-group-v1", "arbitrary.sql"}, {"upgrade-utxorpc-reclaim-v1"}, {"upgrade-utxorpc-reclaim-v1", "arbitrary.sql"}, {"revert-utxorpc-reclaim-v1"}, {"revert-utxorpc-reclaim-v1", "arbitrary.sql"}, {assetsDeskIndexInstall}, {assetsDeskIndexInstall, "arbitrary.sql"}, {"maintenance-status"}} {
 		err := runOperator(context.Background(), c, args)
 		if err == nil || strings.Contains(err.Error(), "leak-canary") {
 			t.Fatal("conflicting owner inputs accepted or leaked")
 		}
+	}
+}
+
+// The desk index build (#267) outlasts the fixed window, so it is an ordinary
+// owner operator command: no owner URL file, no deadline, and no arguments.
+func TestAssetsDeskIndexInstallIsNotAFixedUpgrade(t *testing.T) {
+	if fixedUpgrade(assetsDeskIndexInstall) {
+		t.Fatal("desk index build would be cut at the fixed 56 s window")
+	}
+	c := config.Config{DatabaseURL: "postgresql://leak-canary@localhost/unused"}
+	err := runOperator(context.Background(), c, []string{assetsDeskIndexInstall, "--force"})
+	if err == nil || !strings.Contains(err.Error(), "accepts no arguments") {
+		t.Fatal("arguments accepted", err)
 	}
 }

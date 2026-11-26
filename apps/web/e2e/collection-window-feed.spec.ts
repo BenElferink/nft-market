@@ -143,6 +143,27 @@ test("assets: Back restores the scroll position to within a row", async ({ page 
   expect(await total(feed)).toBeGreaterThan(PAGE);
 });
 
+test("asset pages continue by the desk's keyset cursor, never by offset (#267)", async ({ page }) => {
+  const pages: URL[] = [];
+  page.on("request", request => {
+    const url = new URL(request.url());
+    if (url.pathname === `/collections/cardano/${policy}/desk` && url.searchParams.get("view") === "assets") pages.push(url);
+  });
+  const feed = await open(page, "asset");
+  for (let step = 0; step < 3; step++) {
+    await toBottom(page);
+    await page.waitForTimeout(700);
+  }
+  await expect.poll(() => total(feed)).toBeGreaterThanOrEqual(PAGE * 3);
+  expect(pages.length).toBeGreaterThanOrEqual(2);
+  for (const url of pages) {
+    expect(url.searchParams.has("offset")).toBe(false);
+    expect(url.searchParams.get("cursor")).toMatch(/^k[0-9a-z]+$/);
+  }
+  // Each page continues where the previous one ended.
+  expect(new Set(pages.map(url => url.searchParams.get("cursor"))).size).toBe(pages.length);
+});
+
 test("a new navigation to the collection starts at the top", async ({ page }) => {
   const feed = await open(page, "asset");
   await toBottom(page);
