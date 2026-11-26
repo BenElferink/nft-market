@@ -72,7 +72,7 @@ func browseOptions(q url.Values, collections bool) (store.BrowseOptions, error) 
 			}
 		}
 		switch o.Venue {
-		case "", "aggro", "jpg-v2", "jpg-v3", "wayup", "flipr", "jamonbread", "crashr", "tokhun", "cnftio", "genesishouse", "tokenriot":
+		case "", "aggro", "jpg-v2", "jpg-v3", "wayup", "flipr", "jamonbread", "crashr", "tokhun", "cnftio", "genesishouse", "tokenriot", "spacebudz":
 		default:
 			return o, invalid("Invalid venue filter.")
 		}

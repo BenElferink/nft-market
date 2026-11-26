@@ -54,6 +54,8 @@ an absent `migrate` action never authorizes an atomic migration.
 | `tokenriot-config` | `tokenriot` | configuration / `tokenriot-config` | None | single-order / 1 |
 | `crashr-market` | `crashr` | swap / `crashr-ask` | None | open / 1 |
 | `cnft-v3-auction` | `cnftio` | market / `cnft-v3-auction` | settleAuction | single-order / 1 |
+| `spacebudz-v1-launch` | `spacebudz` | market / `spacebudz-v1` | None (indexing only) | single-order / 1 |
+| `spacebudz-v1` | `spacebudz` | market / `spacebudz-v1` | None (indexing only) | single-order / 1 |
 
 New asks and asset/collection offers use Aggro's release-bound Ask/Bid scripts.
 Their exact network, script hashes and registry configuration come from the

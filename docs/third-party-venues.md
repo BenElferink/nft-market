@@ -8,9 +8,9 @@ updates and offer rejection have no adapter.
 ## Current capability matrix
 
 The catalog covers seven executable venue families: JPG Store, Jam on Bread,
-Wayup/Anvil, Flipr, Genesis House, CNFT and Token Riot. Its 26 deployment profiles
-include 21 executable order profiles, three protocol dependencies and two disabled
-venues. This is a finite mainnet deployment catalog, not a claim of support for
+Wayup/Anvil, Flipr, Genesis House, CNFT and Token Riot. Its 28 deployment profiles
+include 21 executable order profiles, three protocol dependencies, two disabled
+venues and the two indexing-only SpaceBudz.io marketplace instances. This is a finite mainnet deployment catalog, not a claim of support for
 every Cardano marketplace, script version or datum. A different website may use
 an admitted script; its brand alone never grants or removes a capability.
 
@@ -49,6 +49,8 @@ no such branch.
 | `tokenriot-config` | No | No | No | No; configuration dependency |
 | `tokhun-v1` | Disabled | Disabled | Disabled | Disabled |
 | `crashr-market` | Disabled | Disabled | Disabled | Disabled |
+| `spacebudz-v1-launch` | No | No | No | No; indexing only |
+| `spacebudz-v1` | No | No | No | No; indexing only |
 
 `Two-step NFT ask` means confirmed owner recovery followed by a separately
 reviewed and signed Aggro listing. The guided relisting step accepts one selected
@@ -165,6 +167,8 @@ collector is excluded from the order book.
 | [tokenriot-market](https://github.com/TokenRiot/token-riot-contracts/tree/9b10c035bd9f672d8a171c3a15b66aecdb6cea84) | `387756888f0016dbcdf5a1d77816aca87e666002075cf2221a612cbf` | PlutusV2 / swap | archived NFT-163 |
 | [tokenriot-config](https://github.com/TokenRiot/token-riot-contracts/tree/9b10c035bd9f672d8a171c3a15b66aecdb6cea84) | `15b6269723881b5ab53ffaccbd142dbec125cde76abf7fc0ba70f534` | PlutusV2 / configuration | archived NFT-163 |
 | [crashr-market](https://github.com/Crashr-io/contracts/tree/e84e8bbc9bc3ea46a7e599a46e2870ec6c26120d) | `1e9fb7b37ebd6b54488031575fc78771d7f921c6b088c891565395eb` | PlutusV2 / swap | #210 |
+| [spacebudz-v1-launch](https://github.com/Berry-Pool/spacebudz/tree/3c5dd2b2dfb905d7649c9312563a2ab530867892/src/cardano/market) | `aba3c2914116298a146af57d8156b1583f183fc05c0aa48ee95bec71` | PlutusV1 / market (indexing only) | #338 |
+| [spacebudz-v1](https://github.com/Berry-Pool/spacebudz/tree/9b6402fc94b287d0cbb7cabbac3205a430fc5cb1/src/cardano/market) | `0449932f9da0258d220c39f803ceb8e2c45fdc605e8dd42f35558b58` | PlutusV1 / market (indexing only) | #338 |
 
 ## Adapter forms
 
@@ -638,6 +642,57 @@ configuration created at slot `106195598`). Do not patch the cursor fingerprint,
 copy a live configuration into history or reset production history in place.
 Fresh ingestion and rollback preserve the same evidence and sale/volume
 idempotency. Deployment, replay/cutover and operator activation are separate gates.
+
+### SpaceBudz.io marketplace (indexing only)
+
+The SpaceBudz.io V1 market trades only SpaceBudz (policy `d5e6bf05…13d4cc`).
+Aggro records its listings, bids and sales but exposes no trading action: both
+profiles keep every action gate closed. Two instances share one validator source
+and differ only in compiled parameters. `spacebudz-v1-launch` (10–18 Oct 2021)
+uses bid-token policy `6bec713b…` and `spacebudz-v1` (from 18 Oct 2021) uses
+`800df05a…`.
+
+- **Datum** `TradeDatum`: `StartBid` `Constr 0 []`, `Bid` `Constr 1 [TradeDetails]`,
+  `Offer` `Constr 2 [TradeDetails]`, with `TradeDetails = Constr 0 [owner key,
+  ASCII bud id, requested amount]`. `Offer` (holding exactly that SpaceBud, at
+  least 70 ADA) is a listing. `Bid` (holding that bud's bid token, requested
+  amount 1) is an asset offer for the locked lovelace. `StartBid` is not an order.
+  Seller and offeror come only from the datum key; the label-406 owner address
+  is unauthenticated metadata and is ignored.
+- **Datum source.** Order transactions publish the hash-only datum in metadata
+  label 405 (output index → datum CBOR) and none in the witness set. History
+  decoding admits such bytes only for a SpaceBudz script output whose datum hash
+  equals their blake2b-256; malformed or absent metadata is ignored, never fatal.
+- **Sales.** Redeemer `Buy` (`Constr 0`) on an `Offer` is a sale at the requested
+  amount; `Sell` (`Constr 1`) on a `Bid` is an accepted bid at the locked
+  lovelace. Both require the sole retained body signer (buyer for Buy, seller
+  for Sell), the SpaceBud reaching the buyer's payment key, and the validator's
+  `correctSplit` to the seller and fee keys (at or above 400 ADA 1.6% + 0.4% +
+  0.4%, else 2.4%). The launch validator checked each input separately, so one
+  payment could cover two buys, and a `BidHigher` beside a sale could reuse the
+  seller's output as the outbid refund: a sale is proven only when it is the
+  transaction's sole Buy/Sell spend and every other redeemed input is a retained
+  SpaceBudz `Cancel`. `Cancel` and `BidHigher` follow the generic
+  unlist and bid-cancel paths with no price or volume.
+- **Coverage and activation.** The addresses live in
+  `backend/registry/venues-gated.json`, outside the watch set and its
+  fingerprint, so merged code keeps the installed cursor valid. SpaceBudz
+  outputs were never retained, so the owner arms the bounded
+  `venue-history-backfill` (see [operator capabilities](operator-capabilities.md)).
+  The broker's discovery worker then re-reads from block 6352817 (the block
+  before the first SpaceBudz transaction) to the cursor at arming, keeping only
+  these addresses' outputs, their spends, transactions and referenced datums;
+  the primary walk yields until it finishes. Each page is one fenced commit, so
+  a failure resumes from the last committed block. The final commit compares
+  the observed Buy/Sell candidates with the armed bounds: inside them it moves
+  the cursor to the extended fingerprint in the same transaction, and the market
+  engine then indexes the venue from retained history; outside them the cursor
+  keeps the base fingerprint and the walk resumes without the venue (a warning
+  logs the counts; re-arming re-reads idempotently). Activation also waits
+  while a metadata repair is pending. Changing the gated set after activation is
+  itself a fingerprint change, so every gated address must be present before
+  the owner run, and activation cannot be undone by an image rollback: a binary
+  without these gated venues refuses the extended fingerprint.
 
 Migration `026_historical_transaction_value.sql` retains nullable transaction
 mint Values, mint redeemers and validity slots for source-bound CNFT settlement.

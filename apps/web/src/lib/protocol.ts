@@ -121,6 +121,7 @@ export const VENUE_LOGO: Record<string, VenueLogo> = {
 const DISABLED_REASON: Record<string, string> = {
   tokhun: "Disabled for safety. Tokhun's on-chain contract doesn't verify ownership, price, payment or delivery, so trades can't be routed through it safely.",
   crashr: "Disabled until verified. No verified mainnet deployment matches Crashr's audited contract source.",
+  spacebudz: "Read-only. Aggro records SpaceBudz.io listings, bids and sales, but doesn't trade through its contract.",
 };
 export function disabledReason(venue: string): string {
   return DISABLED_REASON[venue] ?? "Not supported on Aggro yet.";

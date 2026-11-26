@@ -20,6 +20,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -33,15 +34,19 @@ type Venue struct {
 	Address string `json:"address"`
 }
 type Engine struct {
-	mintStart          *Block
-	historyProof       historyProof
-	prefetch           prefetchState
-	DB                 *store.DB
-	Provider           *provider.Client
-	ChainSource        provider.ChainSource
-	Evidence           evidence.Reader
-	Queue              queue.Queue
-	Venues             []Venue
+	mintStart    *Block
+	historyProof historyProof
+	prefetch     prefetchState
+	DB           *store.DB
+	Provider     *provider.Client
+	ChainSource  provider.ChainSource
+	Evidence     evidence.Reader
+	Queue        queue.Queue
+	Venues       []Venue
+	// Gated venues join Watch() only after the venue backfill activates them
+	// by moving the cursor to the extended watch fingerprint.
+	Gated              []Venue
+	gatedActive        atomic.Bool
 	ProcessID          string
 	WorkerStatus       *WorkerStatus
 	ArchiveMaintenance func(context.Context) error
@@ -73,6 +78,7 @@ type Work struct {
 	Metadata  store.Document  `json:"metadata,omitempty"`
 	GapID     string          `json:"gapId,omitempty"`
 	TxHash    string          `json:"txHash,omitempty"`
+	Backfill  *VenueBackfill  `json:"backfill,omitempty"`
 	querySpan int64
 	queryGap  string
 }
@@ -93,6 +99,9 @@ func (e *Engine) ProofAddresses() []string {
 }
 func (e *Engine) Watch() []Venue {
 	out := append([]Venue{}, e.Venues...)
+	if e.gatedActive.Load() {
+		out = append(out, e.Gated...)
+	}
 	if r := e.Provider.Config.Public.Release; r != nil {
 		for _, name := range []string{"ask", "bid", "registry"} {
 			out = append(out, Venue{"aggro", r.Scripts[name].Address})
@@ -386,7 +395,7 @@ func (e *Engine) Process(ctx context.Context, j *queue.Job) error {
 	if err := json.Unmarshal(j.Payload, &w); err != nil {
 		return errors.New("invalid queue payload")
 	}
-	if e.Queue.SourceLeaseRequired && (w.Kind == "chain-start" || w.Kind == "chain-discover" || w.Kind == "chain-metadata-repair") {
+	if e.Queue.SourceLeaseRequired && (w.Kind == "chain-start" || w.Kind == "chain-discover" || w.Kind == "chain-metadata-repair" || w.Kind == venueBackfillKind) {
 		if j.Queue != "chain-indexer-discover" || store.WorkerLeaseFromContext(ctx) == nil {
 			return store.ErrWorkerLeaseLost
 		}
@@ -398,6 +407,8 @@ func (e *Engine) Process(ctx context.Context, j *queue.Job) error {
 		return e.discover(ctx, j)
 	case "chain-metadata-repair":
 		return e.repairHistoryMetadata(ctx, j)
+	case venueBackfillKind:
+		return e.venueBackfill(ctx, j, w)
 	case "chain-datum-metadata":
 		return e.repairDatumMetadata(ctx, j, w)
 	case "policy-status":
@@ -747,6 +758,15 @@ func (e *Engine) discover(ctx context.Context, j *queue.Job) (resultErr error) {
 		e.dropNativePrefetch("repair")
 		return e.Queue.Commit(ctx, j, func(tx pgx.Tx) error { return e.enqueueMetadataRepair(ctx, tx, j.ID) })
 	}
+	// A live venue backfill owns the fixed cursor; its final commit resumes discovery.
+	if pending, err := venueBackfillPending(ctx, e.DB.Pool, j.ID); err != nil {
+		return err
+	} else if pending {
+		// A parked successor of the primary must not outlive the backfill or
+		// its activation; the backfill's own pulls never consume it.
+		e.dropNativePrefetch("venue_backfill")
+		return e.Queue.Commit(ctx, j, func(pgx.Tx) error { return nil })
+	}
 	var height, slot int64
 	var hash string
 	height = -1
@@ -895,6 +915,13 @@ func (e *Engine) discoverCommit(ctx context.Context, tx pgx.Tx, j *queue.Job, da
 		e.dropNativePrefetch("repair")
 		return e.enqueueMetadataRepair(ctx, tx, j.ID)
 	}
+	// Arming a venue backfill may also race this pull: discard it the same way.
+	if pending, err := venueBackfillPending(ctx, tx, j.ID); err != nil {
+		return err
+	} else if pending {
+		e.dropNativePrefetch("venue_backfill")
+		return nil
+	}
 	cursorSQL := `SELECT height FROM block_cursors WHERE chain='cardano' FOR UPDATE`
 	if e.historyEnabled() {
 		cursorSQL = `SELECT height FROM chain_history_cursor WHERE chain='cardano' FOR UPDATE`
@@ -1013,6 +1040,9 @@ func (e *Engine) enqueueDiscover(ctx context.Context, tx pgx.Tx, key, current st
 		return err
 	} else if pending {
 		return e.enqueueMetadataRepair(ctx, tx, current)
+	}
+	if pending, err := venueBackfillPending(ctx, tx, current); err != nil || pending {
+		return err
 	}
 	var active bool
 	if err := tx.QueryRow(ctx, discoverLiveSQL, current).Scan(&active); err != nil {

@@ -18,10 +18,12 @@ type historyMetadataMap struct {
 	ByteKeys map[string]bool
 }
 
-// Raw metadatum bytes are authoritative. JSON constructors describe the wire
-// representation, not CIP-25 keys. All forms cross the same bounded CBOR decoder
-// before normalization, including the 100 KB, 32 container and 4096 item limits.
-func historyLabelMetadata(label store.Document) (any, bool, error) {
+// historyLabelBytes returns one label's metadatum CBOR. Raw metadatum bytes are
+// authoritative. JSON constructors describe the wire representation, not CIP-25
+// keys. All forms cross the same bounded CBOR decoder before normalization,
+// including the 100 KB, 32 container and 4096 item limits. Absent bytes report
+// supported=true with nil; an unrepresentable form reports supported=false.
+func historyLabelBytes(label store.Document) ([]byte, bool, error) {
 	var encoded []byte
 	if raw, present := label["cbor"]; present {
 		text, ok := raw.(string)
@@ -55,6 +57,14 @@ func historyLabelMetadata(label store.Document) (any, bool, error) {
 		if err != nil {
 			return nil, false, nil
 		}
+	}
+	return encoded, true, nil
+}
+
+func historyLabelMetadata(label store.Document) (any, bool, error) {
+	encoded, supported, err := historyLabelBytes(label)
+	if err != nil || !supported || encoded == nil {
+		return nil, supported, err
 	}
 	var value any
 	if err := cardano.Decode(encoded, &value); err != nil {

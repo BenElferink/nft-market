@@ -5,7 +5,7 @@ import { VENUE_ADDRESSES, defaultWatchAddresses, venueFromAddress } from "./venu
 
 describe("reviewed marketplace deployments", () => {
   it("pins every version and separates dependencies from order contracts", () => {
-    expect(MARKET_PROFILES).toHaveLength(26);
+    expect(MARKET_PROFILES).toHaveLength(28);
     const ask = marketProfileById("jpg-v3-ask")!;
     expect(marketProfileByHash(ask.paymentHash, "PlutusV2", "mainnet")).toBe(ask);
     expect(marketProfileByHash(ask.paymentHash, "PlutusV1", "mainnet")).toBeNull();
@@ -13,7 +13,7 @@ describe("reviewed marketplace deployments", () => {
     for (const p of MARKET_PROFILES) {
       expect(Object.keys(p.actions).filter(action => action !== "settleAuction").sort()).toEqual(["acceptOffer", "buy", "cancelOffer", "migrate", "unlist"]);
       if (p.actions.settleAuction) expect(p.id).toBe("cnft-v3-auction");
-      expect(p.evidence.ticket).toMatch(/^NFT-\d+$/);
+      expect(p.evidence.ticket).toMatch(/^(?:NFT-|#)\d+$/);
       if (["fee", "treasury", "configuration", "mint"].includes(p.role)) expect(Object.values(p.actions)).not.toContain(true);
     }
     expect(marketProfileById("jpg-fee-collector")?.role).toBe("fee");
