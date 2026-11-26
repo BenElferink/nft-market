@@ -259,7 +259,29 @@ test("buyer reviews exact fees and fake confirmation clears the action", async (
   await drawer.getByTestId("tx-confirm").click();
   await expect(drawer).toBeHidden();
   await expect(page.getByText("Pending first acquisition", { exact: true })).toHaveCount(0);
-  await expect.poll(() => page.getByTestId("holder-benefits").evaluate(node => node.contains(document.activeElement))).toBe(true);
+  await expect(
+    page.getByTestId("toast").filter({ hasText: "QA transaction confirmed" }),
+  ).toBeVisible();
+  const events = await (await request.get(`${api}/__qa/events`)).json();
+  expect(
+    events.filter((row: { kind: string }) => row.kind === "fake-submit"),
+  ).toEqual([{ kind: "fake-submit", action: "buy" }]);
+});
+test("confirmed acquisition from /discounts closes the review and keeps focus inside the benefit panel", async ({
+  page,
+  request,
+}) => {
+  await scenario(request, { verified: true });
+  await prepare(page);
+  await open(page, "/discounts");
+  const benefit = page.getByTestId("holder-benefits");
+  await benefit.getByRole("button", { name: "Buy lowest on Aggro" }).click();
+  const drawer = page.getByTestId("tx-confirm-drawer");
+  await expect(drawer.getByTestId("tx-confirm")).toBeEnabled();
+  await drawer.getByTestId("tx-confirm").click();
+  await expect(drawer).toBeHidden();
+  await expect(page.getByText("Pending first acquisition", { exact: true })).toHaveCount(0);
+  await expect.poll(() => benefit.evaluate(node => node.contains(document.activeElement))).toBe(true);
   await expect(
     page.getByTestId("toast").filter({ hasText: "QA transaction confirmed" }),
   ).toBeVisible();
@@ -1050,28 +1072,49 @@ test("transaction recovery follows the active wallet without requesting another 
   await expect(drawer.getByRole("status")).toContainText(
     "do not sign a replacement",
   );
+  const records = () =>
+    page.evaluate(() =>
+      Object.keys(sessionStorage).filter(key => key.startsWith("aggro.pending.v1:")),
+    );
+  expect(await records()).toHaveLength(1);
   await page.evaluate(() => {
     localStorage.setItem("aggro_qa_role", "guest");
     window.dispatchEvent(new Event("aggro-qa-role"));
   });
   await expect(page.locator("html")).toHaveAttribute("data-qa-role", "guest");
+  // A wallet change resets the review scope, so the drawer closes and shows
+  // nothing of the previous wallet's recovery; its saved record stays.
+  await expect(page.getByTestId("tx-confirm-drawer")).toHaveCount(0);
   await expect(
-    drawer.getByRole("button", { name: "Check transaction status" }),
+    page.getByRole("button", { name: "Check transaction status" }),
   ).toHaveCount(0);
   await expect(
-    drawer.getByRole("button", { name: "Retry previous signed transaction" }),
+    page.getByRole("button", { name: "Retry previous signed transaction" }),
   ).toHaveCount(0);
-  await expect(drawer.getByRole("status")).toHaveCount(0);
+  expect(await records()).toHaveLength(1);
   await page.evaluate(() => {
     localStorage.setItem("aggro_qa_role", "buyer");
     window.dispatchEvent(new Event("aggro-qa-role"));
   });
+  await expect(page.locator("html")).toHaveAttribute("data-qa-role", "buyer");
+  await expect(page.getByTestId("tx-confirm-drawer")).toHaveCount(0);
+  // Reopening in the same wallet restores the saved recovery, never a fresh review.
+  await page
+    .getByTestId("listing-actions")
+    .getByRole("button", { name: "Buy", exact: true })
+    .click();
+  const reopened = page.getByTestId("tx-confirm-drawer");
   await expect(
-    drawer.getByRole("button", { name: "Check transaction status" }),
+    reopened.getByRole("status").filter({ hasText: "do not sign a replacement" }),
+  ).toBeVisible();
+  await expect(reopened.getByTestId("tx-confirm")).toHaveText("Check transaction status");
+  await expect(
+    reopened.getByRole("button", { name: "Check transaction status" }),
   ).toBeVisible();
   await expect(
-    drawer.getByRole("button", { name: "Retry previous signed transaction" }),
+    reopened.getByRole("button", { name: "Retry previous signed transaction" }),
   ).toBeVisible();
+  expect(await records()).toHaveLength(1);
   const events = await (await request.get(`${api}/__qa/events`)).json();
   expect(
     events.filter((row: { kind: string }) => row.kind === "fake-submit"),
