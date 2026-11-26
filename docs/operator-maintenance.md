@@ -49,7 +49,7 @@ stop writers. [Backup recovery](render-backups.md) and
 ## Media reference backfill (#252)
 
 `backend operator media-ref-backfill [--dry-run|--apply] [--inverse]
-[--batch-size N] [--sleep DURATION]` converts stored Pinata gateway media URLs to
+[--batch-size N] [--scan-rows N] [--sleep DURATION]` converts stored Pinata gateway media URLs to
 the `ipfs://` content reference the indexer writes since #251 (see
 [media delivery](media-delivery.md#stored-form)). It is a repair, not a forward
 upgrade: `--apply` claims a `repair` owner like the loyalty commands, and
@@ -191,8 +191,14 @@ continue. Lock timeouts, deadlocks and fence advisory-lock contention
    `eligibleRows`, `nonObjectBodyRows` and `gatewayBodyKeys`, and compare
    `gatewayRows` per field with `eligibleRows`.
 2. Apply: `... operator media-ref-backfill --apply` (tune `--batch-size`, up to
-   5000, and `--sleep`; defaults 1000 rows and 200 ms). Each table is walked by
-   primary key, one short transaction per batch with row locks only. Each
+   5000, `--scan-rows`, up to 50000, and `--sleep`; defaults 1000 rows, 5000 keys
+   and 200 ms). Each table is walked by primary key in windows of `--scan-rows`
+   keys, one short transaction per window with row locks only, converting at most
+   `--batch-size` eligible rows of that window (a full batch continues in the same
+   window). Every statement is a primary-key range read bounded by the window, so
+   its time does not depend on how far away the next eligible row is; before #289
+   the batch that reached the end of the eligible rows scanned the rest of the table
+   and hit the 120 s statement timeout on production `assets`. Each
    transaction first rechecks the exact repair owner and token. Progress goes to
    stderr; the final JSON has `changedRows`, `batches` and `after`. Watch disk while
    it runs, every few minutes:

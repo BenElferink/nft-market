@@ -39,6 +39,11 @@ const (
 	mediaMaxBatch     = 5000
 	mediaDefaultSleep = 200 * time.Millisecond
 	mediaMaxSleep     = time.Minute
+	// Each batch looks at a window of at most scan-rows primary keys, so every
+	// statement's work is bounded by the window, not by how far away the next
+	// eligible row is (#289: a sparse tail of a 3M-row table timed out).
+	mediaDefaultScan = 5000
+	mediaMaxScan     = 50000
 )
 
 // mediaLockTimeout bounds how long a batch waits for a row or the archive guard
@@ -54,24 +59,36 @@ type mediaRefOptions struct {
 	Apply     bool
 	Inverse   bool
 	BatchSize int
+	ScanRows  int
 	Sleep     time.Duration
 }
 
+func (o mediaRefOptions) scanRows() int {
+	if o.ScanRows < 1 {
+		return mediaDefaultScan
+	}
+	return o.ScanRows
+}
+
 func parseMediaRefArguments(args []string) (mediaRefOptions, error) {
-	opt := mediaRefOptions{BatchSize: mediaDefaultBatch, Sleep: mediaDefaultSleep}
+	opt := mediaRefOptions{BatchSize: mediaDefaultBatch, ScanRows: mediaDefaultScan, Sleep: mediaDefaultSleep}
 	fs := flag.NewFlagSet("media-ref-backfill", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	dry := fs.Bool("dry-run", false, "")
 	fs.BoolVar(&opt.Apply, "apply", false, "")
 	fs.BoolVar(&opt.Inverse, "inverse", false, "")
 	fs.IntVar(&opt.BatchSize, "batch-size", mediaDefaultBatch, "")
+	fs.IntVar(&opt.ScanRows, "scan-rows", mediaDefaultScan, "")
 	fs.DurationVar(&opt.Sleep, "sleep", mediaDefaultSleep, "")
-	usage := errors.New("media-ref-backfill accepts [--dry-run|--apply] [--inverse] [--batch-size N] [--sleep DURATION]")
+	usage := errors.New("media-ref-backfill accepts [--dry-run|--apply] [--inverse] [--batch-size N] [--scan-rows N] [--sleep DURATION]")
 	if err := fs.Parse(args); err != nil || fs.NArg() != 0 || *dry && opt.Apply {
 		return opt, usage
 	}
 	if opt.BatchSize < 1 || opt.BatchSize > mediaMaxBatch || opt.Sleep < 0 || opt.Sleep > mediaMaxSleep {
 		return opt, fmt.Errorf("media-ref-backfill batch size must be 1..%d and sleep 0..%s", mediaMaxBatch, mediaMaxSleep)
+	}
+	if opt.ScanRows < 1 || opt.ScanRows > mediaMaxScan {
+		return opt, fmt.Errorf("media-ref-backfill scan rows must be 1..%d", mediaMaxScan)
 	}
 	return opt, nil
 }
@@ -167,8 +184,32 @@ func (t mediaTable) updateSQL(inverse bool) string {
 	return fmt.Sprintf("UPDATE %s SET %s WHERE (chain,%s) IN (SELECT * FROM unnest($3::text[],$4::text[]))", t.name, strings.Join(set, ","), t.second)
 }
 
-func (t mediaTable) selectSQL() string {
-	return fmt.Sprintf("SELECT chain,%[2]s FROM %[1]s WHERE ($2::text IS NULL OR (chain,%[2]s)>($2,$3)) AND %[3]s ORDER BY chain,%[2]s LIMIT $4 FOR UPDATE", t.name, t.second, t.eligible())
+// windowEndSQL returns the last primary key of the next window of $1 keys after
+// the cursor (no row when fewer remain). It is an index-only key read.
+// Separate texts for the first window and later ones keep the lower bound a
+// plain range condition, so a generic plan still uses an index range scan.
+func (t mediaTable) windowEndSQL(after bool) string {
+	lower, n := "", "$1"
+	if after {
+		lower, n = fmt.Sprintf("WHERE (chain,%s)>($1,$2) ", t.second), "$3"
+	}
+	return fmt.Sprintf("SELECT chain,%[2]s FROM %[1]s %[3]sORDER BY chain,%[2]s OFFSET %[4]s::int-1 LIMIT 1", t.name, t.second, lower, n)
+}
+
+// selectSQL locks at most $2 eligible rows inside the window: after the cursor
+// and up to the window end, both bounds on the primary key. $1 is the regex.
+func (t mediaTable) selectSQL(after, bounded bool) string {
+	var cond []string
+	next := 3
+	if after {
+		cond = append(cond, fmt.Sprintf("(chain,%s)>($%d,$%d)", t.second, next, next+1))
+		next += 2
+	}
+	if bounded {
+		cond = append(cond, fmt.Sprintf("(chain,%s)<=($%d,$%d)", t.second, next, next+1))
+	}
+	cond = append(cond, t.eligible())
+	return fmt.Sprintf("SELECT chain,%[2]s FROM %[1]s WHERE %[3]s ORDER BY chain,%[2]s LIMIT $2 FOR UPDATE", t.name, t.second, strings.Join(cond, " AND "))
 }
 
 func (o mediaRefOptions) regex() string {
@@ -248,9 +289,11 @@ func retryableMediaError(err error) bool {
 	return false
 }
 
-// runBatch rewrites at most size rows after the cursor in one short
-// transaction that first rechecks the exact repair fence. It returns the rows
-// changed and the next cursor (nil when the table is exhausted).
+// runBatch rewrites, in one short transaction that first rechecks the exact
+// repair fence, at most batch-size eligible rows inside the next window of
+// scan-rows primary keys after the cursor. It returns the rows changed, the next
+// cursor (the last rewritten key when the batch filled, else the window end) and
+// whether the table is exhausted. No statement reads past the window.
 func (t mediaTable) runBatch(ctx context.Context, pool *pgxpool.Pool, fence maintenance.Fence, o mediaRefOptions, cursor []string) (int64, []string, bool, error) {
 	tx, err := pool.Begin(ctx)
 	if err != nil {
@@ -266,11 +309,27 @@ func (t mediaTable) runBatch(ctx context.Context, pool *pgxpool.Pool, fence main
 		return 0, nil, false, err
 	}
 	re := o.regex()
-	var after1, after2 *string
-	if cursor != nil {
-		after1, after2 = &cursor[0], &cursor[1]
+	after := cursor != nil
+	endArgs := []any{o.scanRows()}
+	if after {
+		endArgs = []any{cursor[0], cursor[1], o.scanRows()}
 	}
-	rows, err := tx.Query(ctx, t.selectSQL(), re, after1, after2, o.BatchSize)
+	var end []string
+	var c, k string
+	switch err := tx.QueryRow(ctx, t.windowEndSQL(after), endArgs...).Scan(&c, &k); {
+	case err == nil:
+		end = []string{c, k}
+	case !errors.Is(err, pgx.ErrNoRows):
+		return 0, nil, false, err
+	}
+	args := []any{re, o.BatchSize}
+	if after {
+		args = append(args, cursor[0], cursor[1])
+	}
+	if end != nil {
+		args = append(args, end[0], end[1])
+	}
+	rows, err := tx.Query(ctx, t.selectSQL(after, end != nil), args...)
 	if err != nil {
 		return 0, nil, false, err
 	}
@@ -287,17 +346,25 @@ func (t mediaTable) runBatch(ctx context.Context, pool *pgxpool.Pool, fence main
 	if err := rows.Err(); err != nil {
 		return 0, nil, false, err
 	}
-	if len(ids) == 0 {
-		return 0, nil, true, nil
-	}
-	tag, err := tx.Exec(ctx, t.updateSQL(o.Inverse), re, t.keys, chains, ids)
-	if err != nil {
-		return 0, nil, false, err
+	var changed int64
+	if len(ids) > 0 {
+		tag, err := tx.Exec(ctx, t.updateSQL(o.Inverse), re, t.keys, chains, ids)
+		if err != nil {
+			return 0, nil, false, err
+		}
+		changed = tag.RowsAffected()
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return 0, nil, false, err
 	}
-	return tag.RowsAffected(), []string{chains[len(ids)-1], ids[len(ids)-1]}, len(ids) < o.BatchSize, nil
+	if len(ids) == o.BatchSize {
+		// The window may hold more eligible rows: continue after the last one.
+		return changed, []string{chains[len(ids)-1], ids[len(ids)-1]}, false, nil
+	}
+	if end == nil {
+		return changed, nil, true, nil
+	}
+	return changed, end, false, nil
 }
 
 func sleepContext(ctx context.Context, d time.Duration) error {
@@ -353,7 +420,7 @@ func runMediaRefBackfill(ctx context.Context, pool *pgxpool.Pool, o mediaRefOpti
 	if o.Inverse {
 		direction = "inverse"
 	}
-	result := store.Document{"operation": "media-ref-backfill", "direction": direction, "apply": o.Apply, "batchSize": o.BatchSize, "sleepMs": o.Sleep.Milliseconds(), "tradingEnabled": false}
+	result := store.Document{"operation": "media-ref-backfill", "direction": direction, "apply": o.Apply, "batchSize": o.BatchSize, "scanRows": o.scanRows(), "sleepMs": o.Sleep.Milliseconds(), "tradingEnabled": false}
 	changed := store.Document{}
 	before, err := mediaCounts(ctx, pool, o)
 	if err != nil {
