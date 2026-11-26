@@ -239,9 +239,11 @@ func TestVenueBackfillNeverConsumesAParkedPrefetch(t *testing.T) {
 		t.Fatal(err)
 	}
 	start := provider.Point{Slot: 1300, Hash: strings.Repeat("d", 64)}
+	lease := &store.WorkerLease{Name: "chain-source:mainnet", Owner: "owner-a", Token: 3}
+	leased := store.WithWorkerLease(ctx, lease)
 	park := func() *bool {
 		canceled := false
-		pf := &nativePrefetch{cp: provider.Checkpoint{Network: "mainnet", WatchHash: base, Height: 13, Point: &start, CoveredSlot: 1300}, deadline: time.Now().Add(time.Second), done: make(chan struct{})}
+		pf := &nativePrefetch{cp: provider.Checkpoint{Network: "mainnet", WatchHash: base, Height: 13, Point: &start, CoveredSlot: 1300}, leaseName: lease.Name, leaseOwner: lease.Owner, leaseToken: lease.Token, deadline: time.Now().Add(time.Second), done: make(chan struct{})}
 		pf.cancel = func() {
 			if !canceled {
 				canceled = true
@@ -275,7 +277,7 @@ func TestVenueBackfillNeverConsumesAParkedPrefetch(t *testing.T) {
 	canceled = park()
 	pf := e.takeNativePrefetch()
 	target := &Block{Height: 13, Slot: 1300, Hash: start.Hash}
-	_, s, reason := e.consumeNativePrefetch(ctx, pf, pf.cp, nil, venueBackfillUnits, target, provider.CheckpointProof{Point: start, Height: 13}, true, &historyPullTrace{})
+	_, s, reason := e.consumeNativePrefetch(leased, pf, pf.cp, nil, venueBackfillUnits, target, provider.CheckpointProof{Point: start, Height: 13}, true, &historyPullTrace{})
 	if s != nil || reason != "discarded:other_pull" || !*canceled {
 		t.Fatal("a backfill page consumed the primary's prefetch", reason)
 	}
@@ -284,7 +286,7 @@ func TestVenueBackfillNeverConsumesAParkedPrefetch(t *testing.T) {
 	pf = e.takeNativePrefetch()
 	cp := pf.cp
 	cp.WatchHash = extended
-	if _, s, reason = e.consumeNativePrefetch(ctx, pf, cp, nil, nativeDiscoveryUnits, nil, provider.CheckpointProof{Point: start, Height: 13}, true, &historyPullTrace{}); s != nil || reason != "discarded:checkpoint" || !*canceled {
+	if _, s, reason = e.consumeNativePrefetch(leased, pf, cp, nil, nativeDiscoveryUnits, nil, provider.CheckpointProof{Point: start, Height: 13}, true, &historyPullTrace{}); s != nil || reason != "discarded:checkpoint" || !*canceled {
 		t.Fatal("a prefetch survived activation", reason)
 	}
 }
