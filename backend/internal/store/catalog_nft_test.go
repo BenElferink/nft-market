@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -173,5 +174,48 @@ func TestSearchRanksGenuineCollectionFirstAndSurvivesSlowAssetScan(t *testing.T)
 	rows, err = db.Search(ctx, "spacebudz")
 	if err != nil || len(rows) < 3 || String(rows[0], "href") != "/collections/cardano/"+real {
 		t.Fatalf("asset timeout dropped collections: %v %v", rows, err)
+	}
+}
+
+func TestSearchPageCarriesImageUnitsAndPagesWithinDeadline(t *testing.T) {
+	db, ctx := catalogDB(t), context.Background()
+	policy := strings.Repeat("a", 56)
+	logoUnit := strings.Repeat("b", 56) + "01"
+	if _, err := db.Pool.Exec(ctx, `INSERT INTO collections(chain,policy_id,title,nft_count,body) VALUES('cardano',$1,'Paged Club',9,$2::jsonb)`, policy, JSON(Document{"policyId": policy, "title": "Paged Club", "logoUnit": logoUnit})); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 5; i++ {
+		unit := policy + fmt.Sprintf("%02x", i)
+		if err := UpsertAsset(ctx, db.Pool, Document{"unit": unit, "name": fmt.Sprintf("Paged Club #%d", i), "quantity": "1", "complete": true, "image": "ipfs://x", "createdAtSlot": 1}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	start := time.Now()
+	rows, _, err := db.SearchPage(ctx, "paged club", "", 30, 0)
+	if err != nil || time.Since(start) > 750*time.Millisecond+250*time.Millisecond {
+		t.Fatalf("mixed search: %v %v", err, time.Since(start))
+	}
+	if len(rows) == 0 || String(rows[0], "kind") != "collection" || String(rows[0], "unit") != logoUnit {
+		t.Fatalf("collection hit lacks logo unit: %v", rows)
+	}
+	for _, r := range rows[1:] {
+		if String(r, "kind") != "asset" || !strings.HasPrefix(String(r, "unit"), policy) {
+			t.Fatalf("asset hit lacks unit: %v", r)
+		}
+	}
+	first, _, err := db.SearchPage(ctx, "paged club", "asset", 2, 0)
+	second, _, err2 := db.SearchPage(ctx, "paged club", "asset", 2, 2)
+	if err != nil || err2 != nil || len(first) != 2 || len(second) != 2 || String(first[1], "unit") >= String(second[0], "unit") {
+		t.Fatalf("asset paging unstable: %v %v %v %v", first, second, err, err2)
+	}
+	if only, _, err := db.SearchPage(ctx, "paged club", "collection", 5, 0); err != nil || len(only) != 1 {
+		t.Fatalf("collection filter: %v %v", only, err)
+	}
+	// An expired asset budget still answers with the collection hit.
+	old := assetSearchBudget
+	assetSearchBudget = time.Nanosecond
+	defer func() { assetSearchBudget = old }()
+	if rows, _, err := db.SearchPage(ctx, "paged club", "", 30, 0); err != nil || len(rows) < 1 {
+		t.Fatalf("asset timeout dropped collection: %v %v", rows, err)
 	}
 }

@@ -215,6 +215,7 @@ func (s *Server) middleware(next http.Handler) http.Handler {
 				return
 			}
 			w.Header().Set("Access-Control-Allow-Origin", origin)
+			w.Header().Set("Access-Control-Expose-Headers", "X-Search-Partial")
 			w.Header().Set("Vary", "Origin")
 			w.Header().Set("Access-Control-Allow-Methods", "GET, HEAD, POST, PUT, OPTIONS")
 			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Range, X-Upload-Chain, X-Upload-Policy, X-Upload-Kind, X-Upload-Hash, X-Upload-Timestamp, X-Upload-Signature, X-Upload-Key")

@@ -94,6 +94,14 @@ type operationResponse struct {
 	status     int
 	body       []byte
 	retryAfter string
+	header     http.Header
+}
+
+// headed lets an operation add response headers without changing its body
+// shape; they are kept with a cached representation.
+type headed struct {
+	value  any
+	header http.Header
 }
 
 func (s *Server) operationResponse(r *http.Request, fn operation) operationResponse {
@@ -111,6 +119,10 @@ func (s *Server) operationResponse(r *http.Request, fn operation) operationRespo
 		}
 		return operationResponse{status: status, body: append(store.JSON(store.Document{"error": message}), '\n'), retryAfter: retry}
 	}
+	var extra http.Header
+	if h, ok := result.(headed); ok {
+		result, extra = h.value, h.header
+	}
 	projected, err := projectResponse(r.Pattern, result)
 	if err != nil {
 		slog.Error("API response contract failed", "path", r.URL.Path, "error", err)
@@ -120,11 +132,14 @@ func (s *Server) operationResponse(r *http.Request, fn operation) operationRespo
 	if err != nil {
 		return operationResponse{status: 503, body: []byte("{\"error\":\"Service data is temporarily unavailable.\"}\n")}
 	}
-	return operationResponse{status: 200, body: append(body, '\n')}
+	return operationResponse{status: 200, body: append(body, '\n'), header: extra}
 }
 
 func writeOperationResponse(w http.ResponseWriter, response operationResponse) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	for name, values := range response.header {
+		w.Header()[name] = values
+	}
 	if response.retryAfter != "" {
 		w.Header().Set("Retry-After", response.retryAfter)
 	}
@@ -333,6 +348,9 @@ func writeReadRepresentation(w http.ResponseWriter, r *http.Request, value *read
 		return
 	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	for name, values := range value.response.header {
+		w.Header()[name] = values
+	}
 	w.Header().Set("Cache-Control", fmt.Sprintf("public, max-age=0, s-maxage=%d, must-revalidate", int(value.ttl/time.Second)))
 	// A local hit cannot restart a CDN object's freshness window.
 	age := int64(now.Sub(value.created) / time.Second)

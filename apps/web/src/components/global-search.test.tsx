@@ -4,7 +4,11 @@ import { GlobalSearch } from "./global-search";
 import { CatalogViewProvider } from "@/lib/catalog-view";
 import type { CollectionRecord, Listing } from "@aggro/types";
 
+const push = vi.fn();
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push }) }));
+
 afterEach(() => {
+  push.mockReset();
   cleanup();
   vi.unstubAllGlobals();
 });
@@ -70,9 +74,9 @@ describe("GlobalSearch", () => {
     const results = screen.getByTestId("global-search-results");
     expect(results).toHaveClass("rounded-[20px]");
     expect(results.className).toContain("z-[70]");
-    expect(screen.getByRole("option", { name: /alpha/i })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: /^alpha/i })).toBeInTheDocument();
     expect(screen.getByText("Asset")).toHaveClass("uppercase", "text-muted");
-    expect(screen.getByRole("option", { name: /alpha/i }).querySelector("span")).toHaveClass("truncate");
+    expect(screen.getByText("Alpha")).toHaveClass("truncate");
   });
 
   it("shows searching until a successful empty result", async () => {
@@ -110,7 +114,7 @@ describe("GlobalSearch", () => {
     vi.stubGlobal(
       "fetch",
       vi.fn((url: string) => {
-        const q = decodeURIComponent(String(url).split("q=")[1] ?? "");
+        const q = new URL(String(url)).searchParams.get("q");
         const hits =
           q === unit
             ? [
@@ -173,7 +177,7 @@ it("keeps input focus while navigating options and clears with an accessible con
   expect(field).toHaveAttribute("aria-expanded", "true");
   expect(screen.getByRole("listbox").id).toBe(field.getAttribute("aria-controls"));
   fireEvent.keyDown(field, { key: "ArrowDown" });
-  const option = screen.getByRole("option", { name: /alpha/i });
+  const option = screen.getByRole("option", { name: /^alpha/i });
   expect(option).toHaveAttribute("aria-selected", "true");
   expect(field).toHaveAttribute("aria-activedescendant", option.id);
   expect(field).toHaveFocus();
@@ -207,11 +211,66 @@ it("activates the highlighted option with Enter and notifies the enclosing drawe
   expect(field).toHaveFocus();
   fireEvent.change(field, { target: { value: "alpha" } });
   await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("1 search results available"));
-  const option = screen.getByRole("option", { name: /alpha/i });
+  const option = screen.getByRole("option", { name: /^alpha/i });
   option.addEventListener("click", (event) => event.preventDefault());
-  fireEvent.keyDown(field, { key: "ArrowUp" });
+  fireEvent.keyDown(field, { key: "ArrowDown" });
   expect(field).toHaveAttribute("aria-activedescendant", option.id);
   fireEvent.keyDown(field, { key: "Enter" });
   expect(onNavigate).toHaveBeenCalledOnce();
   expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+});
+
+describe("image rows and the full results page", () => {
+  const unit = `${policy}416c706861`;
+  const remote = (hits: unknown[]) => vi.fn().mockImplementation(async () => new Response(JSON.stringify(hits), { headers: { "content-type": "application/json" } }));
+
+  it("gives every row an image loaded by unit and asks for the dropdown page size", async () => {
+    const logoUnit = `${"b".repeat(56)}01`;
+    const fetchMock = remote([
+      { kind: "collection", title: "Remote Club", href: `/collections/cardano/${"c".repeat(56)}`, hint: "cccccccc", unit: logoUnit },
+      { kind: "asset", title: "Remote Asset", href: `/asset/cardano/${unit}`, hint: "416c7068", unit },
+    ]);
+    vi.stubGlobal("fetch", fetchMock);
+    render(<CatalogViewProvider listings={[]} collections={[]}><GlobalSearch /></CatalogViewProvider>);
+    fireEvent.change(screen.getByTestId("global-search"), { target: { value: "remote" } });
+    await waitFor(() => expect(screen.getByRole("option", { name: /remote club/i })).toBeInTheDocument());
+    const srcs = Array.from(screen.getByRole("listbox").querySelectorAll("img")).map((img) => img.getAttribute("src"));
+    expect(srcs).toEqual([expect.stringContaining(`/ipfs/asset/${logoUnit}/thumb256`), expect.stringContaining(`/ipfs/asset/${unit}/thumb256`)]);
+    expect(String(fetchMock.mock.calls[0][0])).toContain("limit=30");
+    expect(screen.getAllByTestId("search-thumb")).toHaveLength(2);
+  });
+
+  it("opens the full results page on Enter with nothing highlighted", async () => {
+    const onNavigate = vi.fn();
+    render(<CatalogViewProvider listings={listings} collections={collections}><GlobalSearch onNavigate={onNavigate} /></CatalogViewProvider>);
+    const field = screen.getByRole("combobox");
+    fireEvent.change(field, { target: { value: "alpha & co" } });
+    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("search results available"));
+    fireEvent.keyDown(field, { key: "Enter" });
+    expect(push).toHaveBeenCalledWith("/search?q=alpha%20%26%20co");
+    expect(onNavigate).toHaveBeenCalledOnce();
+  });
+
+  it("reaches the See all results row by keyboard and activates it", async () => {
+    renderSearch();
+    const field = screen.getByRole("combobox");
+    fireEvent.change(field, { target: { value: "alpha" } });
+    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("search results available"));
+    const all = screen.getByTestId("global-search-see-all");
+    expect(all).toHaveAttribute("role", "option");
+    expect(all).toHaveAttribute("href", "/search?q=alpha");
+    fireEvent.keyDown(field, { key: "ArrowUp" });
+    expect(field).toHaveAttribute("aria-activedescendant", all.id);
+    fireEvent.keyDown(field, { key: "Enter" });
+    expect(push).toHaveBeenCalledWith("/search?q=alpha");
+  });
+
+  it("offers no See all row while searching or after a failure", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockImplementation(async () => new Response("{}", { status: 503, headers: { "content-type": "application/json" } })));
+    renderSearch();
+    fireEvent.change(screen.getByRole("combobox"), { target: { value: "missing" } });
+    expect(screen.queryByTestId("global-search-see-all")).not.toBeInTheDocument();
+    await screen.findByText("Search failed.");
+    expect(screen.queryByTestId("global-search-see-all")).not.toBeInTheDocument();
+  });
 });

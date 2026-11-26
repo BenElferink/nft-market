@@ -7,7 +7,12 @@ export type SearchHit = {
   title: string;
   href: string;
   hint: string;
+  /** Catalogue unit serving the row's image: the asset itself, or a collection's logo unit. */
+  unit?: string;
 };
+
+/** Rows the dropdown loads and scrolls through; the results page pages further. */
+export const SEARCH_DROPDOWN_LIMIT = 30;
 
 function haystack(...parts: Array<string | undefined>): string {
   return parts.filter(Boolean).join(" ").toLowerCase();
@@ -67,6 +72,7 @@ export function searchCatalog(
         title: listing.name,
         href: assetPath(listing.asset.unit, listing.chain),
         hint: listing.asset.unit.slice(-8),
+        unit: listing.asset.unit,
       });
     }
     if (hits.length >= limit) return hits;
@@ -74,7 +80,7 @@ export function searchCatalog(
   return hits;
 }
 
-export function mergeSearchHits(primary: SearchHit[], secondary: SearchHit[], limit = 12): SearchHit[] {
+export function mergeSearchHits(primary: SearchHit[], secondary: SearchHit[], limit = SEARCH_DROPDOWN_LIMIT): SearchHit[] {
   const hits: SearchHit[] = [];
   const seen = new Set<string>();
   for (const hit of [...primary, ...secondary]) {

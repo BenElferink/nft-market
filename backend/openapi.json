@@ -1503,11 +1503,51 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "in": "query",
+            "name": "kind",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "collection",
+                "asset"
+              ]
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 50
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 1000
+            }
           }
         ],
         "responses": {
           "200": {
             "description": "Success",
+            "headers": {
+              "X-Search-Partial": {
+                "description": "Set to asset when the asset half of the search exceeded its time budget and its hits were dropped.",
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "assets"
+                  ]
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -7023,6 +7063,9 @@
             "type": "string"
           },
           "href": {
+            "type": "string"
+          },
+          "unit": {
             "type": "string"
           }
         },
