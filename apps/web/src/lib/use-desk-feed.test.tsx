@@ -135,6 +135,50 @@ describe("useDeskFeed", () => {
     await waitFor(() => expect(hook.result.current.getItemKey(1)).toBe("x"));
   });
 
+  describe("by the desk's keyset cursor", () => {
+    const cursorSetup = (over: Partial<Parameters<typeof useDeskFeed<Row>>[0]> = {}) => {
+      // An opaque cursor that names the page it continues after; the server's seed ends at "k47".
+      const fetchCursorPage = vi.fn(async (cursor: string | undefined, limit: number) => {
+        const from = cursor === undefined ? 0 : Number(cursor.slice(1)) + 1;
+        return { items: rows(from, limit), nextCursor: from + limit < 100 ? `k${from + limit - 1}` : null };
+      });
+      const hook = renderHook((props: { queryKey: string }) => useDeskFeed<Row>({
+        infinite: true, queryKey: props.queryKey, seedKey: "default", seed: rows(0, 48), seedHasMore: true, seedNextCursor: "k47", local: [],
+        fetchCursorPage, getKey: key, label: "Results", ...over,
+      }), { initialProps: { queryKey: "default" } });
+      return { fetchCursorPage, ...hook };
+    };
+
+    it("continues after the server seed with the seed's cursor, not an offset", async () => {
+      const { result, fetchCursorPage } = cursorSetup();
+      expect(result.current.count).toBe(48);
+      expect(result.current.store.getState().nextCursor).toBe("k47");
+      act(() => result.current.loadMore());
+      await waitFor(() => expect(result.current.count).toBe(96));
+      expect(fetchCursorPage).toHaveBeenCalledWith("k47", 48, expect.any(AbortSignal));
+      expect(result.current.store.getState().nextCursor).toBe("k95");
+    });
+
+    it("reads a changed filter's first page without a cursor", async () => {
+      const { rerender, fetchCursorPage } = cursorSetup();
+      rerender({ queryKey: "filtered" });
+      await waitFor(() => expect(fetchCursorPage).toHaveBeenCalledWith(undefined, 48, expect.any(AbortSignal)));
+    });
+
+    it("continues at the seed's length when the server page carries no cursor", () => {
+      const { result } = cursorSetup({ seedNextCursor: null });
+      expect(result.current.store.getState().nextCursor).toBe("48");
+    });
+
+    it("keeps the server's cursor when select drops rows, and ends on a null cursor", async () => {
+      const { result } = cursorSetup({ select: items => items.filter(row => row.id !== "r1") });
+      expect(result.current.count).toBe(47);
+      expect(result.current.store.getState().nextCursor).toBe("k47");
+      const ended = cursorSetup({ seed: rows(0, 3), seedHasMore: false, seedNextCursor: null });
+      await waitFor(() => expect(ended.result.current.ended).toBe("exhausted"));
+    });
+  });
+
   it("surfaces a failed first read as an error, not an empty list", async () => {
     const { result } = setup({ seedKey: "not-the-default", fetchPage: async () => { throw new Error("down"); } });
     await waitFor(() => expect(result.current.error).toMatch(/could not be loaded/i));

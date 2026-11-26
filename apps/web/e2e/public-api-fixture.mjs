@@ -443,7 +443,10 @@ const server = createServer(async (req, res) => {
         const allRows = (parts[2] === scrollCollection.policyId ? (longDesk ? longListings : scrollListings) : parts[2] === traitPolicy ? traitListings : catalog.listings.filter(row => row.collectionPolicyId === parts[2])).filter(nft);
         const rows = url.searchParams.has("view") ? browseAssets([...allRows], url.searchParams) : allRows;
         const offers = (parts[2] === scrollCollection.policyId ? (longDesk ? longOffers : scrollOffers) : catalog.offers.filter(row => row.policyId === parts[2])).filter(row => row.kind === "collection" && sameVenue(row.venue, url.searchParams.get("venue")));
-        const offset = Number(url.searchParams.get("offset") ?? 0);
+        // Assets page by an opaque keyset cursor as the Go desk does (#267); offers by offset.
+        const cursor = url.searchParams.get("cursor");
+        if (cursor !== null && (url.searchParams.has("offset") || !/^k[0-9a-z]+$/.test(cursor))) return send(res, 400, { error: "Invalid desk cursor." });
+        const offset = cursor !== null ? parseInt(cursor.slice(1), 36) : Number(url.searchParams.get("offset") ?? 0);
         const limit = Number(url.searchParams.get("limit") ?? 50);
         const facets = new Map();
         for (const row of allRows) for (const trait of row.traits ?? []) {
@@ -453,6 +456,7 @@ const server = createServer(async (req, res) => {
         }
         return send(res, 200, { collection, listings: rows.slice(offset, offset + limit), offers: offers.slice(offset, offset + limit), sales: catalog.sales.filter(row => row.collectionPolicyId === parts[2]), latestMintImage: "", hasMore: rows.length > offset + limit || offers.length > offset + limit,
           hasMoreAssets: rows.length > offset + limit, hasMoreOffers: offers.length > offset + limit,
+          ...(rows.length > offset + limit ? { nextAssetCursor: `k${(offset + limit).toString(36)}` } : {}),
           facets: [...facets].map(([trait, values]) => ({ trait, values: [...values].sort() })).sort((a, b) => a.trait.localeCompare(b.trait)) });
       }
       return send(res, 200, collection);

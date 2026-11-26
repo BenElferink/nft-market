@@ -30,6 +30,10 @@ func sanitizeUpgradeError(err error) error {
 	return errors.New("fixed owner upgrade refused")
 }
 
+// assetsDeskIndexInstall builds the desk's keyset index (#267). It is not a
+// fixed upgrade: the build needs longer than the fixed window allows.
+const assetsDeskIndexInstall = "install-assets-desk-name-index-v1"
+
 // fixedUpgrade names the fixed owner commands. Each takes no arguments and is the
 // only path that may use DATABASE_OWNER_URL_FILE.
 func fixedUpgrade(name string) bool {
@@ -103,6 +107,10 @@ func runOperator(ctx context.Context, c config.Config, args []string) (result er
 		if _, err := parseTraitFacetsArguments(args[1:]); err != nil {
 			return err
 		}
+	case assetsDeskIndexInstall:
+		if len(args) != 1 {
+			return errors.New(assetsDeskIndexInstall + " accepts no arguments")
+		}
 	case "datum-accept-unavailable":
 		if len(args) < 2 || len(args) > 3 || len(args) == 3 && args[2] != "--apply" {
 			return errors.New("datum-accept-unavailable requires MANIFEST.json [--apply]")
@@ -115,6 +123,11 @@ func runOperator(ctx context.Context, c config.Config, args []string) (result er
 		// A bulk rewrite is batched and resumable; a rerun continues where an
 		// expired bound stopped.
 		limit = 6 * time.Hour
+	}
+	if args[0] == assetsDeskIndexInstall {
+		// A concurrent build over every asset row outlasts the fixed-upgrade
+		// window; it holds no lock that blocks reads or writes meanwhile.
+		limit = 2 * time.Hour
 	}
 	if fixedUpgrade(args[0]) {
 		deadline, err := upgradeDeadline(time.Now())
@@ -155,6 +168,18 @@ func runOperator(ctx context.Context, c config.Config, args []string) (result er
 			return err
 		}
 		return write(value)
+	}
+	if args[0] == assetsDeskIndexInstall {
+		conn, err := db.Pool.Acquire(operation)
+		if err != nil {
+			return err
+		}
+		defer conn.Release()
+		applied, err := baseline.InstallAssetsDeskNameIndex(operation, conn.Conn())
+		if err != nil {
+			return err
+		}
+		return write(store.Document{"index": baseline.AssetsDeskNameIndex, "applied": applied, "baseIdentity": baseline.Identity, "tradingEnabled": false})
 	}
 	if args[0] == "maintenance-status" {
 		fence, err := maintenance.ReadFence(operation, db.Pool)

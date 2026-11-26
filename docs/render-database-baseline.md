@@ -279,6 +279,39 @@ fixed-upgrade window; follow the
 After restoring a dump taken before this upgrade, run the same install and backfill
 before starting a current API or active broker.
 
+## Assets desk name index
+
+`upgrades/assets-desk-name-index-v1.sql` adds one partial index,
+`catalogue.assets_desk_name`, on
+`(policy_id, left(lower(COALESCE(NULLIF(name,''),asset_name)),256), asset_name)`
+for Cardano quantity-one assets that are not CIP-68 reference, fungible or rich
+fungible tokens. The name is cut to 256 characters because a btree entry over
+2,704 bytes would fail the asset write. The index orders a collection's unlisted
+NFTs for the desk's keyset pages
+([catalogue API](catalogue-api.md#collection-desk-pages)). It changes no
+existing object, adds no privilege and writes **no** forward-upgrade receipt, so
+a code rollback needs nothing.
+
+A fresh install creates it inside its single transaction. On an existing
+database, `/app/entrypoint operator install-assets-desk-name-index-v1` builds it
+with `CREATE INDEX CONCURRENTLY`: reads and writes of `catalogue.assets`
+continue, and the build runs without parallel workers. This is not a fixed
+upgrade, because a concurrent build over every asset outlasts the 56-second fixed
+window. It is an ordinary owner operator command with a two-hour bound, an
+explicit exception to the 30-minute owner deadline above (see
+[operator maintenance](operator-maintenance.md#collection-desk-keyset-index-267)).
+It requires an idle maintenance fence, holds the maintenance lock while it builds,
+and never drops or repairs an index. An existing index is only verified: an exact
+valid one answers `applied:false`, and anything else, including an INVALID index
+left by a cancelled build, is refused. To recover from an INVALID index, the
+owner runs `DROP INDEX CONCURRENTLY catalogue.assets_desk_name` and reruns the
+command. A build that reaches its bound is stopped by the server
+(`statement_timeout`), so it releases the fence and locks rather than running on.
+
+`baseline.VerifyAssetsDeskNameIndex` checks the exact definition, validity and
+owner. The API runs it at startup and only logs a warning when it fails: the desk
+is correct without the index, only slow on large collections.
+
 ## UTxO RPC expiry reclaim forward upgrade
 
 `upgrades/utxorpc-expiry-reclaim-v1.sql` replaces only

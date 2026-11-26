@@ -404,3 +404,64 @@ maintaining the facets, so a current API beside it serves aging sets. When the
 broker moves forward again, repeat step 4 with a new T. Do not drop the
 tables while a current API or active broker is deployed, because neither starts
 without them.
+
+## Collection desk keyset index (#267)
+
+`backend operator install-assets-desk-name-index-v1` builds the
+[assets desk name index](render-database-baseline.md#assets-desk-name-index)
+that the desk's keyset pages read. It takes no arguments. Run it like the media
+backfill (same workload configuration, `MARKET_IS_LIVE=false`, the temporary
+owner connection string in `DATABASE_URL`, `DATABASE_OWNER_URL_FILE` unset).
+The bound is two hours: an exception to the 30-minute deadline of the fixed owner
+commands, because a concurrent build over every asset outlasts it. The same bound
+is set as the session's `statement_timeout` (less 30 seconds), so a build that
+runs out stops on the server and releases its locks, leaving an INVALID index
+(see **Failure**). The output is `index`, `applied`, `baseIdentity` and
+`tradingEnabled:false`.
+
+**Before starting.**
+
+- Record the database's free storage (autoscaling is off). The index is about
+  the size of `assets_policy_fetched`: locally 49 MB beside 54 MB for 300,000
+  assets. Read the live size with
+  `SELECT pg_size_pretty(pg_relation_size('catalogue.assets_policy_fetched'))`.
+- Run two read-only data checks and attach the counts to the ticket:
+  `SELECT count(*) FROM catalogue.assets WHERE chain='cardano' AND name IS DISTINCT FROM body->>'name'`
+  and `SELECT count(*) FROM catalogue.listings WHERE NOT (body ? 'marketOrder') AND collection_policy_id<>left(unit,56)`.
+  Both are expected to be 0. A non-zero first count shifts only the visible
+  order of the affected NFTs. A non-zero second count shows those NFTs as
+  unlisted in their collection, never twice and never missing.
+
+- Pick the window. Not between 03:00 and 03:45 UTC: the nightly backup holds a
+  repeatable-read snapshot for at least 16 minutes, and the build's wait phases
+  block on it. Not while a broker release is in progress, nor overlapping one.
+- Record the history pull's `discover` commit time per KB (`commit_ms` over the
+  batch size) for the 6 hours before the build. Every new asset row now writes
+  one more index entry on a 1-vCPU database whose history commit paces the chain
+  walk.
+
+**Release order.** The API image works with or without the index, so the order is
+free. The usual order is:
+
+1. Deploy the API. Without the index it pages the same rows with whole-collection
+   sorts, as before, and logs that the index is missing.
+2. Off-peak, run the command once and expect `applied:true`. Run it again and
+   expect `applied:false`. The build holds no lock that blocks the API or the
+   broker, but it adds load to a CPU-bound database for its duration.
+3. Deploy the storefront, which reads `nextAssetCursor`. It also works against an
+   API without cursors, by offset.
+4. Record the same `discover` commit time per KB for the 6 hours after the build,
+   and put both on #267 with the live desk timings.
+
+**Failure.** A cancelled or failed build (shell disconnect, bound, a lock or
+deadlock in its final phase) can leave `catalogue.assets_desk_name` INVALID.
+The command then refuses to continue, and the API keeps warning. Inspect it with
+`SELECT indisvalid FROM pg_index WHERE indexrelid='catalogue.assets_desk_name'::regclass`.
+The command never drops an index. The owner drops it with
+`DROP INDEX CONCURRENTLY catalogue.assets_desk_name`, then reruns the command,
+in a window chosen as above. Nothing else depends on the index.
+
+**Rollback.** Roll the API or the storefront back to the previous image. Neither
+needs a schema change. The previous images ignore the index, and an index left
+in place only costs storage and write overhead. Drop it as above only to reclaim
+that.

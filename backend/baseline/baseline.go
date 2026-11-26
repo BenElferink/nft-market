@@ -170,7 +170,8 @@ func applyTx(ctx context.Context, tx pgx.Tx) (bool, error) {
 
 // Install is the fresh-install and bootstrap entry point. On an empty database
 // it runs the base, the provider-recovery upgrade, the console retirement, the
-// trait facet tables and the UTxO RPC expiry reclaim in ONE transaction, so no
+// trait facet tables, the UTxO RPC expiry reclaim and the assets desk name index
+// in ONE transaction, so no
 // console role is ever committed. On an existing database it verifies the base
 // and applies the recovery upgrade only; the others are always explicit operator
 // commands there.
@@ -198,6 +199,9 @@ func Install(ctx context.Context, conn *pgx.Conn) (bool, error) {
 			return false, err
 		}
 		if _, err = applyUTxORPCReclaimTx(ctx, tx); err != nil {
+			return false, err
+		}
+		if err = applyAssetsDeskNameIndexTx(ctx, tx); err != nil {
 			return false, err
 		}
 	}
