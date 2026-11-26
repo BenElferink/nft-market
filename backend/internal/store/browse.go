@@ -33,7 +33,7 @@ func (db *DB) BrowseCollections(ctx context.Context, after string, o BrowseOptio
 	 WHERE chain='cardano' AND COALESCE(nft_count,0)>0 AND policy_id>$1
 	 AND ($2='' OR strpos(lower(title),$2)>0 OR strpos(lower(description),$2)>0 OR strpos(policy_id,$2)>0)
 	 AND ($3='all' OR ($3='locked' AND `+CollectionPolicyLockedSQL("body", "policy_locked")+` IS TRUE) OR ($3='open' AND `+CollectionPolicyLockedSQL("body", "policy_locked")+` IS FALSE))
-	 ORDER BY `+order+` `+dir+`,lower(title),policy_id LIMIT $4 OFFSET $5`, after, o.Query, o.Policy, o.Limit, o.Offset)
+	 ORDER BY `+order+` `+dir+`,COALESCE(nft_count,0) DESC,lower(title),policy_id LIMIT $4 OFFSET $5`, after, o.Query, o.Policy, o.Limit, o.Offset)
 }
 
 func (db *DB) BrowseDesk(ctx context.Context, policy string, o BrowseOptions) (Document, error) {
