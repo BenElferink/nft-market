@@ -355,11 +355,16 @@ finds no imaged mint removes a stale unit.
 
 Collections last derived before the newest-NFT rule (#282) can still store a token's image
 with no unit. `BackfillCollectionArt`, run by the same periodic `market-start` job after the
-media-unit pass, re-derives at most 50 per pass: collections with art derived from assets (no
-`mediaOwnerSet`, no `/media/` logo or banner), an imaged `latestMintImage`, no `latestMintUnit`
-and no `mediaArtRule` marker. A row rule 1 derived from an NFT already carries
-`latestMintUnit` and is the same row under rule 2, so it is not selected. Each collection has
-its own short transaction (`FOR UPDATE SKIP LOCKED`, then `RefreshLockedCollectionMedia`
+media-unit pass, re-derives at most 100 per pass: collections with art derived from assets (no
+`mediaOwnerSet`, no `/media/` logo or banner), an imaged `latestMintImage`, no `latestMintUnit`,
+not both `logoUnit` and `bannerUnit`, and no `mediaArtRule` marker. A row with both units is
+served by unit, and one rule 1 derived from an NFT is the same row under rule 2, so neither is
+selected; most collections predate the `latestMintUnit` key and would otherwise queue ahead of
+the few hundred that need re-deriving. (A rule 1 row whose token art shares its image with an
+older NFT already has that NFT's units and keeps them; the collection page shows the newest
+NFT through `latestMintUnit`.) A policy whose refresh fails is skipped and retried on the next
+pass; the others in the batch still settle. Each collection
+has its own short transaction (`FOR UPDATE SKIP LOCKED`, then `RefreshLockedCollectionMedia`
 with completeness flags untouched), so a writer holding the row is skipped until the next pass.
 The pass marks each row with body `mediaArtRule` (not in the API schema), so a policy with no
 imaged NFT is visited once and the backlog drains. No operator command or owner-DSN run is
@@ -372,7 +377,8 @@ FROM catalogue.collections
 WHERE chain='cardano' AND jsonb_typeof(body)='object'
   AND NOT COALESCE(media_owner_set,false)
   AND COALESCE(logo,'') NOT LIKE '%/media/%' AND COALESCE(banner,'') NOT LIKE '%/media/%'
-  AND NOT (body ? 'latestMintUnit') AND COALESCE(body->>'latestMintImage',' ')<>''
+  AND NOT (body ? 'latestMintUnit' OR (body ? 'logoUnit' AND body ? 'bannerUnit'))
+  AND COALESCE(body->>'latestMintImage',' ')<>''
   AND body->>'mediaArtRule' IS DISTINCT FROM '2';
 ```
 
