@@ -62,6 +62,10 @@ type VenueBackfill struct {
 // at either SpaceBudz.io script (a596578f… in block 6352818, 10 Oct 2021).
 var SpaceBudzBackfillStart = BackfillPoint{Height: 6352817, Slot: 42297234, Hash: "0ae022816ff764b53e470bdb15f6f23aea7a133448042acdaa3178f99731b0d2"}
 
+// Like historyDatumInsertSQL, but only for preimages a retained gated output
+// references: other venues' datum repair stays with the primary walk.
+const venueBackfillDatumSQL = `INSERT INTO chain_history_datums(hash,cbor) SELECT $1,$2 WHERE EXISTS(SELECT FROM chain_history_outputs WHERE body->>'datum_hash'=$1 AND address=ANY($3::text[])) ON CONFLICT(hash) DO UPDATE SET cbor=EXCLUDED.cbor WHERE chain_history_datums.cbor IS NULL RETURNING hash`
+
 const venueBackfillLiveSQL = `SELECT EXISTS(SELECT FROM ` + liveDiscoverJobsSQL + ` WHERE payload->>'kind'='` + venueBackfillKind + `' AND id::text<>$1)`
 
 // venueBackfillPending reports a live backfill other than `current`. Callers
@@ -317,7 +321,8 @@ func (b VenueBackfill) withinBounds() bool {
 
 // reduceVenueBackfillBlock applies one block to gated-address history only,
 // mirroring reduceHistoryBlock's retention, ordering and spend evidence.
-// Re-applying a committed block (a resumed page) is a no-op.
+// Re-applying a committed block writes no rows; pages never re-apply, so the
+// observed counters stay exact.
 func (e *Engine) reduceVenueBackfillBlock(ctx context.Context, tx pgx.Tx, plan decodedHistoryBlock, addresses []string, state *VenueBackfill) error {
 	gated := map[string]bool{}
 	for _, a := range addresses {
@@ -401,7 +406,7 @@ func (e *Engine) reduceVenueBackfillBlock(ctx context.Context, tx pgx.Tx, plan d
 				return err
 			}
 			var inserted string
-			err = tx.QueryRow(ctx, historyDatumInsertSQL, hash, datum).Scan(&inserted)
+			err = tx.QueryRow(ctx, venueBackfillDatumSQL, hash, datum, addresses).Scan(&inserted)
 			if errors.Is(err, pgx.ErrNoRows) {
 				continue
 			}
