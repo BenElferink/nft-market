@@ -18,6 +18,9 @@ function useKindPages(query: string, kind: Kind) {
   const [hits, setHits] = useState<SearchHit[]>([]);
   const [done, setDone] = useState(false);
   const [state, setState] = useState<"idle" | "loading" | "failed">("loading");
+  // The API drops the asset half of a search that outlives its budget and says so
+  // in a header; an empty list is then "too slow", not "no matches".
+  const [slow, setSlow] = useState(false);
   const offset = useRef(0);
   const abort = useRef<AbortController | null>(null);
 
@@ -25,7 +28,12 @@ function useKindPages(query: string, kind: Kind) {
     abort.current?.abort();
     const ac = new AbortController();
     abort.current = ac;
-    publicAPI.search({ query: { q: query, kind, limit: PAGE, offset: offset.current }, signal: ac.signal })
+    let partial = false;
+    publicAPI.search({
+      query: { q: query, kind, limit: PAGE, offset: offset.current },
+      signal: ac.signal,
+      onResponse: (response) => { partial = response.headers.get("x-search-partial") === "assets"; },
+    })
       .then((body: SearchHit[]) => {
         if (ac.signal.aborted) return;
         if (!Array.isArray(body)) throw new Error("search");
@@ -34,7 +42,8 @@ function useKindPages(query: string, kind: Kind) {
           const seen = new Set(rows.map((row) => row.href));
           return [...rows, ...body.filter((row) => !seen.has(row.href))];
         });
-        setDone(body.length < PAGE);
+        setDone(body.length < PAGE || partial);
+        setSlow(partial);
         setState("idle");
       })
       .catch((error: unknown) => {
@@ -48,11 +57,11 @@ function useKindPages(query: string, kind: Kind) {
     return () => abort.current?.abort();
   }, [query, load]);
 
-  return { hits, done, state, more: () => { setState("loading"); load(); } };
+  return { hits, done, state, slow, more: () => { setState("loading"); load(); } };
 }
 
 function Section({ title, kind, query }: { title: string; kind: Kind; query: string }) {
-  const { hits, done, state, more } = useKindPages(query, kind);
+  const { hits, done, state, slow, more } = useKindPages(query, kind);
   const label = kind === "collection" ? "Collection" : "Asset";
   return (
     <section aria-labelledby={`search-${kind}`} data-testid={`search-section-${kind}`} className="space-y-3">
@@ -76,7 +85,8 @@ function Section({ title, kind, query }: { title: string; kind: Kind; query: str
       {state === "failed" ? (
         <div className="flex items-center gap-3 text-sm"><p className="text-danger">Search failed.</p><Button className="inline-flex items-center gap-1.5 px-3 py-2" onClick={more}><RotateCw className="h-4 w-4" aria-hidden="true" />Retry</Button></div>
       ) : null}
-      {state === "idle" && !hits.length ? <p className="text-sm text-muted">No {kind === "collection" ? "collections" : "assets"} match.</p> : null}
+      {state === "idle" && slow ? <p role="status" data-testid="search-slow" className="text-sm text-muted">Asset search took too long; try a more specific name.</p> : null}
+      {state === "idle" && !hits.length && !slow ? <p className="text-sm text-muted">No {kind === "collection" ? "collections" : "assets"} match.</p> : null}
       {state === "idle" && hits.length && !done ? <Button data-testid={`search-more-${kind}`} onClick={more}>Show more {kind === "collection" ? "collections" : "assets"}</Button> : null}
     </section>
   );

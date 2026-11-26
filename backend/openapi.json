@@ -1537,6 +1537,17 @@
         "responses": {
           "200": {
             "description": "Success",
+            "headers": {
+              "X-Search-Partial": {
+                "description": "Set to asset when the asset half of the search exceeded its time budget and its hits were dropped.",
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "assets"
+                  ]
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {

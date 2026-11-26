@@ -191,7 +191,7 @@ func TestSearchPageCarriesImageUnitsAndPagesWithinDeadline(t *testing.T) {
 		}
 	}
 	start := time.Now()
-	rows, err := db.SearchPage(ctx, "paged club", "", 30, 0)
+	rows, _, err := db.SearchPage(ctx, "paged club", "", 30, 0)
 	if err != nil || time.Since(start) > 750*time.Millisecond+250*time.Millisecond {
 		t.Fatalf("mixed search: %v %v", err, time.Since(start))
 	}
@@ -203,19 +203,19 @@ func TestSearchPageCarriesImageUnitsAndPagesWithinDeadline(t *testing.T) {
 			t.Fatalf("asset hit lacks unit: %v", r)
 		}
 	}
-	first, err := db.SearchPage(ctx, "paged club", "asset", 2, 0)
-	second, err2 := db.SearchPage(ctx, "paged club", "asset", 2, 2)
+	first, _, err := db.SearchPage(ctx, "paged club", "asset", 2, 0)
+	second, _, err2 := db.SearchPage(ctx, "paged club", "asset", 2, 2)
 	if err != nil || err2 != nil || len(first) != 2 || len(second) != 2 || String(first[1], "unit") >= String(second[0], "unit") {
 		t.Fatalf("asset paging unstable: %v %v %v %v", first, second, err, err2)
 	}
-	if only, err := db.SearchPage(ctx, "paged club", "collection", 5, 0); err != nil || len(only) != 1 {
+	if only, _, err := db.SearchPage(ctx, "paged club", "collection", 5, 0); err != nil || len(only) != 1 {
 		t.Fatalf("collection filter: %v %v", only, err)
 	}
 	// An expired asset budget still answers with the collection hit.
 	old := assetSearchBudget
 	assetSearchBudget = time.Nanosecond
 	defer func() { assetSearchBudget = old }()
-	if rows, err := db.SearchPage(ctx, "paged club", "", 30, 0); err != nil || len(rows) < 1 {
+	if rows, _, err := db.SearchPage(ctx, "paged club", "", 30, 0); err != nil || len(rows) < 1 {
 		t.Fatalf("asset timeout dropped collection: %v %v", rows, err)
 	}
 }

@@ -7,6 +7,8 @@ export type RequestOptions = {
    * persistent stale-on-error cache is deliberately not enabled by this client. */
   next?: { revalidate?: number; tags?: string[] };
   deadlineMs?: number;
+  /** Sees the response (status and headers) before its body is read; it cannot alter it. */
+  onResponse?: (response: Response) => void;
 };
 export type TransportInput = RequestOptions & {
   path?: object;
@@ -56,6 +58,7 @@ export function createTransport(base: string, options: RequestOptions & { fetche
       const response = await (options.fetcher ?? fetch)(url, {
         method, headers, body, signal, cache, ...(anonymous ? { credentials: "omit" } : {}),
       } as RequestInit);
+      input.onResponse?.(response);
       const reader = response.body?.getReader();
       if (!reader) throw new APIError(response.status, "Public API returned an empty response.");
       const chunks: Uint8Array[] = []; let size = 0;

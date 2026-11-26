@@ -47,4 +47,14 @@ describe("SearchResultsDesk", () => {
     await screen.findByText("Search failed.");
     expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
   });
+
+  it("says the asset search was too slow instead of showing an empty section", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => String(url).includes("kind=asset")
+      ? new Response("[]", { headers: { "content-type": "application/json", "x-search-partial": "assets" } })
+      : json([])));
+    render(<SearchResultsDesk />);
+    expect(await screen.findByTestId("search-slow")).toHaveTextContent("Asset search took too long; try a more specific name.");
+    expect(screen.queryByText("No assets match.")).not.toBeInTheDocument();
+    expect(screen.getByText("No collections match.")).toBeInTheDocument();
+  });
 });

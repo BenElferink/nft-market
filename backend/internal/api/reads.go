@@ -224,7 +224,13 @@ func (s *Server) search(r *http.Request) (any, error) {
 		return nil, invalid("Search kind must be collection or asset.")
 	}
 	limit, offset := boundedInt(q.Get("limit"), 12, 1, 50), boundedInt(q.Get("offset"), 0, 0, 1000)
-	return s.DB.SearchPage(r.Context(), q.Get("q"), kind, limit, offset)
+	rows, partial, err := s.DB.SearchPage(r.Context(), q.Get("q"), kind, limit, offset)
+	if err != nil || !partial {
+		return rows, err
+	}
+	// The body stays the plain hit array. Clients that know the header can tell a
+	// timed-out asset search from one with no matches.
+	return headed{value: rows, header: http.Header{"X-Search-Partial": {"assets"}}}, nil
 }
 func (s *Server) owner(r *http.Request) (any, error) {
 	u, err := assetUnit(r)
