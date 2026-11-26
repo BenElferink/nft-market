@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { actionLabel, formatLovelaceAda, formatObservedAge, formatShare, formatSlot, formatSlotDistance } from "./protocol";
+import { actionLabel, formatLovelaceAda, formatObservedAge, formatShare, formatSlot, formatSlotDistance, mainnetSlotDate } from "./protocol";
 
 describe("protocol formatting", () => {
   it("groups slots exactly beyond the float-safe range and keeps null unknown", () => {
@@ -33,5 +33,19 @@ describe("protocol formatting", () => {
     expect(actionLabel("some_new-action")).toBe("Some new action");
     expect(formatShare(null)).toBe("—");
     expect(formatShare(755)).toBe("75.5%");
+  });
+});
+
+describe("mainnetSlotDate", () => {
+  it("dates Shelley and Byron slots in UTC", () => {
+    expect(mainnetSlotDate("51707081")).toBe("27 Jan 2022");
+    expect(mainnetSlotDate("4492800")).toBe("29 Jul 2020");
+    expect(mainnetSlotDate("1000000")).toBe("13 May 2018");
+  });
+  it("keeps missing and malformed slots unknown", () => {
+    expect(mainnetSlotDate(null)).toBeNull();
+    expect(mainnetSlotDate(undefined)).toBeNull();
+    expect(mainnetSlotDate("-1")).toBeNull();
+    expect(mainnetSlotDate("1e9")).toBeNull();
   });
 });

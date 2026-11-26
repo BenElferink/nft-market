@@ -242,3 +242,17 @@ export function formatShare(permille: number | null, hasVolume = false): string 
   if (permille === 0 && hasVolume) return "<0.1%";
   return `${Math.floor(permille / 10)}.${permille % 10}%`;
 }
+
+// Cardano mainnet slot to wall-clock: Byron slots last 20 s until the Shelley hard fork (slot 4,492,800 at
+// 2020-07-29T21:44:51Z); later slots last 1 s. Other networks have different origins, so this is mainnet only.
+const SHELLEY_SLOT = 4_492_800n;
+const BYRON_START_S = 1_506_203_091n;
+const SHELLEY_START_S = 1_596_059_091n;
+
+/** UTC calendar date ("27 Jan 2022") of a mainnet slot; null for a missing or malformed slot. */
+export function mainnetSlotDate(slot: string | null | undefined): string | null {
+  if (slot == null || !/^\d+$/.test(slot)) return null;
+  const value = BigInt(slot);
+  const seconds = value < SHELLEY_SLOT ? BYRON_START_S + value * 20n : SHELLEY_START_S + value - SHELLEY_SLOT;
+  return new Date(Number(seconds) * 1000).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+}
