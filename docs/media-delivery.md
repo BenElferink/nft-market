@@ -39,6 +39,24 @@ swap as a last-line guard, so no assets writer can put the gateway form back aft
 `ipfs://ipfs/`, raw-CID and legacy gateway-form history and assert the stored
 `image`/`body` hold no gateway URL.
 
+Listings snapshot the asset's `name`, `image` and `files` when they are decoded, and
+activity and sales copy media from that stored listing or event source, not from
+`assets`. A listing snapshotted before the backfill therefore used to keep writing
+the gateway form into activity and sales after its asset was converted. Every
+writer of a table that holds stored media now applies `store.SwapGatewayMedia`
+(the same literal prefix swap, on `image` and `files[].src` only) to the document
+it serializes, so the insert and the `ON CONFLICT` update are both covered:
+`UpsertAssetInserted`, the metadata repair `UPDATE assets`, `UpsertListing`,
+`UpsertOffer`, `UpsertSale` and `indexer.PersistEvent`. A store test fails when
+a new `INSERT` into `assets`, `listings`, `offers`, `sales` or `activity` (or an
+`UPDATE assets`) is added without the guard.
+
+The guard and the #252 backfill only cover the literal
+`https://gateway.pinata.cloud/ipfs/` prefix. `eligibleRows` 0 does not mean there
+are no gateway URLs at all: other public gateways and the dedicated
+`*.mypinata.cloud` host that `MediaURL` maps on ingest are not counted, and other
+body keys (`traits`, `description`) are left as stored.
+
 Both forms must work everywhere, so stored values are compared by a decoded key,
 not by string or by re-normalizing with `MediaURL`: the CID, the percent-decoded path
 (tolerant: an invalid escape keeps its raw text) and the raw query, compared as bytes

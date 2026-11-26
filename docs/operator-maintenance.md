@@ -118,9 +118,11 @@ so its fresh writes cannot undo the conversion. History reprojection and
 window syncs also write `ipfs://` since #289 (they used to copy the gateway form
 retained in `chain_history_assets.metadata` back over converted rows), so a
 nonzero `eligibleRows` after policy windows have run now means a stale copy, not
-reprojection. Any process holding a stale copy
-read before its row was converted (for example a market event copying an asset's
-`image`) can still write the gateway form back. A CMS save keeps the stored bytes
+reprojection. Since the second #289 fix, the listing, offer, sale and activity
+writers also convert the gateway form before writing, so a listing snapshot or
+event taken before the run cannot write it back either. Both the broker and API
+images that carry that fix must be live before `--apply`; an older writer can
+re-dirty rows the apply just converted. A CMS save keeps the stored bytes
 when the echoed value is the same media (#251), so a form opened before the run
 does not. The mandatory second pass below catches the rest, and `--apply` may be
 rerun as often as needed.
