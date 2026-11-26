@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -18,13 +19,20 @@ import (
 	"time"
 
 	"github.com/benelferink/nft-market/backend/internal/backup"
+	"github.com/benelferink/nft-market/backend/internal/catalogueguard"
 	"github.com/benelferink/nft-market/backend/internal/config"
 	"github.com/benelferink/nft-market/backend/internal/objectstore"
 	"github.com/benelferink/nft-market/backend/internal/store"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 func main() {
 	if err := run(); err != nil {
+		var alert *catalogueAlert
+		if errors.As(err, &alert) {
+			fmt.Fprintln(os.Stderr, "backup complete; catalogue alert:", err)
+			os.Exit(catalogueguard.ExitCode)
+		}
 		fmt.Fprintln(os.Stderr, "backup command failed:", err)
 		os.Exit(1)
 	}
@@ -116,7 +124,35 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	return json.NewEncoder(os.Stdout).Encode(result)
+	if err = json.NewEncoder(os.Stdout).Encode(result); err != nil {
+		return err
+	}
+	if qualificationID != "" {
+		return nil
+	}
+	return checkCatalogue(db.Pool, objects, bucket, prefix, result)
+}
+
+// catalogueAlert is a catalogue shrink found after the backup was written.
+type catalogueAlert struct{ reasons []string }
+
+func (a *catalogueAlert) Error() string { return strings.Join(a.reasons, "; ") }
+
+// checkCatalogue runs after the backup receipt is committed and the result is
+// printed, with its own bounded context, so it can never stop a backup.
+func checkCatalogue(pool *pgxpool.Pool, objects catalogueguard.Objects, bucket, prefix string, result backup.Result) error {
+	ctx, cancel := context.WithTimeout(context.Background(), catalogueguard.GuardTimeout)
+	defer cancel()
+	key := result.Manifest.Key
+	in := catalogueguard.Input{RunID: result.ID, Day: path.Base(path.Dir(path.Dir(key))), Bucket: bucket, Prefix: prefix, ManifestKey: key, Now: time.Now()}
+	counts := catalogueguard.Run(ctx, objects, in, catalogueguard.Recent(pool, in),
+		func(ctx context.Context) (catalogueguard.Counts, error) { return catalogueguard.Measure(ctx, pool) })
+	line, _ := json.Marshal(counts)
+	fmt.Fprintln(os.Stderr, "catalogue counts:", string(line))
+	if len(counts.Alerts) > 0 {
+		return &catalogueAlert{reasons: counts.Alerts}
+	}
+	return nil
 }
 
 // admissionFailure names the failed admission step and nothing else: the driver

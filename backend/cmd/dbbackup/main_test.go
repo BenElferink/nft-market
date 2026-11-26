@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/benelferink/nft-market/backend/internal/catalogueguard"
 	"github.com/benelferink/nft-market/backend/internal/store"
 )
 
@@ -80,5 +81,18 @@ func TestAdmissionFailureNamesOnlyTheStep(t *testing.T) {
 				t.Fatalf("got %q, want %q", got, tc.want)
 			}
 		})
+	}
+}
+
+// A catalogue alert is its own failure class: the backup was already written
+// and printed, and the exit code says so.
+func TestCatalogueAlertIsDistinctFromBackupFailure(t *testing.T) {
+	var err error = &catalogueAlert{reasons: []string{"collections_dropped: 5 -> 4"}}
+	var alert *catalogueAlert
+	if !errors.As(fmt.Errorf("wrapped: %w", err), &alert) || catalogueguard.ExitCode == 1 || alert.Error() != "collections_dropped: 5 -> 4" {
+		t.Fatal("alert must be distinguishable from exit 1")
+	}
+	if errors.As(errors.New("backup manifest upload failed"), &alert) {
+		t.Fatal("a backup failure is not a catalogue alert")
 	}
 }
