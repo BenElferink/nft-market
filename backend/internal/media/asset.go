@@ -22,6 +22,7 @@ const assetCSP = "sandbox; default-src 'none'; img-src data:; style-src 'unsafe-
 
 // assetError writes an uncacheable plain-text status under the asset CSP.
 func assetError(w http.ResponseWriter, r *http.Request, status int) {
+	w.Header().Set("X-Robots-Tag", "noindex")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("CDN-Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")

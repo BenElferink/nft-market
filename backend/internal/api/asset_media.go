@@ -45,6 +45,9 @@ func (s *Server) assetImage(proxy *media.AssetProxy) http.HandlerFunc {
 			mediaStatus(w, r, 404)
 			return
 		}
+		if crawlerBlocked(w, r) {
+			return
+		}
 		if s.NFTCDN == nil {
 			mediaStatus(w, r, 503)
 			return
@@ -120,6 +123,7 @@ func (s *Server) cachedAssetLookup(cache *assetGateCache, key, unit string, pick
 
 // mediaStatus writes a bodiless-cache plain-text status for media routes.
 func mediaStatus(w http.ResponseWriter, r *http.Request, status int) {
+	w.Header().Set("X-Robots-Tag", "noindex")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("CDN-Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")

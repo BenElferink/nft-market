@@ -57,6 +57,9 @@ func (s *Server) assetFile(proxy *media.AssetProxy) http.HandlerFunc {
 			mediaStatus(w, r, 404)
 			return
 		}
+		if crawlerBlocked(w, r) {
+			return
+		}
 		if s.NFTCDN == nil {
 			mediaStatus(w, r, 503)
 			return
@@ -75,6 +78,7 @@ func (s *Server) assetFile(proxy *media.AssetProxy) http.HandlerFunc {
 			mediaStatus(w, r, 404)
 			return
 		}
+		w.Header().Set("X-Robots-Tag", "noindex") // NFT HTML documents are not search results
 		proxy.ServeFile(w, r, upstream)
 	}
 }

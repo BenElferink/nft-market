@@ -84,6 +84,7 @@ func (s *Server) Handler() http.Handler {
 	if assets == nil {
 		assets = &media.AssetProxy{}
 	}
+	mux.HandleFunc("GET /robots.txt", s.robots)
 	mux.HandleFunc("GET /ipfs/{content...}", s.ipfsDelivery(ipfs))
 	mux.HandleFunc("GET /ipfs/asset/{unit}/{variant}", s.assetImage(assets))
 	mux.HandleFunc("GET /ipfs/asset/{unit}/files/{k}", s.assetFile(assets))

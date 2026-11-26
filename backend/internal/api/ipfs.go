@@ -22,6 +22,7 @@ func (s *Server) ipfsDelivery(proxy *media.IPFSProxy) http.HandlerFunc {
 func (s *Server) admitMedia(w http.ResponseWriter, r *http.Request) bool {
 	allowed, err := s.allow(r, 600)
 	if err != nil {
+		w.Header().Set("X-Robots-Tag", "noindex")
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		w.WriteHeader(503)
@@ -31,6 +32,7 @@ func (s *Server) admitMedia(w http.ResponseWriter, r *http.Request) bool {
 		return false
 	}
 	if !allowed {
+		w.Header().Set("X-Robots-Tag", "noindex")
 		w.Header().Set("Retry-After", "60")
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
