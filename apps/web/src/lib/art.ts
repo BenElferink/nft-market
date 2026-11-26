@@ -1,5 +1,4 @@
-import { browserGatewayUrl } from "@/lib/ipfs-gateway";
-import { aggroStockPath, parseIpfsReference, type StockArtKind } from "@aggro/types";
+import { aggroStockPath, canonicalMediaRef, parseIpfsReference, rewriteMediaUrl, type StockArtKind } from "@aggro/types";
 
 export type ArtKind = StockArtKind;
 
@@ -21,6 +20,20 @@ function kindFromArtUrl(image: string, fallback: ArtKind): ArtKind {
   return fallback;
 }
 
+/**
+ * True for any stored IPFS form: an ipfs:// reference, a bare CID or a gateway
+ * URL. Browsers never fetch these directly; media loads by catalogue unit.
+ */
+export function isIpfsMedia(image: string): boolean {
+  const raw = image.trim();
+  return Boolean(raw) && (canonicalMediaRef(raw).startsWith("ipfs://") || parseIpfsReference(raw) !== null);
+}
+
+/**
+ * Browser source for a media reference. IPFS media has no unit-less source and
+ * yields stock art (callers with a catalogue unit use apiMediaUrl or apiFileUrl);
+ * https, data: and root-relative URLs pass through and ar:// maps to Arweave.
+ */
 export function mediaSrc(
   image: string | undefined,
   seed: string,
@@ -28,15 +41,8 @@ export function mediaSrc(
 ): string {
   if (image && isGeneratedArt(image))
     return aggroStockPath(kindFromArtUrl(image, kind));
-  if (
-    image &&
-    (image.startsWith("http") ||
-      image.startsWith("ipfs:") ||
-      image.startsWith("data:") ||
-      image.startsWith("/") ||
-      parseIpfsReference(image))
-  ) {
-    return browserGatewayUrl(image) || artPath(seed, kind);
-  }
+  if (!image || isIpfsMedia(image)) return artPath(seed, kind);
+  const next = rewriteMediaUrl(image);
+  if (/^https?:\/\//i.test(next) || next.startsWith("data:") || next.startsWith("/")) return next;
   return artPath(seed, kind);
 }

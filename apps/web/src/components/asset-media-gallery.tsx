@@ -11,11 +11,20 @@ export function AssetMediaGallery({ listing }: { listing: Listing }) {
   const active = files[Math.min(index, Math.max(files.length - 1, 0))];
   // The asset image variants serve the catalogue image only, never alternate files.
   const unitFor = (src?: string) => (sameMediaRef(src, listing.image) ? listing.asset.unit : undefined);
-  // Audio and video load through the API files route, addressed by the file's
-  // position in the catalogue's own files list (not the display order, which
-  // prepends the image). The image field can be synthesized into files[0] without
-  // being on-chain file metadata the route can address, so it stays on the legacy path.
-  const fileIndex = active && !sameMediaRef(active.src, listing.image) ? (listing.files ?? []).findIndex(file => sameMediaRef(file.src, active.src)) : -1;
+  // Files load through the API files route, addressed by the file's position in
+  // the catalogue's own files list (not the display order, which prepends the
+  // image). The main image field is often also files[0] (the indexer derives it
+  // from the files list), so media that equals the image still gets a file ref
+  // when it is in the files list; image kinds prefer the unit variants. Only a src
+  // absent from the files list has no ref. An entry the indexer synthesized from
+  // the image field (not on-chain file metadata) still gets a ref, and the route
+  // answers 404 for it; the client cannot tell the two apart.
+  const fileFor = (src?: string) => {
+    if (!src) return undefined;
+    const index = (listing.files ?? []).findIndex(file => sameMediaRef(file.src, src));
+    return index >= 0 ? { unit: listing.asset.unit, index } : undefined;
+  };
+  const activeFile = fileFor(active?.src);
 
   return (
     <div className="min-w-0 w-full space-y-3" data-testid="asset-media-gallery">
@@ -27,7 +36,7 @@ export function AssetMediaGallery({ listing }: { listing: Listing }) {
               name={active.name ?? listing.name}
               image={active.src}
               unit={unitFor(active.src)}
-              file={fileIndex >= 0 ? { unit: listing.asset.unit, index: fileIndex } : undefined}
+              file={activeFile}
               sizes="(max-width: 767px) 100vw, 50vw"
               priority
               mime={active.mime}
@@ -61,6 +70,7 @@ export function AssetMediaGallery({ listing }: { listing: Listing }) {
                     name={file.name ?? listing.name}
                     image={file.src}
                     unit={unitFor(file.src)}
+                    file={fileFor(file.src)}
                     sizes="64px"
                     mime={file.mime}
                     fit="cover"

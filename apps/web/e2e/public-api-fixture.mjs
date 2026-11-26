@@ -31,6 +31,8 @@ let mediaEnabled = false;
 let assetCardStressEnabled = false;
 let mediaFilenameQuery = false;
 let mediaInteractiveIpfs = false;
+let mediaIpfsEverywhere = false;
+let mediaVideoFirst = false;
 const mediaCid = "QmSRFNTxHizrcoXuNb2oKbkSgKpt6npXw8PN7WEh6hLSbQ";
 const mediaUnit = catalog.listings.find(row => row.name === "Alpha").asset.unit;
 const nativeValueQA = process.env.NFT_MARKET_PRIVATE_NATIVE_VALUE_QA === "true";
@@ -90,11 +92,24 @@ function mediaResponse(value) {
       const query = mediaFilenameQuery ? "?filename=Art%20One.png" : "";
       item.image = `ipfs://${mediaCid}/one.png${query}`;
       if (Array.isArray(item.files)) item.files = item.files.map((file, index) => index === 0 ? { ...file, src: `ipfs://${mediaCid}/two.png`, mime: "image/png" } : file);
-      if (mediaInteractiveIpfs && Array.isArray(item.files)) {
+      if (mediaVideoFirst) {
+        // Main media is a video: image is derived from files[0], as the indexer does without an image field.
+        item.image = `ipfs://${mediaCid}/clip.mp4`;
+        item.files = [{ src: item.image, mime: "video/mp4", name: "Clip" }];
+      } else if (mediaInteractiveIpfs && Array.isArray(item.files)) {
         item.files[1] = { src: `ipfs://${mediaCid}/interactive.html`, mime: "text/html", name: "Interactive" };
         item.files.push({ src: `ipfs://${mediaCid}/model.glb`, mime: "model/gltf-binary", name: "Model" });
         item.files.push({ src: `ipfs://${mediaCid}/file.bin`, mime: "application/octet-stream", name: "File" });
       }
+    }
+    if (mediaIpfsEverywhere) {
+      const [locked, derived] = catalog.collections;
+      const unitOf = row => `${row.policyId}416c706861`;
+      // Every stored media form is an IPFS reference; only the catalogue units may load it.
+      if (item.policyId === locked.policyId && typeof item.title === "string" && !item.asset && !item.kind) Object.assign(item, { logo: `ipfs://${mediaCid}/logo.png`, banner: `ipfs://${mediaCid}/banner.png`, logoUnit: unitOf(locked), bannerUnit: unitOf(locked), mediaOwnerSet: true });
+      if (item.policyId === derived.policyId && typeof item.title === "string" && !item.asset && !item.kind) Object.assign(item, { logo: "", banner: "", mediaOwnerSet: false, latestMintImage: `ipfs://${mediaCid}/mint.png` });
+      // The stored head has no latestMintUnit yet: only the desk's live lookup carries it (see the desk response).
+      if (item.kind === "bid" && item.policyId === locked.policyId && typeof item.label === "string") Object.assign(item, { offerKind: "collection", collectionTitle: locked.title, collectionLogoUnit: unitOf(locked), image: `ipfs://${mediaCid}/logo.png` });
     }
     for (const nested of Object.values(item)) decorate(nested);
   }
@@ -368,12 +383,26 @@ const server = createServer(async (req, res) => {
       mediaEnabled = input.enabled === true;
       mediaFilenameQuery = mediaEnabled && input.filenameQuery === true;
       mediaInteractiveIpfs = mediaEnabled && input.interactiveIpfs === true;
+      mediaIpfsEverywhere = mediaEnabled && input.ipfsEverywhere === true;
+      mediaVideoFirst = mediaEnabled && input.videoFirst === true;
       return send(res, 200, { enabled: mediaEnabled });
+    }
+    const assetFile = path.match(/^\/ipfs\/asset\/([0-9a-f]+)\/files\/(\d+)(\/.*)?$/);
+    if (assetFile) {
+      // Mirrors the API files route for the media QA asset: files are addressed by their catalogue position.
+      if (assetFile[1] !== mediaUnit) { res.writeHead(404, { "cache-control": "no-store" }); return res.end(); }
+      const demo = (mediaVideoFirst ? { 0: ["tone.wav", "audio/wav"] } : { 1: ["interactive.html", "text/html"], 2: ["tone.wav", "audio/wav"] })[assetFile[2]];
+      if (demo && (assetFile[2] === "2" ? assetFile[3] === undefined : true)) {
+        res.writeHead(200, { "content-type": demo[1], "cache-control": "public, max-age=60", "access-control-allow-origin": "*" });
+        return res.end(await readFile(new URL(`../public/demo/${demo[0]}`, import.meta.url)));
+      }
+      res.writeHead(200, { "content-type": "image/svg+xml", "cache-control": "public, max-age=60", "access-control-allow-origin": "*" });
+      return res.end(`<svg xmlns="http://www.w3.org/2000/svg" width="384" height="384"><rect width="384" height="384" fill="#0ea5e9"/></svg>`);
     }
     const assetMedia = path.match(/^\/ipfs\/asset\/([0-9a-f]+)\/(thumb256|thumb512|large|original)$/);
     if (assetMedia) {
       // Mirrors the API route: catalogued image units serve bytes, everything else is a no-store 404.
-      if (!mediaEnabled || assetMedia[1] !== mediaUnit) { res.writeHead(404, { "cache-control": "no-store", "access-control-allow-origin": "https://aggro.pro" }); return res.end(); }
+      if (!mediaEnabled || (assetMedia[1] !== mediaUnit && !(mediaIpfsEverywhere && catalog.collections.some(row => assetMedia[1] === `${row.policyId}416c706861`)))) { res.writeHead(404, { "cache-control": "no-store", "access-control-allow-origin": "https://aggro.pro" }); return res.end(); }
       res.writeHead(200, { "content-type": "image/svg+xml", "cache-control": "public, max-age=60", "access-control-allow-origin": "https://aggro.pro" });
       return res.end(`<svg xmlns="http://www.w3.org/2000/svg" width="384" height="384"><rect width="384" height="384" fill="#7c3aed"/><text x="12" y="40" fill="#fff">${assetMedia[2]}</text></svg>`);
     }
@@ -454,7 +483,7 @@ const server = createServer(async (req, res) => {
           if (!facets.has(trait.trait)) facets.set(trait.trait, new Set());
           facets.get(trait.trait).add(trait.value);
         }
-        return send(res, 200, { collection, listings: rows.slice(offset, offset + limit), offers: offers.slice(offset, offset + limit), sales: catalog.sales.filter(row => row.collectionPolicyId === parts[2]), latestMintImage: "", hasMore: rows.length > offset + limit || offers.length > offset + limit,
+        return send(res, 200, { collection, listings: rows.slice(offset, offset + limit), offers: offers.slice(offset, offset + limit), sales: catalog.sales.filter(row => row.collectionPolicyId === parts[2]), ...(mediaIpfsEverywhere && parts[2] === catalog.collections[1].policyId ? { latestMintImage: `ipfs://${mediaCid}/mint.png`, latestMintUnit: `${parts[2]}416c706861` } : { latestMintImage: "" }), hasMore: rows.length > offset + limit || offers.length > offset + limit,
           hasMoreAssets: rows.length > offset + limit, hasMoreOffers: offers.length > offset + limit,
           ...(rows.length > offset + limit ? { nextAssetCursor: `k${(offset + limit).toString(36)}` } : {}),
           facets: [...facets].map(([trait, values]) => ({ trait, values: [...values].sort() })).sort((a, b) => a.trait.localeCompare(b.trait)) });

@@ -57,6 +57,8 @@ export function CollectionMarket({
     if (!events && !eventsPending) void retryEvents();
   }, [events, eventsPending, retryEvents]);
 
+  // The desk looks the latest mint up live (image and unit together); the stored head may lack the unit.
+  const mint = desk?.latestMintImage ? { image: desk.latestMintImage, unit: desk.latestMintUnit } : { image: collection.latestMintImage, unit: collection.latestMintUnit };
   const settled = initial !== undefined;
   const deskStatus: Status = desk ? "ready" : !settled || deskPending ? "loading" : "error";
   const eventsStatus: Status = events ? "ready" : !eventsRequested || eventsPending ? "loading" : "error";
@@ -66,7 +68,8 @@ export function CollectionMarket({
       listings={desk?.listings ?? []}
       offers={desk?.offers ?? []}
       events={events ?? []}
-      latestMintImage={desk?.latestMintImage || collection.latestMintImage}
+      latestMintImage={mint.image}
+      latestMintUnit={mint.unit}
       infinite={{ hasMoreAssets: desk?.hasMoreAssets ?? false, hasMoreOffers: desk?.hasMoreOffers ?? false, nextAssetCursor: desk?.nextAssetCursor ?? null, facets: desk?.facets ?? [] }}
       deskState={deskStatus === "ready" ? undefined : { status: deskStatus, retry: retryDesk }}
       activityState={eventsStatus === "ready" ? undefined : { status: eventsStatus, retry: retryEvents }}

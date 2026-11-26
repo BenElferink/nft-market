@@ -17,9 +17,9 @@ unchanged, including rejection of unsafe retired-gateway URLs. Arweave (`ar://`
 becomes `https://arweave.net/...`), other HTTPS URLs and `/media/{id}` values are
 unchanged. The API fields `image`, `files[].src`, `logo`, `banner` and
 `latestMintImage` therefore carry a content reference, not a browser-fetchable
-URL; clients render it through `/ipfs/asset/{unit}/...` when they know the unit and
-through `/ipfs/{CID}...` otherwise. The storefront never rebuilds a gateway URL
-from a reference.
+URL; clients render IPFS media only through `/ipfs/asset/{unit}/...` (images by
+variant, other files by `files/{k}`). Without a unit the storefront shows stock art
+and never builds a `/ipfs/{CID}` or gateway URL from a reference.
 
 Rows written before this change keep the `https://gateway.pinata.cloud/ipfs/...`
 form until a backfill converts them. That form is the literal prefix
@@ -62,8 +62,8 @@ NFT images, using units the API resolves and stores in the collection body:
   the value and its literal prefix-swapped twin
   (`https://gateway.pinata.cloud/ipfs/X` and `ipfs://X`), so it is exact for rows in either
   stored form before the #252 backfill. The key is absent for `/media/` uploads, other
-  HTTPS values, an empty value, or an IPFS value no NFT carries; clients then keep the
-  `/ipfs/{cid}` or direct path.
+  HTTPS values, an empty value, or an IPFS value no NFT carries; clients then show stock
+  art for IPFS values and keep a direct https or `/media/` path.
 - `collectionLogoUnit` next to `collectionLogo` on activity rows (from the collection's
   `logoUnit`; the logo of collection-offer rows).
 - `unit` on `GET /collections/{chain}/{policy}/mint-image` (same value as `latestMintUnit`).
@@ -116,9 +116,10 @@ layout's `sizes`; activity rows use `thumb256`; the asset detail view uses
 `large`, and Open original links to `original`. Animated GIF previews come from
 the API. The variants are used only for image media with a unit. On the asset
 detail view, HTML, audio and video files with a unit load from the files route (see
-below) unless the file is the catalogue's top-level image field. Owner `/media/{id}` uploads, `data:` URIs, model and other
-files, and anything without a unit keep their existing paths. Collection art (see
-below) is the one non-asset-view use of the variants. Asset OG and Twitter
+below), including media that is also the catalogue's top-level image field (the
+indexer derives `image` from `files[0]`, so it is `files/0`). Models and other files use the files route too. Owner `/media/{id}` uploads, `data:` URIs
+and anything without a unit keep their existing paths. Collection art derived
+from the latest mint is the one non-asset-view use of the variants (see below). Asset OG and Twitter
 metadata point at the absolute `thumb512` URL. Elements never set `crossorigin`
 (foreign-origin requests are rejected with 403).
 
@@ -129,17 +130,22 @@ never sees signed nftcdn URLs, and `next.config.ts` fails the build or dev serve
 `NEXT_PUBLIC_*(KEY|TOKEN|SECRET)`. Vercel preview deployments still load images:
 the API admits plain `<img>` loads that carry no `Origin` header.
 
-Audio/video use one API URL (the files route when the asset has a unit, else
-`/ipfs/{CID}`), native metadata preload and explicit retry after a terminal error.
-The first error on a files-route source switches once to the legacy `/ipfs/{CID}`
-source before "Media unavailable" is shown (retry then repeats the legacy source).
+Audio/video use the files route `files/{k}` (k is the file's position in the
+catalogue files list), native metadata preload and explicit retry after a terminal
+error. A src absent from the catalogue files list has no reference: audio and
+video show the poster and "Media unavailable", HTML shows the poster and a type
+badge. An entry the indexer synthesized from the image field (not on-chain file
+metadata) still has a reference (`files/0`) and the route returns 404 for it:
+audio and video then show "Media unavailable" with retry, and HTML shows the
+route's 404 inside the sandboxed frame (known limit: the client cannot tell the
+cases apart);
+there is no legacy `/ipfs/{CID}` fallback. Extra image files load from the same
+route, and a model or unknown file's "Open file" link appears only with a reference.
 Non-image thumbnails remain stock previews with a type badge. HTML uses a
 sandboxed iframe (`sandbox="allow-scripts"`, `referrerPolicy="no-referrer"`) that
-loads the files route's directory form, `/ipfs/asset/{unit}/files/{k}/`, so the
-document's relative links resolve under the same prefix. Only an HTML file without
-a catalogue file ref keeps the legacy `/ipfs/{CID}` path. A failed document is a
-bare "Not Found" shown inside the frame; there is no fallback (see "NFT files through
-nftcdn" below). Files and models expose a single API file link.
+loads the files route's directory form (`files/{k}/`) so relative assets resolve; a
+file with no reference shows the poster plus a type badge. Files and models expose a
+single API file link.
 HTML scripts/styles/fonts and relative IPFS assets can use the same bounded
 endpoint. The sandbox permits scripts but never same-origin privileges. Proxy
 responses enforce CSP and nosniff, strip cookies and provider headers, and keep
@@ -347,7 +353,7 @@ together with `latestMintImage`, and the desk endpoints also set it from a live 
 so a desk response carries it as soon as the API is deployed. Other collection reads
 (home, top collections, lists, cards) return the stored body, so an existing collection
 gets `latestMintUnit` only when it is next recomputed, until then its art keeps using the
-legacy `/ipfs/{cid}` path. A recompute happens when its catalogue window or asset
+stock art. A recompute happens when its catalogue window or asset
 metadata refresh completes (`indexer/catalog.go`, `history_catalog.go`), when the
 history pipeline processes one of its mints or burns, or when a metadata repair touches
 one of its assets; an owner-signed resync forces a full catalogue pass. A refresh that
@@ -408,7 +414,8 @@ with no match (for example an image taken from the top-level `image` field that 
 not also in `files`) has no nftcdn index and is a 404, as is an unknown `k`, a
 unit with no catalogue row, a CIP-68 reference token, or an `{i}` nftcdn does not
 have. Entries whose source is not an HTTP(S), IPFS or Arweave URL (for example
-`data:` URIs) are not in the catalogue list, so such NFTs stay on their legacy path.
+`data:` URIs) are not in the catalogue list, so they have no reference and show the
+poster or stock art.
 The mapping (up to 256 entries) is cached with its own 50,000 entry, 10 minute LRU
 and shares the image gate's per-unit coalescing and one-at-a-time database lookups.
 

@@ -3,14 +3,16 @@ import { UNIT_ALPHA, waitForHomeDesks } from "./design-lock";
 
 const apiURL = `http://127.0.0.1:${Number(process.env.PLAYWRIGHT_API_PORT ?? 43110)}`;
 const cid = "QmSRFNTxHizrcoXuNb2oKbkSgKpt6npXw8PN7WEh6hLSbQ";
-const source = (file: string) => `${apiURL}/ipfs/${cid}/${file}.png`;
+const fileMedia = (index: number, directory = false) => `${apiURL}/ipfs/asset/${UNIT_ALPHA}/files/${index}${directory ? "/" : ""}`;
 const assetMedia = (variant: "thumb256" | "thumb512" | "large" | "original") => `${apiURL}/ipfs/asset/${UNIT_ALPHA}/${variant}`;
 const mediaRequests = `${apiURL}/ipfs/**`;
+/** True for a browser request to the legacy `/ipfs/{cid}` route (anything under /ipfs/ but the asset route). */
+const cidRequest = (url: string) => /^https?:\/\/[^/]+\/ipfs\/(?!asset\/)/.test(url);
 let directGatewayRequests: string[] = [];
 function observeDirectGatewayRequests(page: Page) {
   page.on("request", request => {
     const host = new URL(request.url()).hostname;
-    if (host.endsWith("pinata.cloud") || host.endsWith("mypinata.cloud")) directGatewayRequests.push(request.url());
+    if (host.endsWith("pinata.cloud") || host.endsWith("mypinata.cloud") || cidRequest(request.url())) directGatewayRequests.push(request.url());
   });
 }
 const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="384" height="384"><rect width="384" height="384" fill="#7c3aed"/></svg>';
@@ -57,7 +59,7 @@ for (const width of [320, 768, 1440]) test(`API media loads eagerly and fits the
   await expect(page.getByTestId("asset-media-thumb").first().locator("img")).toHaveAttribute("loading", "lazy");
   await noOverflow(page);
   await page.getByRole("button", { name: "Alternate", exact: true }).click();
-  await expect(hero(page)).toHaveAttribute("src", source("two"));
+  await expect(hero(page)).toHaveAttribute("src", fileMedia(0));
   await loaded(page);
   await noOverflow(page);
   expect(errors).toEqual([]);
@@ -90,11 +92,11 @@ for (const width of [320, 768, 1440]) test(`pending media shows a skeleton witho
   }
 });
 
-for (const width of [320, 768, 1440]) for (const surface of ["home", "asset"]) test(`API media uses the asset route on ${surface} and the legacy path for other files at ${width}px`, async ({ page, request }) => {
+for (const width of [320, 768, 1440]) for (const surface of ["home", "asset"]) test(`API media uses the asset route on ${surface} and the files route for other files at ${width}px`, async ({ page, request }) => {
   await page.setViewportSize({ width, height: 900 });
   expect((await request.post(`${apiURL}/__fixture/media`, { data: { enabled: true, filenameQuery: true } })).ok()).toBe(true);
   const url = surface === "asset" ? assetMedia("large") : assetMedia("thumb256");
-  const legacy = `${source("two")}`;
+  const legacy = fileMedia(0);
   const attempts: string[] = [];
   const errors: string[] = [];
   page.on("pageerror", error => errors.push(error.message));
@@ -159,14 +161,12 @@ test("native media sources are discoverable and load without JavaScript", async 
 for (const width of [320, 768, 1440]) test(`HTML and file media use one API URL at ${width}px`, async ({ page, request }) => {
   await page.setViewportSize({ width, height: 900 });
   expect((await request.post(`${apiURL}/__fixture/media`, { data: { enabled: true, interactiveIpfs: true } })).ok()).toBe(true);
-  // The catalogue lists the document at files[1], so it loads from the files route's directory form and its
-  // relative scripts and styles resolve under that same API prefix, never the legacy /ipfs/{cid} path.
-  const htmlUrl = `${apiURL}/ipfs/asset/${UNIT_ALPHA}/files/1/`;
+  const htmlUrl = fileMedia(1, true);
   const legacyHtmlUrl = `${apiURL}/ipfs/${cid}/interactive.html`;
   const scriptUrl = `${htmlUrl}interactive.js`;
   const styleUrl = `${htmlUrl}interactive.css`;
-  const modelUrl = `${apiURL}/ipfs/${cid}/model.glb`;
-  const fileUrl = `${apiURL}/ipfs/${cid}/file.bin`;
+  const modelUrl = fileMedia(3);
+  const fileUrl = fileMedia(4);
   const requests: string[] = [];
   await page.route(mediaRequests, async route => {
     const url = route.request().url();
@@ -277,11 +277,11 @@ test("switching gallery files ignores an earlier pending API request", async ({ 
     await expect.poll(() => held).toBe(true);
     await expect(hero(page)).toHaveAttribute("src", assetMedia("large"));
     await page.getByRole("button", { name: "Alternate", exact: true }).click();
-    await expect(hero(page)).toHaveAttribute("src", source("two"));
+    await expect(hero(page)).toHaveAttribute("src", fileMedia(0));
     await loaded(page);
     resolveOld();
     await twoFrames(page);
-    await expect(hero(page)).toHaveAttribute("src", source("two"));
+    await expect(hero(page)).toHaveAttribute("src", fileMedia(0));
     await expect(page.getByTestId("asset-media").getByRole("status")).toHaveCount(0);
   } finally {
     resolveOld();
@@ -342,6 +342,69 @@ for (const status of [502, 404]) test(`a card ${status} goes straight to stock a
   const requested = attempts.filter(url => url.includes("/ipfs/asset/"));
   expect(requested.length).toBeGreaterThan(0);
   for (const url of requested) expect([assetMedia("thumb256"), assetMedia("thumb512")]).toContain(url);
-  expect(attempts.filter(url => url.includes(`/ipfs/${cid}`))).toEqual([]);
+  expect(attempts.filter(url => cidRequest(url))).toEqual([]);
   await noOverflow(page);
+});
+
+async function ready(page: Page) {
+  await expect(page.locator("header")).toHaveAttribute("data-ready", "true", { timeout: 30_000 });
+}
+
+test("every storefront surface loads media by unit and requests no /ipfs/{cid} URL", async ({ page, request }) => {
+  expect((await request.post(`${apiURL}/__fixture/media`, { data: { enabled: true, interactiveIpfs: true, ipfsEverywhere: true } })).ok()).toBe(true);
+  const requested: string[] = [];
+  page.on("request", item => { if (item.url().startsWith(`${apiURL}/ipfs/`)) requested.push(item.url()); });
+
+  // Home, with a collection offer in the activity feed.
+  await page.goto("/", { waitUntil: "domcontentloaded" });
+  await ready(page);
+  await waitForHomeDesks(page);
+  await expect(page.getByTestId("activity-card").first()).toBeVisible();
+  await expect(page.getByTestId("activity-card").filter({ hasText: "Collection offer" }).or(page.getByTestId("activity-card").filter({ hasText: "Aggro Heroes" })).first()).toBeVisible();
+
+  // Collections: locked art by its logo and banner units, derived art by the latest mint unit.
+  for (const policy of ["a".repeat(56), "b".repeat(56)]) {
+    await page.goto(`/collections/cardano/${policy}`, { waitUntil: "domcontentloaded" });
+    await ready(page);
+    await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+    await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+    await twoFrames(page);
+  }
+
+  // Asset gallery: image, extra image file, HTML, model, unknown file and audio.
+  await open(page);
+  await loaded(page);
+  for (const name of ["Alternate", "Interactive", "Audio", "Model", "File"]) {
+    await page.getByRole("button", { name, exact: true }).click();
+    await twoFrames(page);
+    if (name === "Audio") await expect(page.getByTestId("asset-media").locator("audio")).toHaveAttribute("src", fileMedia(2));
+  }
+
+  // Cart drawer, with a listing in it.
+  await page.goto(`/collections/cardano/${"a".repeat(56)}`, { waitUntil: "domcontentloaded" });
+  await ready(page);
+  const add = page.getByTestId("listing-card").filter({ hasText: "Alpha" }).getByTestId("add-to-cart").and(page.locator('[data-ready="true"]')).first();
+  await expect(add).toBeEnabled({ timeout: 30_000 });
+  await add.click();
+  await page.locator("header").getByRole("button", { name: /^cart/i }).click();
+  await expect(page.getByTestId("cart-drawer")).toBeVisible();
+  await twoFrames(page);
+
+  expect(requested.filter(cidRequest)).toEqual([]);
+  expect(requested.filter(url => url.includes("/ipfs/asset/")).length).toBeGreaterThan(0);
+  expect(requested.some(url => url.includes(`/ipfs/asset/${"a".repeat(56)}416c706861/files/0`))).toBe(true);
+  // Derived art: the stored head lacks latestMintUnit, so the hero must use the desk's live unit, not stock art.
+  for (const variant of ["large", "thumb512"]) expect(requested.some(url => url.startsWith(`${apiURL}/ipfs/asset/${"b".repeat(56)}416c706861/${variant}`)), variant).toBe(true);
+});
+
+test("a video that is the main image plays from files/0 with no /ipfs/{cid} request", async ({ page, request }) => {
+  expect((await request.post(`${apiURL}/__fixture/media`, { data: { enabled: true, videoFirst: true } })).ok()).toBe(true);
+  const requested: string[] = [];
+  page.on("request", item => { if (item.url().startsWith(`${apiURL}/ipfs/`)) requested.push(item.url()); });
+  await open(page);
+  const video = page.getByTestId("asset-media").locator("video");
+  await expect(video).toHaveAttribute("src", fileMedia(0));
+  await expect(page.getByText("Media unavailable")).toHaveCount(0);
+  expect(requested.some(url => url.startsWith(fileMedia(0)))).toBe(true);
+  expect(requested.filter(cidRequest)).toEqual([]);
 });

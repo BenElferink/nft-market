@@ -4,6 +4,7 @@ import { connection } from "next/server";
 import { APIError, createAPIClient, type Catalog, type operations } from "@aggro/api";
 import type { ChainId, CollectionRecord, Venue } from "@aggro/types";
 import { collectionNeedsMintImage } from "@aggro/types";
+import type { LatestMint } from "@/lib/catalog-types";
 
 const base = process.env.NEXT_PUBLIC_API_URL ?? "https://api.aggro.pro";
 const live = createAPIClient(base, { deadlineMs: 12_000 });
@@ -47,16 +48,17 @@ export const loadCollectionByPolicy = cache(async (policy: string, chain: ChainI
   const row = await collectionAPI.collection({ path: { chain, policy } });
   return row.nftCount || row.title ? row : undefined;
 });
-export const loadLatestMintImage = cache(async (policy: string, chain: ChainId = "cardano") => {
-  await connection(); if (chain !== "cardano") return "";
-  return (await mintAPI.mintImage({ path: { chain, policy } })).image;
+export const loadLatestMintImage = cache(async (policy: string, chain: ChainId = "cardano"): Promise<LatestMint> => {
+  await connection(); if (chain !== "cardano") return { image: "" };
+  const { image, unit } = await mintAPI.mintImage({ path: { chain, policy } });
+  return { image, ...(unit ? { unit } : {}) };
 });
-export async function loadLatestMintImages(collections: CollectionRecord[]): Promise<Record<string, string>> {
+export async function loadLatestMintImages(collections: CollectionRecord[]): Promise<Record<string, LatestMint>> {
   const rows = [...new Map(collections.filter(row => !row.latestMintImage && collectionNeedsMintImage(row)).map(row => [row.policyId, row])).values()];
-  const images: Record<string, string> = {};
+  const images: Record<string, LatestMint> = {};
   // Bound provider fanout while retaining every collection in the requested view.
   for (let start = 0; start < rows.length; start += 8) await Promise.all(rows.slice(start, start + 8).map(async row => {
-    try { images[row.policyId] = await loadLatestMintImage(row.policyId, row.chain); } catch { images[row.policyId] = ""; }
+    try { images[row.policyId] = await loadLatestMintImage(row.policyId, row.chain); } catch { images[row.policyId] = { image: "" }; }
   }));
   return images;
 }

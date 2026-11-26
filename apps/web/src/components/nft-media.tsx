@@ -44,8 +44,6 @@ type PlaybackProps = {
   controls: boolean;
   poster: string;
   mediaKind: "audio" | "video";
-  /** Legacy source tried once if the primary (API files route) source fails. */
-  fallbackSrc?: string;
 };
 
 function NativeMediaAttempt({ src, name, className, fill, controls, poster, mediaKind, onFailure }: PlaybackProps & { onFailure: () => void }) {
@@ -87,7 +85,7 @@ function NativeMediaAttempt({ src, name, className, fill, controls, poster, medi
   );
 }
 
-function PlaybackSession(props: PlaybackProps & { onRetry: () => void; onFallBack: () => void }) {
+function PlaybackSession(props: PlaybackProps & { onRetry: () => void }) {
   const [failed, setFailed] = useState(false);
   if (failed) return (
     <div role="status" aria-label={`${props.name} unavailable`} className={`${props.mediaKind === "audio" ? "relative min-h-14" : "absolute inset-0"} z-[3] flex flex-wrap items-center justify-center gap-2 bg-black/75 p-2 text-xs text-white`}>
@@ -95,16 +93,21 @@ function PlaybackSession(props: PlaybackProps & { onRetry: () => void; onFallBac
       {props.controls ? <button type="button" onClick={props.onRetry} className="underline">Retry media</button> : null}
     </div>
   );
-  return <NativeMediaAttempt {...props} onFailure={() => (props.fallbackSrc ? props.onFallBack() : setFailed(true))} />;
+  return <NativeMediaAttempt {...props} onFailure={() => setFailed(true)} />;
 }
 
 function PendingPlayback(props: PlaybackProps) {
   const [retry, setRetry] = useState(0);
-  // The first failure of an API files source switches once to the legacy source
-  // before "Media unavailable" is shown.
-  const [fellBack, setFellBack] = useState(false);
-  const src = fellBack && props.fallbackSrc ? props.fallbackSrc : props.src;
-  return <PlaybackSession key={JSON.stringify([src, props.mediaKind, retry])} {...props} src={src} fallbackSrc={fellBack ? undefined : props.fallbackSrc} onFallBack={() => setFellBack(true)} onRetry={() => setRetry(value => value + 1)} />;
+  return <PlaybackSession key={JSON.stringify([props.src, props.mediaKind, retry])} {...props} onRetry={() => setRetry(value => value + 1)} />;
+}
+
+/** Shown when a file has no API files-route reference: there is no other source to try. */
+function MediaUnavailable({ name, mediaKind }: { name: string; mediaKind: "audio" | "video" }) {
+  return (
+    <div role="status" aria-label={`${name} unavailable`} className={`${mediaKind === "audio" ? "relative min-h-14" : "absolute inset-0"} z-[3] flex items-center justify-center bg-black/75 p-2 text-xs text-white`}>
+      <span>Media unavailable</span>
+    </div>
+  );
 }
 
 function iframeLoadState(frame: HTMLIFrameElement | null): boolean {
@@ -169,9 +172,10 @@ export function NftMedia({
   /** Catalogue unit; image kinds then load through the API asset route. */
   unit?: string;
   /**
-   * The file's position in the catalogue's files list. Audio and video then load
-   * through the API files route (falling back once to the legacy IPFS path on
-   * error); HTML loads the route's directory form so relative assets resolve.
+   * The file's position in the catalogue's files list. Audio, video, extra image
+   * files and "Open file" links load through the API files route; HTML loads the
+   * route's directory form so relative assets resolve. Without it those kinds
+   * show the poster, and audio and video report "Media unavailable".
    */
   file?: { unit: string; index: number };
 }) {
@@ -179,12 +183,10 @@ export function NftMedia({
   const src = mediaSrc(image, seed, kind);
   const mediaKind = classifyMedia(image || src, mime);
   const viaApi = file && isAssetUnit(file.unit) && Number.isInteger(file.index) && file.index >= 0 && file.index <= 255 ? file : undefined;
-  const playableSrc = viaApi && (mediaKind === "audio" || mediaKind === "video") ? apiFileUrl(viaApi.unit, viaApi.index) : src;
+  const playableSrc = viaApi ? apiFileUrl(viaApi.unit, viaApi.index) : undefined;
   // HTML uses the directory form (`files/{k}/`) so the document's relative links
-  // resolve under the same signed prefix. An iframe reports no load error, so
-  // there is no legacy fallback; the legacy path is used only without a file ref.
-  const documentSrc = viaApi && mediaKind === "html" ? apiFileUrl(viaApi.unit, viaApi.index, true) : src;
-  const fallbackSrc = playableSrc !== src ? src : undefined;
+  // resolve under the same signed prefix; without a file ref it is not loaded.
+  const documentSrc = viaApi ? apiFileUrl(viaApi.unit, viaApi.index, true) : undefined;
   const object = fit === "contain" ? "object-contain" : "object-cover";
   const fill = `absolute inset-0 h-full w-full ${object}`;
 
@@ -200,12 +202,17 @@ export function NftMedia({
   }
 
   if (mediaKind === "video") {
+    if (!playableSrc) return (
+      <div className={`absolute inset-0 ${className}`}>
+        <Poster src={poster} />
+        <MediaUnavailable name={name} mediaKind="video" />
+      </div>
+    );
     return (
       <PendingPlayback
         key={JSON.stringify([image || src, mediaKind])}
         mediaKind="video"
         src={playableSrc}
-        fallbackSrc={fallbackSrc}
         name={name}
         className={className}
         fill={fill}
@@ -222,14 +229,14 @@ export function NftMedia({
         <div className="absolute inset-0 z-[2] bg-black/45" />
         <div className="absolute inset-x-3 bottom-3 z-[2]">
           <p className="mb-2 text-[11px] uppercase tracking-[0.16em] text-white/80">Audio</p>
-          {controls ? <PendingPlayback key={JSON.stringify([image || src, mediaKind])} src={playableSrc} fallbackSrc={fallbackSrc} name={name} className={className} fill={fill} controls={controls} poster={poster} mediaKind="audio" /> : <KindBadge kind="audio" />}
+          {controls ? (playableSrc ? <PendingPlayback key={JSON.stringify([image || src, mediaKind])} src={playableSrc} name={name} className={className} fill={fill} controls={controls} poster={poster} mediaKind="audio" /> : <MediaUnavailable name={name} mediaKind="audio" />) : <KindBadge kind="audio" />}
         </div>
       </div>
     );
   }
 
   if (mediaKind === "html") {
-    if (controls) {
+    if (controls && documentSrc) {
       return <PendingIframe key={documentSrc} src={documentSrc} name={name} className={className} />;
     }
     return (
@@ -250,7 +257,7 @@ export function NftMedia({
           {controls ? (
             <div className="badge-row gap-2">
               {mediaKind === "model" ? <KindBadge kind="model" /> : null}
-              <a href={src} className={badgeClassName({ size: "s", className: "badge-link" })}><ExternalLink className={badgeIconClass("s")} aria-hidden="true" />Open file</a>
+              {playableSrc ? <a href={playableSrc} className={badgeClassName({ size: "s", className: "badge-link" })}><ExternalLink className={badgeIconClass("s")} aria-hidden="true" />Open file</a> : null}
             </div>
           ) : (
             <KindBadge kind={mediaKind} />
@@ -258,6 +265,11 @@ export function NftMedia({
         </div>
       </div>
     );
+  }
+
+  // An extra image file with no catalogue image unit loads through the API files route.
+  if (!unit && playableSrc && kind === "token" && !/^data:/i.test(image ?? "")) {
+    return <MediaImage src={playableSrc} originalHref={playableSrc} fallbackSrc={poster} alt={name} sizes={sizes} priority={priority} decoding="async" interactive={controls} compact={compact} className={`block bg-background ${fill} ${className}`} />;
   }
 
   // Collection art, owner uploads, data URIs and unit-less media keep the legacy path.
@@ -268,7 +280,7 @@ export function NftMedia({
     return <MediaImage src={assetSrc} srcSet={cardSources?.srcSet} originalHref={apiMediaUrl(unit, "original")} fallbackSrc={poster} alt={name} sizes={sizes} priority={priority} decoding="async" interactive={controls} compact={compact} className={`block bg-background ${fill} ${className}`} />;
   }
 
-  return <MediaImage src={image || src} fallbackSrc={poster} alt={name} sizes={sizes} priority={priority} decoding={kind === "banner" && priority ? "auto" : "async"} interactive={controls} compact={compact} className={`block bg-background ${fill} ${className}`} />;
+  return <MediaImage src={src} fallbackSrc={poster} alt={name} sizes={sizes} priority={priority} decoding={kind === "banner" && priority ? "auto" : "async"} interactive={controls} compact={compact} className={`block bg-background ${fill} ${className}`} />;
 }
 
 export { mediaSrc, artPath };

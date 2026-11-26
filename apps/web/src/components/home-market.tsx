@@ -2,7 +2,7 @@
 
 import type { Sale } from "@aggro/types";
 import { compactNumber, formatAda } from "@aggro/tx";
-import type { RankedCollection } from "@/lib/catalog-types";
+import type { LatestMint, RankedCollection } from "@/lib/catalog-types";
 import { HomeMarketIntro } from "@/components/home-market-intro";
 import { TradingOpensSoon } from "@/components/market-heartbeat";
 import { useTradingUnavailable } from "@/components/trading-context";
@@ -20,7 +20,7 @@ const noRows = (windows: Record<FeedRange, readonly unknown[]>) => Object.values
 export function HomeMarket({ windows, salesWindows, mintImages, stats }: {
   windows: Record<FeedRange, RankedCollection[]>;
   salesWindows: Record<FeedRange, Sale[]>;
-  mintImages: Record<string, string>;
+  mintImages: Record<string, LatestMint>;
   stats: Stats;
 }) {
   const readiness = useTradingUnavailable();

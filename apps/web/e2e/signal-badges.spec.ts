@@ -251,7 +251,7 @@ for (const theme of ["light", "dark"] as const) for (const width of [320, 1440])
     await fits(page);
     await request.post(`${apiURL}/__fixture/media`, { data: { enabled: true, interactiveIpfs: true } });
     await page.route(`${apiURL}/ipfs/**`, async route => {
-      if (route.request().url().endsWith("interactive.html")) await route.fulfill({ status: 200, contentType: "text/html", body: "<!doctype html><title>Fixture</title><p>Interactive artwork</p>" });
+      if (route.request().url().endsWith("/files/1/")) await route.fulfill({ status: 200, contentType: "text/html", body: "<!doctype html><title>Fixture</title><p>Interactive artwork</p>" });
       else await route.fulfill({ status: 200, contentType: "image/svg+xml", body: '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><path fill="#6040c0" d="M0 0h16v16H0z"/></svg>' });
     });
     await openDesign(page, assetPath(UNIT_ALPHA), theme);
@@ -273,7 +273,7 @@ for (const theme of ["light", "dark"] as const) for (const width of [320, 1440])
     const modelBounds = (await modelBadge.boundingBox())!;
     const fileBounds = (await file.boundingBox())!;
     expect(Math.abs(modelBounds.y + modelBounds.height / 2 - fileBounds.y - fileBounds.height / 2)).toBeLessThanOrEqual(1);
-    await expect(file).toHaveAttribute("href", /\/model\.glb$/);
+    await expect(file).toHaveAttribute("href", /\/files\/3$/);
     await page.keyboard.press("Tab");
     await file.focus();
     await expect(file).toHaveCSS("outline-width", "2px");
@@ -287,7 +287,7 @@ for (const theme of ["light", "dark"] as const) for (const width of [320, 1440])
     await page.getByRole("button", { name: "Interactive", exact: true }).click();
     await expect(media.locator("iframe")).toHaveAttribute("sandbox", "allow-scripts");
     await page.getByRole("button", { name: "File", exact: true }).click();
-    await expect(media.getByRole("link", { name: "Open file", exact: true })).toHaveAttribute("href", /\/file\.bin$/);
+    await expect(media.getByRole("link", { name: "Open file", exact: true })).toHaveAttribute("href", /\/files\/4$/);
     await target(media.getByRole("link", { name: "Open file", exact: true }));
     await fits(page);
     expect(errors).toEqual([]);

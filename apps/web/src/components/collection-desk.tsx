@@ -98,6 +98,7 @@ export function CollectionDesk({
   offers,
   events,
   latestMintImage,
+  latestMintUnit,
   infinite,
   discovery,
   deskState,
@@ -109,6 +110,8 @@ export function CollectionDesk({
   offers: Offer[];
   events: ActivityEvent[];
   latestMintImage?: string;
+  /** Catalogue unit of `latestMintImage`, paired with it (the live desk lookup). */
+  latestMintUnit?: string;
   infinite?: { hasMoreAssets: boolean; hasMoreOffers: boolean; nextAssetCursor: string | null; facets: { trait: string; values: string[] }[] };
   discovery?: CollectionDiscovery;
   /** Set while the asset/offer desk is loading or has failed. */
@@ -212,7 +215,7 @@ export function CollectionDesk({
           <NftMedia
             seed={`${collection.policyId}-banner`}
             name={collection.title}
-            image={collectionArt(collection, latestMintImage).banner}
+            image={collectionArt(collection, latestMintImage, latestMintUnit).banner}
             sizes="100vw"
             priority
             kind="banner"
@@ -224,7 +227,7 @@ export function CollectionDesk({
               <NftMedia
                 seed={collection.policyId}
                 name={collection.title}
-                image={collectionArt(collection, latestMintImage).logo}
+                image={collectionArt(collection, latestMintImage, latestMintUnit).logo}
                 sizes="80px"
                 kind="logo"
               />

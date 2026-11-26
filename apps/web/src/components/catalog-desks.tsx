@@ -2,6 +2,7 @@
 
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import type { ChainId, CollectionRecord, Listing, Venue } from "@aggro/types";
+import type { LatestMint } from "@/lib/catalog-types";
 import { CollectionCard } from "@/components/collection-card";
 import { ListingCard } from "@/components/listing-card";
 import { ChainFilter, ChainFilterScope, useChainFilter } from "@/components/chain-filter";
@@ -41,7 +42,7 @@ export function CollectionExplorer({
   hasMore,
 }: {
   collections: CollectionRecord[];
-  mintImages?: Record<string, string>;
+  mintImages?: Record<string, LatestMint>;
   title?: string;
   description?: string;
   hasMore?: boolean;
@@ -153,7 +154,8 @@ export function CollectionExplorer({
           renderItem={(collection) => (
             <CollectionCard
               collection={collection}
-              latestMintImage={mintImages[collection.policyId]}
+              latestMintImage={mintImages[collection.policyId]?.image}
+              latestMintUnit={mintImages[collection.policyId]?.unit}
               showChain={!chain}
             />
           )}

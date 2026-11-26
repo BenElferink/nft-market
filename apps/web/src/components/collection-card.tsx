@@ -16,14 +16,17 @@ import { collectionArt } from "@/lib/collection-art";
 export function CollectionCard({
   collection,
   latestMintImage,
+  latestMintUnit,
   showChain = true,
 }: {
   collection: CollectionRecord;
   latestMintImage?: string;
+  /** Catalogue unit of `latestMintImage`, when the caller already looked it up. */
+  latestMintUnit?: string;
   index?: number;
   showChain?: boolean;
 }) {
-  const [fetchedMint, setFetchedMint] = useState<{key:string; image:string} | null>(null);
+  const [fetchedMint, setFetchedMint] = useState<{key:string; image:string; unit?:string} | null>(null);
   const nodeRef = useRef<HTMLDivElement>(null);
   const key = `${collection.chain ?? "cardano"}:${collection.policyId}`;
   const mintImage = latestMintImage?.trim() || collection.latestMintImage?.trim() || (fetchedMint?.key === key ? fetchedMint.image : "");
@@ -40,10 +43,11 @@ export function CollectionCard({
         if (!entries.some((entry) => entry.isIntersecting)) return;
         io.disconnect();
         void publicAPI.mintImage({ path: { chain: collection.chain ?? "cardano", policy: collection.policyId }, signal: controller.signal })
-          .then((body: { image?: string } | null) => {
+          .then((body: { image?: string; unit?: string } | null) => {
             const image =
               typeof body?.image === "string" ? body.image.trim() : "";
-            if (image && !cancelled) setFetchedMint({key,image});
+            const unit = typeof body?.unit === "string" ? body.unit.trim() : "";
+            if (image && !cancelled) setFetchedMint({key,image,...(unit ? {unit} : {})});
           })
           .catch(() => {});
       },
@@ -53,7 +57,8 @@ export function CollectionCard({
     return () => { cancelled = true; controller.abort(); io.disconnect(); };
   }, [needsMint, collection.policyId, collection.chain, key]);
 
-  const { banner, logo } = collectionArt(collection, mintImage);
+  const mintUnit = latestMintUnit?.trim() || (fetchedMint?.key === key ? fetchedMint.unit : undefined);
+  const { banner, logo } = collectionArt(collection, mintImage, mintUnit);
   return (
     <div ref={nodeRef} className="h-full">
       <Link

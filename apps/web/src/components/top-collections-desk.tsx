@@ -7,7 +7,7 @@ import {
   matchesChain,
 } from "@aggro/types";
 import { compactNumber, formatAda } from "@aggro/tx";
-import type { RankedCollection } from "@/lib/catalog-types";
+import type { LatestMint, RankedCollection } from "@/lib/catalog-types";
 import { NftMedia } from "@/components/nft-media";
 import {
   RankedDesk,
@@ -28,11 +28,11 @@ function nonnegativeLovelace(value?: string): bigint {
 function CollectionLeaderboardRow({ row, rank, mintImage, topVolume }: {
   row: RankedCollection;
   rank: number;
-  mintImage?: string;
+  mintImage?: LatestMint;
   topVolume: string;
 }) {
   const { collection } = row;
-  const { logo } = collectionArt(collection, mintImage);
+  const { logo } = collectionArt(collection, mintImage?.image, mintImage?.unit);
   const volume = nonnegativeLovelace(row.volumeLovelace);
   const maxVolume = nonnegativeLovelace(topVolume);
   const share = maxVolume > 0n ? Math.min(100, Number(volume * 10_000n / maxVolume) / 100) : 0;
@@ -66,7 +66,7 @@ export function TopCollectionsDesk({
   homepage = false,
 }: {
   windows: Record<FeedRange, RankedCollection[]>;
-  mintImages?: Record<string, string>;
+  mintImages?: Record<string, LatestMint>;
   showAllLink?: boolean;
   testId?: string;
   filterTestIdPrefix?: string;
