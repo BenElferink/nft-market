@@ -393,7 +393,8 @@ test("every storefront surface loads media by unit and requests no /ipfs/{cid} U
   expect(requested.filter(cidRequest)).toEqual([]);
   expect(requested.filter(url => url.includes("/ipfs/asset/")).length).toBeGreaterThan(0);
   expect(requested.some(url => url.includes(`/ipfs/asset/${"a".repeat(56)}416c706861/files/0`))).toBe(true);
-  expect(requested.some(url => url.includes(`/ipfs/asset/${"b".repeat(56)}416c706861/`))).toBe(true);
+  // Derived art: the stored head lacks latestMintUnit, so the hero must use the desk's live unit, not stock art.
+  for (const variant of ["large", "thumb512"]) expect(requested.some(url => url.startsWith(`${apiURL}/ipfs/asset/${"b".repeat(56)}416c706861/${variant}`)), variant).toBe(true);
 });
 
 test("a video that is the main image plays from files/0 with no /ipfs/{cid} request", async ({ page, request }) => {

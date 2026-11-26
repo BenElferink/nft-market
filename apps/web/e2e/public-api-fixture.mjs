@@ -107,7 +107,8 @@ function mediaResponse(value) {
       const unitOf = row => `${row.policyId}416c706861`;
       // Every stored media form is an IPFS reference; only the catalogue units may load it.
       if (item.policyId === locked.policyId && typeof item.title === "string" && !item.asset && !item.kind) Object.assign(item, { logo: `ipfs://${mediaCid}/logo.png`, banner: `ipfs://${mediaCid}/banner.png`, logoUnit: unitOf(locked), bannerUnit: unitOf(locked), mediaOwnerSet: true });
-      if (item.policyId === derived.policyId && typeof item.title === "string" && !item.asset && !item.kind) Object.assign(item, { logo: "", banner: "", mediaOwnerSet: false, latestMintImage: `ipfs://${mediaCid}/mint.png`, latestMintUnit: unitOf(derived) });
+      if (item.policyId === derived.policyId && typeof item.title === "string" && !item.asset && !item.kind) Object.assign(item, { logo: "", banner: "", mediaOwnerSet: false, latestMintImage: `ipfs://${mediaCid}/mint.png` });
+      // The stored head has no latestMintUnit yet: only the desk's live lookup carries it (see the desk response).
       if (item.kind === "bid" && item.policyId === locked.policyId && typeof item.label === "string") Object.assign(item, { offerKind: "collection", collectionTitle: locked.title, collectionLogoUnit: unitOf(locked), image: `ipfs://${mediaCid}/logo.png` });
     }
     for (const nested of Object.values(item)) decorate(nested);
@@ -479,7 +480,7 @@ const server = createServer(async (req, res) => {
           if (!facets.has(trait.trait)) facets.set(trait.trait, new Set());
           facets.get(trait.trait).add(trait.value);
         }
-        return send(res, 200, { collection, listings: rows.slice(offset, offset + limit), offers: offers.slice(offset, offset + limit), sales: catalog.sales.filter(row => row.collectionPolicyId === parts[2]), latestMintImage: "", hasMore: rows.length > offset + limit || offers.length > offset + limit,
+        return send(res, 200, { collection, listings: rows.slice(offset, offset + limit), offers: offers.slice(offset, offset + limit), sales: catalog.sales.filter(row => row.collectionPolicyId === parts[2]), ...(mediaIpfsEverywhere && parts[2] === catalog.collections[1].policyId ? { latestMintImage: `ipfs://${mediaCid}/mint.png`, latestMintUnit: `${parts[2]}416c706861` } : { latestMintImage: "" }), hasMore: rows.length > offset + limit || offers.length > offset + limit,
           hasMoreAssets: rows.length > offset + limit, hasMoreOffers: offers.length > offset + limit,
           facets: [...facets].map(([trait, values]) => ({ trait, values: [...values].sort() })).sort((a, b) => a.trait.localeCompare(b.trait)) });
       }
