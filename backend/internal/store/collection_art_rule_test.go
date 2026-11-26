@@ -195,12 +195,37 @@ func TestDormantCollectionArtIsRederivedInBoundedPasses(t *testing.T) {
 	catalogAsset(t, db, https, "000de14001", "1", "NFT", "https://example.com/nft.png", 5)
 	refresh(t, db, https)
 	asPublishedBefore(t, db, https, "https://example.com/token.png")
+	// Art an NFT already carries by unit (stored before latestMintUnit existed): the
+	// same row under either rule, so it is not queued ahead of the rows that need it.
+	served := strings.Repeat("b", 56)
+	catalogAsset(t, db, served, "000de14001", "1", "NFT", "ipfs://served", 5)
+	refresh(t, db, served)
+	if _, err := db.Pool.Exec(ctx, `UPDATE collections SET body=body-'latestMintUnit' WHERE policy_id=$1`, served); err != nil {
+		t.Fatal(err)
+	}
+	// Token art that an older NFT also carries (it has both units): served by unit,
+	// left as it is. The collection page still shows the newest NFT live.
+	shared := strings.Repeat("c", 56)
+	exampleShapedPolicy(t, db, shared)
+	catalogAsset(t, db, shared, "000de14009", "1", "Late", "ipfs://nft1", 120)
+	refresh(t, db, shared)
+	if _, err := db.Pool.Exec(ctx, `UPDATE collections SET logo='ipfs://nft1',banner='ipfs://nft1',body=(body-'latestMintUnit')||jsonb_build_object('logo','ipfs://nft1','banner','ipfs://nft1','logoUnit',$2::text,'bannerUnit',$2::text) WHERE policy_id=$1`, shared, shared+"000de14001"); err != nil {
+		t.Fatal(err)
+	}
+	// A legacy row with a logo unit and no banner unit: not served by unit.
+	half := strings.Repeat("d", 56)
+	exampleShapedPolicy(t, db, half)
+	refresh(t, db, half)
+	asPublishedBefore(t, db, half, "ipfs://token")
+	if _, err := db.Pool.Exec(ctx, `UPDATE collections SET body=body||jsonb_build_object('logoUnit',$2::text) WHERE policy_id=$1`, half, half+"000de14001"); err != nil {
+		t.Fatal(err)
+	}
 	// No imaged asset at all: nothing to re-derive, never visited.
 	empty := strings.Repeat("a", 56)
 	catalogAsset(t, db, empty, "000de14001", "1", "Unimaged", "", 5)
 	refresh(t, db, empty)
 
-	for i, want := range []int{2, 2, 1, 0} { // 111, 222 | 333, 444 | 999 | drained
+	for i, want := range []int{2, 2, 2, 0} { // 111, 222 | 333, 444 | ddd, 999 | drained
 		if n, err := db.BackfillCollectionArt(ctx, 2); err != nil || n != want {
 			t.Fatalf("pass %d settled %d, want %d: %v", i+1, n, want, err)
 		}
@@ -229,9 +254,55 @@ func TestDormantCollectionArtIsRederivedInBoundedPasses(t *testing.T) {
 	if String(c, "logo") != "https://example.com/nft.png" || String(c, "latestMintImage") != "https://example.com/nft.png" || String(c, "latestMintUnit") != https+"000de14001" || c["logoUnit"] != nil || c["mediaArtRule"] != float64(collectionArtRule) {
 		t.Fatalf("non-IPFS policy: %v", c)
 	}
+	c, _ = db.Collection(ctx, shared)
+	if c["mediaArtRule"] != nil || String(c, "logo") != "ipfs://nft1" || String(c, "logoUnit") != shared+"000de14001" {
+		t.Fatalf("row served by both units was queued: %v", c)
+	}
+	if _, unit, err := db.StoredLatestMint(ctx, shared); err != nil || unit != shared+"000de14009" {
+		t.Fatalf("collection page unit for the shared-image row: %q %v", unit, err)
+	}
+	c, _ = db.Collection(ctx, half)
+	if c["mediaArtRule"] != float64(collectionArtRule) || String(c, "logo") != "ipfs://nft5" || String(c, "bannerUnit") != half+"000de14005" || String(c, "logoUnit") != half+"000de14005" {
+		t.Fatalf("row with one unit key not re-derived: %v", c)
+	}
+	c, _ = db.Collection(ctx, served)
+	if c["mediaArtRule"] != nil || String(c, "logoUnit") != served+"000de14001" || c["latestMintUnit"] != nil {
+		t.Fatalf("row served by unit was queued: %v", c)
+	}
 	c, _ = db.Collection(ctx, empty)
 	if c["mediaArtRule"] != nil {
 		t.Fatalf("policy with no imaged asset visited: %v", c)
+	}
+}
+
+// A policy whose refresh fails is reported and retried, and the others in the
+// batch still settle.
+func TestArtPassContinuesPastAPolicyThatFails(t *testing.T) {
+	db := catalogDB(t)
+	ctx := context.Background()
+	var policies []string
+	for _, ch := range []string{"1", "2", "3"} {
+		p := strings.Repeat(ch, 56)
+		exampleShapedPolicy(t, db, p)
+		refresh(t, db, p)
+		asPublishedBefore(t, db, p, "ipfs://token")
+		policies = append(policies, p)
+	}
+	// The middle policy cannot be updated.
+	if _, err := db.Pool.Exec(ctx, `CREATE FUNCTION refuse_art_update() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'refused'; END $$;
+CREATE TRIGGER refuse_art BEFORE UPDATE ON collections FOR EACH ROW WHEN (OLD.policy_id = '`+policies[1]+`') EXECUTE FUNCTION refuse_art_update()`); err != nil {
+		t.Fatal(err)
+	}
+	n, err := db.BackfillCollectionArt(ctx, 10)
+	if err == nil || !strings.Contains(err.Error(), policies[1]) || n != 2 {
+		t.Fatalf("pass settled %d with error %v, want 2 and the failing policy", n, err)
+	}
+	for i, p := range policies {
+		c, _ := db.Collection(ctx, p)
+		settled := c["mediaArtRule"] == float64(collectionArtRule)
+		if settled != (i != 1) {
+			t.Fatalf("policy %d settled=%v: %v", i, settled, c)
+		}
 	}
 }
 
