@@ -1,6 +1,10 @@
 import { isIpfsMedia } from "@/lib/art";
 
-export type AssetMediaVariant = "thumb256" | "thumb512" | "large" | "original";
+/**
+ * `thumb256`, `thumb512` and `still` are always a still first frame, so cards, grids and
+ * banners never download an animation. `large` keeps a GIF animated (asset page only).
+ */
+export type AssetMediaVariant = "thumb256" | "thumb512" | "large" | "still" | "original";
 
 const UNIT = /^[0-9a-f]+$/;
 

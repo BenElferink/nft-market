@@ -399,7 +399,7 @@ const server = createServer(async (req, res) => {
       res.writeHead(200, { "content-type": "image/svg+xml", "cache-control": "public, max-age=60", "access-control-allow-origin": "*" });
       return res.end(`<svg xmlns="http://www.w3.org/2000/svg" width="384" height="384"><rect width="384" height="384" fill="#0ea5e9"/></svg>`);
     }
-    const assetMedia = path.match(/^\/ipfs\/asset\/([0-9a-f]+)\/(thumb256|thumb512|large|original)$/);
+    const assetMedia = path.match(/^\/ipfs\/asset\/([0-9a-f]+)\/(thumb256|thumb512|large|still|original)$/);
     if (assetMedia) {
       // Mirrors the API route: catalogued image units serve bytes, everything else is a no-store 404.
       if (!mediaEnabled || (assetMedia[1] !== mediaUnit && !(mediaIpfsEverywhere && catalog.collections.some(row => assetMedia[1] === `${row.policyId}416c706861`)))) { res.writeHead(404, { "cache-control": "no-store", "access-control-allow-origin": "https://aggro.pro" }); return res.end(); }

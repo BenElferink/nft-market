@@ -77,8 +77,10 @@ func TestAssetURLVariants(t *testing.T) {
 		{"thumb512", false, "https://" + fp + ".preview.nftcdn.io/image?size=512"},
 		{"large", false, "https://" + fp + ".preview.nftcdn.io/image?size=1024"},
 		{"original", false, "https://" + fp + ".preview.nftcdn.io/image"},
-		{"thumb256", true, "https://" + fp + ".preview.nftcdn.io/preview?size=256"},
-		{"thumb512", true, "https://" + fp + ".preview.nftcdn.io/preview?size=512"},
+		{"still", false, "https://" + fp + ".preview.nftcdn.io/image?size=1024"},
+		{"thumb256", true, "https://" + fp + ".preview.nftcdn.io/image?size=256"},
+		{"thumb512", true, "https://" + fp + ".preview.nftcdn.io/image?size=512"},
+		{"still", true, "https://" + fp + ".preview.nftcdn.io/image?size=1024"},
 		{"large", true, "https://" + fp + ".preview.nftcdn.io/preview?size=1024"},
 		{"original", true, "https://" + fp + ".preview.nftcdn.io/image"},
 	} {

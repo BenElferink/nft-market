@@ -108,14 +108,18 @@ func newSigner(suffix string, key secretBytes) *Signer {
 	return s
 }
 
-// Variant names exposed by the API route.
-var variantSize = map[string]string{"thumb256": "256", "thumb512": "512", "large": "1024", "original": ""}
+// Variant names exposed by the API route. "still" is the 1024 px variant that
+// never animates (banners and other hero art on listing pages); "large" is the
+// one sized variant that keeps a GIF animated (the asset page).
+var variantSize = map[string]string{"thumb256": "256", "thumb512": "512", "large": "1024", "still": "1024", "original": ""}
 
 // ValidVariant reports whether variant is a served variant name.
 func ValidVariant(variant string) bool { _, ok := variantSize[variant]; return ok }
 
-// AssetURL returns the signed upstream URL for a unit and variant. GIF assets
-// use the preview endpoint for the sized variants; original is always /image.
+// AssetURL returns the signed upstream URL for a unit and variant. /image?size=N
+// is always a still first frame, so thumbnails and "still" use it for every
+// asset. Only "large" of a GIF asset uses /preview, which keeps it animated;
+// original is always /image.
 func (s *Signer) AssetURL(unit, variant string, gif bool) (string, bool) {
 	size, ok := variantSize[variant]
 	if !ok {
@@ -127,7 +131,7 @@ func (s *Signer) AssetURL(unit, variant string, gif bool) (string, bool) {
 	}
 	path, query := "/image", ""
 	if size != "" {
-		if gif {
+		if gif && variant == "large" {
 			path = "/preview"
 		}
 		query = "size=" + size + "&"
