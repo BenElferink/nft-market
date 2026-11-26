@@ -111,52 +111,57 @@ func (r *checkpointRig) process(ctx context.Context) error {
 // input: no second open, the same SQL effects and acknowledgement as an
 // ordinary reused-proof pull, under pull 2's own fence and final proof.
 func TestNativePrefetchFeedsNextDiscoveryPull(t *testing.T) {
-	traces := captureTraces(t)
-	r, src := newPrefetchRig(t, 3)
-	next := r.successor(1, fwd(1))
-	src.successors = append(src.successors, next)
-	first := r.stream(r.startPoint(0), true, fwd(0))
-	if err := r.pull(first); err != nil {
-		t.Fatal(err)
-	}
-	waitParkedPrefetch(t, r.e)
-	opened, prevs := src.openedSuccessors()
-	if len(opened) != 1 || *opened[0].Point != r.originals[0].Point || opened[0].Height != r.originals[0].Height || opened[0].CoveredSlot != r.originals[0].Point.Slot || prevs[0] != provider.ChainStream(first) {
-		t.Fatalf("successor opened at %+v from %v", opened, prevs)
-	}
-	sessionsBefore := r.sessions.Load()
-	if err := r.process(r.ctx); err != nil {
-		t.Fatal(err)
-	}
-	r.wantOpens("proved")
-	if r.sessions.Load() != sessionsBefore+1 {
-		t.Fatal("prefetched pull skipped or repeated its final independent proof", r.sessions.Load()-sessionsBefore)
-	}
-	if r.cursorHeight() != r.decoded[1].Height || len(next.acks) != 1 || len(next.adopted) != 1 {
-		t.Fatal("prefetched pull did not commit, adopt and acknowledge", r.cursorHeight(), next.acks, next.adopted)
-	}
-	if next.adopted[0].Fence == opened[0].Fence || next.acks[0].Fence != next.adopted[0].Fence {
-		t.Fatal("acknowledged under the producing job's fence", next.adopted[0].Fence, next.acks[0].Fence)
-	}
-	lines := traces.lines(t)
-	if len(lines) != 2 || lines[0]["prefetch_next"] != "started" || lines[1]["prefetch"] != "used" || lines[1]["checkpoint_proof"] != "reused" {
-		t.Fatalf("traces %v", lines)
-	}
-	prefetched := r.commitSnapshot(next.acks)
-
+	snapshots := map[string]string{}
+	t.Run("prefetch", func(t *testing.T) {
+		traces := captureTraces(t)
+		r, src := newPrefetchRig(t, 3)
+		next := r.successor(1, fwd(1))
+		src.successors = append(src.successors, next)
+		first := r.stream(r.startPoint(0), true, fwd(0))
+		if err := r.pull(first); err != nil {
+			t.Fatal(err)
+		}
+		waitParkedPrefetch(t, r.e)
+		opened, prevs := src.openedSuccessors()
+		if len(opened) != 1 || *opened[0].Point != r.originals[0].Point || opened[0].Height != r.originals[0].Height || opened[0].CoveredSlot != r.originals[0].Point.Slot || prevs[0] != provider.ChainStream(first) {
+			t.Fatalf("successor opened at %+v from %v", opened, prevs)
+		}
+		sessionsBefore := r.sessions.Load()
+		if err := r.process(r.ctx); err != nil {
+			t.Fatal(err)
+		}
+		r.wantOpens("proved")
+		if r.sessions.Load() != sessionsBefore+1 {
+			t.Fatal("prefetched pull skipped or repeated its final independent proof", r.sessions.Load()-sessionsBefore)
+		}
+		if r.cursorHeight() != r.decoded[1].Height || len(next.acks) != 1 || len(next.adopted) != 1 {
+			t.Fatal("prefetched pull did not commit, adopt and acknowledge", r.cursorHeight(), next.acks, next.adopted)
+		}
+		if next.adopted[0].Fence == opened[0].Fence || next.acks[0].Fence != next.adopted[0].Fence {
+			t.Fatal("acknowledged under the producing job's fence", next.adopted[0].Fence, next.acks[0].Fence)
+		}
+		lines := traces.lines(t)
+		if len(lines) != 2 || lines[0]["prefetch_next"] != "started" || lines[1]["prefetch"] != "used" || lines[1]["checkpoint_proof"] != "reused" {
+			t.Fatalf("traces %v", lines)
+		}
+		snapshots["prefetch"] = r.commitSnapshot(next.acks)
+	})
 	// The same two pulls without the capability: an ordinary reused-proof open.
-	plain := newCheckpointRig(t, 3)
-	plain.depth.Store(4 * provider.ImmutableSlots)
-	if err := plain.pull(plain.stream(plain.startPoint(0), true, fwd(0))); err != nil {
-		t.Fatal(err)
-	}
-	second := plain.stream(plain.startPoint(1), true, fwd(1))
-	if err := plain.pull(second); err != nil {
-		t.Fatal(err)
-	}
-	plain.wantOpens("proved", "reused")
-	if want := plain.commitSnapshot(second.acks); prefetched != want {
-		t.Fatalf("prefetch changed SQL or ack:\n prefetched: %s\n ordinary:   %s", prefetched, want)
+	t.Run("ordinary", func(t *testing.T) {
+		r := newCheckpointRig(t, 3)
+		r.depth.Store(4 * provider.ImmutableSlots)
+		if err := r.pull(r.stream(r.startPoint(0), true, fwd(0))); err != nil {
+			t.Fatal(err)
+		}
+		second := r.stream(r.startPoint(1), true, fwd(1))
+		if err := r.pull(second); err != nil {
+			t.Fatal(err)
+		}
+		r.wantOpens("proved", "reused")
+		snapshots["ordinary"] = r.commitSnapshot(second.acks)
+	})
+	if snapshots["prefetch"] == "" || snapshots["prefetch"] != snapshots["ordinary"] {
+		t.Fatalf("prefetch changed SQL or ack:\n prefetched: %s\n ordinary:   %s", snapshots["prefetch"], snapshots["ordinary"])
 	}
 }
 
