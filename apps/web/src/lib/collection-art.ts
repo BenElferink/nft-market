@@ -37,16 +37,16 @@ function storedArtUnit(collection: CollectionRecord, which: "logo" | "banner"): 
  */
 export function collectionArt(collection: CollectionRecord, latestMintImage?: string, latestMintUnit?: string) {
   const unit = collectionMintUnit(collection, latestMintImage, latestMintUnit);
-  if (unit) return { banner: apiMediaUrl(unit, "large"), logo: apiMediaUrl(unit, "thumb512") };
+  if (unit) return { banner: apiMediaUrl(unit, "still"), logo: apiMediaUrl(unit, "thumb512") };
   const mint = latestMintImage?.trim() || collection.latestMintImage?.trim() || "";
   const options = { mediaOwnerSet: collectionMediaLocked(collection) };
-  const resolve = (which: "logo" | "banner", variant: "thumb512" | "large") => {
+  const resolve = (which: "logo" | "banner", variant: "thumb512" | "still") => {
     const value = collectionMediaRef(collection[which], mint, options);
     if (!isIpfsMedia(value)) return value;
     const stored = storedArtUnit(collection, which);
     return stored ? apiMediaUrl(stored, variant) : collectionStockPath(which);
   };
-  return { banner: resolve("banner", "large"), logo: resolve("logo", "thumb512") };
+  return { banner: resolve("banner", "still"), logo: resolve("logo", "thumb512") };
 }
 
 /** Crawler image for a collection page: an absolute API thumbnail by unit, a non-IPFS URL, else stock art. */

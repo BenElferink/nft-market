@@ -4,7 +4,7 @@ import { UNIT_ALPHA, waitForHomeDesks } from "./design-lock";
 const apiURL = `http://127.0.0.1:${Number(process.env.PLAYWRIGHT_API_PORT ?? 43110)}`;
 const cid = "QmSRFNTxHizrcoXuNb2oKbkSgKpt6npXw8PN7WEh6hLSbQ";
 const fileMedia = (index: number, directory = false) => `${apiURL}/ipfs/asset/${UNIT_ALPHA}/files/${index}${directory ? "/" : ""}`;
-const assetMedia = (variant: "thumb256" | "thumb512" | "large" | "original") => `${apiURL}/ipfs/asset/${UNIT_ALPHA}/${variant}`;
+const assetMedia = (variant: "thumb256" | "thumb512" | "large" | "still" | "original") => `${apiURL}/ipfs/asset/${UNIT_ALPHA}/${variant}`;
 const mediaRequests = `${apiURL}/ipfs/**`;
 /** True for a browser request to the legacy `/ipfs/{cid}` route (anything under /ipfs/ but the asset route). */
 const cidRequest = (url: string) => /^https?:\/\/[^/]+\/ipfs\/(?!asset\/)/.test(url);
@@ -394,7 +394,7 @@ test("every storefront surface loads media by unit and requests no /ipfs/{cid} U
   expect(requested.filter(url => url.includes("/ipfs/asset/")).length).toBeGreaterThan(0);
   expect(requested.some(url => url.includes(`/ipfs/asset/${"a".repeat(56)}416c706861/files/0`))).toBe(true);
   // Derived art: the stored head lacks latestMintUnit, so the hero must use the desk's live unit, not stock art.
-  for (const variant of ["large", "thumb512"]) expect(requested.some(url => url.startsWith(`${apiURL}/ipfs/asset/${"b".repeat(56)}416c706861/${variant}`)), variant).toBe(true);
+  for (const variant of ["still", "thumb512"]) expect(requested.some(url => url.startsWith(`${apiURL}/ipfs/asset/${"b".repeat(56)}416c706861/${variant}`)), variant).toBe(true);
 });
 
 test("a video that is the main image plays from files/0 with no /ipfs/{cid} request", async ({ page, request }) => {

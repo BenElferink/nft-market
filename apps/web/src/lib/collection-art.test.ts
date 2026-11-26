@@ -24,10 +24,10 @@ describe("collection artwork", () => {
     const api = (variant: string) => `https://api.aggro.pro/ipfs/asset/${unit}/${variant}`;
     const withUnit = { ...base, latestMintUnit: unit } as CollectionRecord;
 
-    it("serves derived logo as thumb512 and banner as large", () => {
-      expect(collectionArt(withUnit)).toEqual({ logo: api("thumb512"), banner: api("large") });
+    it("serves derived logo as thumb512 and banner as still", () => {
+      expect(collectionArt(withUnit)).toEqual({ logo: api("thumb512"), banner: api("still") });
       // Stored derived URLs (the legacy gateway image) are replaced too.
-      expect(collectionArt({ ...withUnit, logo: "https://gateway.pinata.cloud/ipfs/QmHash", banner: "https://gateway.pinata.cloud/ipfs/QmHash" })).toEqual({ logo: api("thumb512"), banner: api("large") });
+      expect(collectionArt({ ...withUnit, logo: "https://gateway.pinata.cloud/ipfs/QmHash", banner: "https://gateway.pinata.cloud/ipfs/QmHash" })).toEqual({ logo: api("thumb512"), banner: api("still") });
       expect(collectionMintUnit(withUnit)).toBe(unit);
     });
     it("keeps the unchanged path without a unit", () => {
@@ -65,12 +65,12 @@ describe("collection artwork", () => {
       expect(collectionMintUnit({ ...base, latestMintUnit: unit.toUpperCase() } as CollectionRecord)).toBe(unit.toUpperCase());
     });
     it("an explicit mint unit takes precedence and serves derived art", () => {
-      expect(collectionArt(base, "ipfs://QmHash", unit)).toEqual({ logo: api("thumb512"), banner: api("large") });
+      expect(collectionArt(base, "ipfs://QmHash", unit)).toEqual({ logo: api("thumb512"), banner: api("still") });
       expect(collectionOgImage(base, "ipfs://QmHash", unit)).toBe(api("thumb512"));
     });
     it("loads a stored IPFS logo or banner by its own in-policy unit, else stock art", () => {
       const stored = { ...base, mediaOwnerSet: true, logo: `ipfs://${cid}/l.png`, banner: `ipfs://${cid}/b.png`, logoUnit: unit, bannerUnit: unit } as CollectionRecord;
-      expect(collectionArt(stored)).toEqual({ logo: api("thumb512"), banner: api("large") });
+      expect(collectionArt(stored)).toEqual({ logo: api("thumb512"), banner: api("still") });
       expect(collectionOgImage(stored)).toBe(api("thumb512"));
       const foreign = { ...stored, logoUnit: `${"b".repeat(56)}00`, bannerUnit: "" } as CollectionRecord;
       expect(collectionArt(foreign)).toEqual({ logo: "/art/logo.svg", banner: "/art/banner.svg" });
@@ -84,11 +84,11 @@ describe("collection artwork", () => {
       const stored = { ...base, logo: `ipfs://${cid}`, banner: `${P}${cid}`, logoUnit, bannerUnit } as CollectionRecord;
       expect(collectionArt(stored)).toEqual({
         logo: `https://api.aggro.pro/ipfs/asset/${logoUnit}/thumb512`,
-        banner: `https://api.aggro.pro/ipfs/asset/${bannerUnit}/large`,
+        banner: `https://api.aggro.pro/ipfs/asset/${bannerUnit}/still`,
       });
       // Owner-locked IPFS art keeps its own unit; the latest-mint unit still wins when derived.
-      expect(collectionArt({ ...stored, mediaOwnerSet: true } as CollectionRecord).banner).toBe(`https://api.aggro.pro/ipfs/asset/${bannerUnit}/large`);
-      expect(collectionArt({ ...stored, latestMintUnit: unit } as CollectionRecord)).toEqual({ logo: api("thumb512"), banner: api("large") });
+      expect(collectionArt({ ...stored, mediaOwnerSet: true } as CollectionRecord).banner).toBe(`https://api.aggro.pro/ipfs/asset/${bannerUnit}/still`);
+      expect(collectionArt({ ...stored, latestMintUnit: unit } as CollectionRecord)).toEqual({ logo: api("thumb512"), banner: api("still") });
     });
     it("shows stock art for IPFS art without a usable unit", () => {
       const other = `${"b".repeat(56)}000de14002`;

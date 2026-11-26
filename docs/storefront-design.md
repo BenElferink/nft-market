@@ -405,6 +405,11 @@ with `decoding="auto"` so the browser chooses decode scheduling. Other image
 media retains async decoding and lazy thumbnails. These hints never delay the
 source, replace pending images, or change explicit retry/fallback behavior.
 
+Animation is limited to the asset detail view. Cards, grids, logos, activity rows and
+collection banners request still variants (`thumb256`, `thumb512`, `still`), so an
+animated GIF shows its first frame there; the detail media (`large`) and Open original
+(`original`) keep the animation. See [media delivery](media-delivery.md).
+
 ## Local verification
 
 Use Node 24.21 or newer within Node 24, as required by `package.json`, and run `pnpm lint`, `pnpm typecheck`, focused Vitest component tests,

@@ -11,6 +11,7 @@ describe("apiMediaUrl", () => {
     expect(apiMediaUrl(unit, "thumb256")).toBe(`https://api.example.test/ipfs/asset/${unit}/thumb256`);
     expect(apiMediaUrl(unit.toUpperCase(), "large")).toBe(`https://api.example.test/ipfs/asset/${unit}/large`);
     expect(apiMediaUrl(unit, "original")).toMatch(/\/original$/);
+    expect(apiMediaUrl(unit, "still")).toBe(`https://api.example.test/ipfs/asset/${unit}/still`);
   });
 
   it("defaults to the production API and builds card candidates", () => {

@@ -90,7 +90,8 @@ func TestAssetRoutePrefersLiteralOverIPFSWildcardAndVariantsMap(t *testing.T) {
 		gif                  bool
 	}{
 		{"thumb256", "/image", "size=256", false}, {"thumb512", "/image", "size=512", false}, {"large", "/image", "size=1024", false}, {"original", "/image", "", false},
-		{"thumb256", "/preview", "size=256", true}, {"thumb512", "/preview", "size=512", true}, {"large", "/preview", "size=1024", true}, {"original", "/image", "", true},
+		{"still", "/image", "size=1024", false},
+		{"thumb256", "/image", "size=256", true}, {"thumb512", "/image", "size=512", true}, {"still", "/image", "size=1024", true}, {"large", "/preview", "size=1024", true}, {"original", "/image", "", true},
 	} {
 		h := newAssetHarness("preprod", store.AssetImage{Listed: true, GIF: test.gif}, okUpstream)
 		w := h.get("/ipfs/asset/"+assetTestUnit+"/"+test.variant, nil)

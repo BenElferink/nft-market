@@ -131,8 +131,9 @@ the asset gallery) load from the API asset route, never from a provider URL:
 `apps/web/src/lib/api-media.ts` from `NEXT_PUBLIC_API_URL`. Cards use
 `thumb256` as `src` with `thumb256 256w, thumb512 512w` as `srcset` and the
 layout's `sizes`; activity rows use `thumb256`; the asset detail view uses
-`large`, and Open original links to `original`. Animated GIF previews come from
-the API. The variants are used only for image media with a unit. On the asset
+`large`, and Open original links to `original`. Only those two keep a GIF
+animated; cards, grids, logos, activity rows and banners show a still first frame (see
+the variant table). The variants are used only for image media with a unit. On the asset
 detail view, HTML, audio and video files with a unit load from the files route (see
 below), including media that is also the catalogue's top-level image field (the
 indexer derives `image` from `files[0]`, so it is `files/0`). Models and other files use the files route too. Owner `/media/{id}` uploads, `data:` URIs
@@ -287,12 +288,16 @@ literal `asset` segment takes precedence over the `/ipfs/{content...}` wildcard.
 
 | Variant | Upstream |
 | --- | --- |
-| `thumb256`, `thumb512`, `large` | `/image?size=256`, `512`, `1024` |
+| `thumb256`, `thumb512`, `large`, `still` | `/image?size=256`, `512`, `1024`, `1024` |
 | `original` | `/image` |
 
-GIF assets (a `files[].mime` of `image/gif`, or an image path ending `.gif`)
-serve the three sized variants from `/preview?size=N`; `original` stays on
-`/image`. Any other variant is 404. `unit` must be a valid Cardano unit; CIP-68
+`/image?size=N` is always a still first frame (WebP), so `thumb256`, `thumb512` and
+`still` never animate. `still` is the 1024 px variant for banners and other hero art
+on listing pages. GIF assets (a `files[].mime` of `image/gif`, or an image path ending
+`.gif`) serve `large` from `/preview?size=1024`, which stays animated, so the asset
+page's main media animates; `original` stays on `/image` and is the full animation.
+Before #316 every sized GIF variant came from `/preview`: an animated ORE `thumb512` was
+3.9 MB, `thumb256` 1.3 MB and `large` 15 MB. Any other variant is 404. `unit` must be a valid Cardano unit; CIP-68
 reference tokens (`000643b0`) are 404 because nftcdn serves the user token.
 
 **Gate.** The unit must exist in `catalogue.assets` (`chain='cardano'`) with a
@@ -343,12 +348,12 @@ mint's unit as optional `latestMintUnit` on `CollectionRecord` and `CollectionDe
 (the newest NFT with an image, never a CIP-68 `000643b0` reference token; absent
 when there is none). When it is a valid asset unit and the collection is not
 owner-locked, the storefront loads the logo from `thumb512` and the banner from
-`large` through `/ipfs/asset` (`collectionArt` in `apps/web/src/lib/collection-art.ts`),
+`still` through `/ipfs/asset` (`collectionArt` in `apps/web/src/lib/collection-art.ts`),
 and collection OG/Twitter metadata uses the absolute `thumb512` URL. Owner uploads
 (`/media/{id}`, or `mediaOwnerSet`) never use the latest-mint unit. Without it, a
 stored IPFS logo or banner with a valid in-policy `logoUnit` / `bannerUnit` (see
 [collection art units](#collection-art-units)) loads from that unit's `thumb512` /
-`large`, owner-locked art included, because a raw CID can be an unresized original or
+`still`, owner-locked art included, because a raw CID can be an unresized original or
 hang until the gateway's upstream timeout. Any other value keeps its stored image URL
 path. A failed image shows the stock
 `/art/logo.svg` or `/art/banner.svg`, with no Pinata fallback; if the unit's asset was
@@ -489,6 +494,12 @@ Deploy the public-only API image and remove `PINATA_GATEWAY_TOKEN` from
 `public/backend-api` as part of a reviewed API-only rollout for an existing cluster.
 The general Secret loader can roll other workloads. Preserve contract release,
 trading state, indexers and database.
+
+**Storefront banner rollout order (#316).** The `still` variant is new. Deploy the API
+before the storefront that asks for it: an older API answers `still` with 404 and the
+banner shows stock art. A newer API with an older storefront only makes thumbnails and
+logos static; the banner stays animated until the storefront deploys. Browsers and the
+edge can hold the previous animated `thumb*` responses for up to a day.
 
 **Storefront image rollout order (`/ipfs/asset`).** The storefront has no switch
 back to the old image path. Before promoting a storefront build that loads NFT
