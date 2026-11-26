@@ -412,8 +412,12 @@ without them.
 that the desk's keyset pages read. It takes no arguments. Run it like the media
 backfill (same workload configuration, `MARKET_IS_LIVE=false`, the temporary
 owner connection string in `DATABASE_URL`, `DATABASE_OWNER_URL_FILE` unset).
-The bound is two hours. The output is `index`,
-`applied`, `baseIdentity` and `tradingEnabled:false`.
+The bound is two hours: an exception to the 30-minute deadline of the fixed owner
+commands, because a concurrent build over every asset outlasts it. The same bound
+is set as the session's `statement_timeout` (less 30 seconds), so a build that
+runs out stops on the server and releases its locks, leaving an INVALID index
+(see **Failure**). The output is `index`, `applied`, `baseIdentity` and
+`tradingEnabled:false`.
 
 **Before starting.**
 
@@ -428,6 +432,14 @@ The bound is two hours. The output is `index`,
   order of the affected NFTs. A non-zero second count shows those NFTs as
   unlisted in their collection, never twice and never missing.
 
+- Pick the window. Not between 03:00 and 03:45 UTC: the nightly backup holds a
+  repeatable-read snapshot for at least 16 minutes, and the build's wait phases
+  block on it. Not while a broker release is in progress, nor overlapping one.
+- Record the history pull's `discover` commit time per KB (`commit_ms` over the
+  batch size) for the 6 hours before the build. Every new asset row now writes
+  one more index entry on a 1-vCPU database whose history commit paces the chain
+  walk.
+
 **Release order.** The API image works with or without the index, so the order is
 free. The usual order is:
 
@@ -438,13 +450,16 @@ free. The usual order is:
    broker, but it adds load to a CPU-bound database for its duration.
 3. Deploy the storefront, which reads `nextAssetCursor`. It also works against an
    API without cursors, by offset.
+4. Record the same `discover` commit time per KB for the 6 hours after the build,
+   and put both on #267 with the live desk timings.
 
 **Failure.** A cancelled or failed build (shell disconnect, bound, a lock or
 deadlock in its final phase) can leave `catalogue.assets_desk_name` INVALID.
 The command then refuses to continue, and the API keeps warning. Inspect it with
 `SELECT indisvalid FROM pg_index WHERE indexrelid='catalogue.assets_desk_name'::regclass`.
-Then drop it as the owner with `DROP INDEX CONCURRENTLY catalogue.assets_desk_name`
-and rerun. Nothing else depends on it.
+The command never drops an index. The owner drops it with
+`DROP INDEX CONCURRENTLY catalogue.assets_desk_name`, then reruns the command,
+in a window chosen as above. Nothing else depends on the index.
 
 **Rollback.** Roll the API or the storefront back to the previous image. Neither
 needs a schema change. The previous images ignore the index, and an index left

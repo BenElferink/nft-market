@@ -297,12 +297,16 @@ database, `/app/entrypoint operator install-assets-desk-name-index-v1` builds it
 with `CREATE INDEX CONCURRENTLY`: reads and writes of `catalogue.assets`
 continue, and the build runs without parallel workers. This is not a fixed
 upgrade, because a concurrent build over every asset outlasts the 56-second fixed
-window. It is an ordinary owner operator command with a two-hour bound (see
+window. It is an ordinary owner operator command with a two-hour bound, an
+explicit exception to the 30-minute owner deadline above (see
 [operator maintenance](operator-maintenance.md#collection-desk-keyset-index-267)).
 It requires an idle maintenance fence, holds the maintenance lock while it builds,
 and never drops or repairs an index. An existing index is only verified: an exact
 valid one answers `applied:false`, and anything else, including an INVALID index
-left by a cancelled build, is refused.
+left by a cancelled build, is refused. To recover from an INVALID index, the
+owner runs `DROP INDEX CONCURRENTLY catalogue.assets_desk_name` and reruns the
+command. A build that reaches its bound is stopped by the server
+(`statement_timeout`), so it releases the fence and locks rather than running on.
 
 `baseline.VerifyAssetsDeskNameIndex` checks the exact definition, validity and
 owner. The API runs it at startup and only logs a warning when it fails: the desk

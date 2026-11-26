@@ -36,7 +36,8 @@ import (
 //	name asc    lname ASC,  aname ASC,  id ASC
 //	name desc   lname DESC, aname DESC, id DESC
 //
-// lname is the lower-cased display name ('' when missing) cut to 256 characters
+// lname is the lower-cased display name, or the hex asset name when it is
+// missing or empty (as an unlisted NFT displays it), cut to 256 characters
 // (see deskUnlistedName), aname the hex asset name (the unit's suffix within one
 // policy) and id the row's body id. U rows are unlisted, priced 0 and have id
 // 'asset:'||unit.
@@ -143,7 +144,7 @@ const deskNFT = `left(lower(a.asset_name),8) NOT IN ('000643b0','0014df10','001b
 //   - "quantity IS NOT DISTINCT FROM '1'" filters as quantity='1' does without
 //     matching the trigram indexes' partial predicate, through which the planner
 //     probed the join at ~450 buffers a listing.
-const deskListedRows = `SELECT body,listed,price,left(COALESCE(lower(body->>'name'),''),256) AS lname,aname,body->>'id' AS id,asset_name,unit FROM (
+const deskListedRows = `SELECT body,listed,price,left(lower(COALESCE(NULLIF(body->>'name',''),aname)),256) AS lname,aname,body->>'id' AS id,asset_name,unit FROM (
  SELECT l.body || jsonb_strip_nulls(jsonb_build_object('name',a.body->>'name','image',a.body->>'image',
     'files',a.body->'files','description',a.body->'description','traits',a.body->'traits')) || CASE WHEN a.body ? 'metadata' THEN jsonb_build_object('metadata',a.body->'metadata') ELSE '{}'::jsonb END
     || CASE WHEN l.body ? 'marketOrder' THEN '{}'::jsonb ELSE jsonb_build_object('asset',(l.body->'asset')||jsonb_build_object('quantity',a.quantity)) END AS body,

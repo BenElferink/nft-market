@@ -4,6 +4,7 @@ import (
 	"context"
 	_ "embed"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -81,6 +82,18 @@ func InstallAssetsDeskNameIndex(ctx context.Context, conn *pgx.Conn) (bool, erro
 	// One process, no parallel workers: the database serves the API meanwhile.
 	if _, err := conn.Exec(ctx, `SET max_parallel_maintenance_workers=0`); err != nil {
 		return false, err
+	}
+	// The caller's bound only closes the client socket; the server would keep
+	// building, and holding the fence, until it finished. Stop it server-side
+	// first, so a timed-out build ends (leaving an INVALID index) and unlocks.
+	if deadline, ok := ctx.Deadline(); ok {
+		limit := time.Until(deadline) - 30*time.Second
+		if limit < time.Second {
+			return false, errors.New("assets desk index bound too short")
+		}
+		if _, err := conn.Exec(ctx, fmt.Sprintf(`SET statement_timeout=%d`, limit.Milliseconds())); err != nil {
+			return false, err
+		}
 	}
 	if _, err := conn.Exec(ctx, assetsDeskNameIndexSQL); err != nil {
 		return false, errors.New("assets desk index build failed; inspect any invalid index before retrying")

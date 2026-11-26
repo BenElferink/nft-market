@@ -5,6 +5,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/benelferink/nft-market/backend/baseline"
 	"github.com/jackc/pgx/v5"
@@ -79,6 +80,14 @@ func TestAssetsDeskNameIndexRefusesADifferentIndexOrBusyFence(t *testing.T) {
 		t.Fatal("built beside another maintenance operation", applied, err)
 	}
 	exec(t, other, `SELECT pg_advisory_unlock(1095191378)`)
+	// A bound too short to leave the server its own timeout builds nothing.
+	short, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	if applied, err := baseline.InstallAssetsDeskNameIndex(short, c); err == nil || applied {
+		t.Fatal("built under a bound with no server-side timeout", applied, err)
+	}
+	exec(t, c, `SELECT 1 WHERE to_regclass('catalogue.assets_desk_name') IS NULL`)
+	exec(t, c, `RESET statement_timeout`)
 	if applied, err := baseline.InstallAssetsDeskNameIndex(ctx, c); err != nil || !applied {
 		t.Fatal(applied, err)
 	}

@@ -16,11 +16,12 @@ import (
 )
 
 // deskOracle is the pre-keyset desk (browseAssetRows, its filters and ORDER BY)
-// with the intended order changes: a missing name sorts as an empty one, names
+// with the intended order changes: a missing or empty name sorts as the hex asset
+// name in both streams, names
 // compare on their first 256 characters, and name DESC reverses its whole key.
 func deskOracle(t *testing.T, db *DB, policy string, o BrowseOptions) []Document {
 	t.Helper()
-	name := `left(COALESCE(lower(body->>'name'),''),256)`
+	name := `left(lower(COALESCE(NULLIF(body->>'name',''),substr(unit,57))),256)`
 	order := `listed DESC,price ASC,` + name + `,unit,body->>'id'`
 	switch {
 	case o.Sort == "name" && o.Direction == "desc":
