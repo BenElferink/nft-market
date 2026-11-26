@@ -3,6 +3,8 @@ package store
 import (
 	"context"
 	"errors"
+	"fmt"
+	"net"
 	"net/url"
 	"os"
 	"strings"
@@ -11,8 +13,56 @@ import (
 	"github.com/benelferink/nft-market/backend/baseline"
 	"github.com/benelferink/nft-market/backend/internal/config"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
+
+// Admission steps beyond baseline's checks. Together with baseline's Step*
+// constants they are the complete, fixed vocabulary of AdmissionError.Step.
+const (
+	StepAuth          = "auth"            // SQLSTATE 28P01 or 28000
+	StepRoleConnLimit = "role-conn-limit" // SQLSTATE 53300 (role or server connection cap)
+	StepConnect       = "connect"         // any other failure to open or use the connection
+	StepTimeout       = baseline.StepTimeout
+	StepOwner         = "owner"
+)
+
+// AdmissionError is a database startup or admission refusal that names only the
+// step that failed. Step is always one of the fixed words above or baseline's
+// Step* constants; the error never carries a host, user, role, SQLSTATE text or
+// driver message, so it is safe to log verbatim.
+type AdmissionError struct{ Step string }
+
+func (e *AdmissionError) Error() string { return "database admission failed: step=" + e.Step }
+
+// admissionFailure maps an error from the first use of a new pool connection to
+// its step. A baseline step wins; otherwise only the SQLSTATE of a server error
+// and the deadline are read, never the message.
+func admissionFailure(err error) *AdmissionError {
+	var already *AdmissionError
+	if errors.As(err, &already) {
+		return already
+	}
+	var step *baseline.StepError
+	if errors.As(err, &step) {
+		return &AdmissionError{Step: step.Step}
+	}
+	var pg *pgconn.PgError
+	if errors.As(err, &pg) {
+		switch pg.Code {
+		case "28P01", "28000":
+			return &AdmissionError{Step: StepAuth}
+		case "53300":
+			return &AdmissionError{Step: StepRoleConnLimit}
+		}
+		return &AdmissionError{Step: StepConnect}
+	}
+	var network net.Error
+	if errors.Is(err, context.DeadlineExceeded) || pgconn.Timeout(err) || (errors.As(err, &network) && network.Timeout()) {
+		return &AdmissionError{Step: StepTimeout}
+	}
+	return &AdmissionError{Step: StepConnect}
+}
 
 func databasePoolConfig(c config.Config) (*pgxpool.Config, error) {
 	if c.Runtime.Platform != config.RuntimeRender || c.Runtime.Mode != config.DatabaseRenderTLS {
@@ -111,11 +161,14 @@ func verifyOwnerBootstrap(ctx context.Context, conn *pgx.Conn) error {
 	var safe bool
 	err := conn.QueryRow(ctx, `SELECT current_user=session_user AND pg_get_userbyid(datdba)=current_user AND current_setting('server_version_num')::integer BETWEEN 180000 AND 189999 FROM pg_database WHERE datname=current_database()`).Scan(&safe)
 	if err != nil || !safe {
-		return errors.New("operator requires the actual PostgreSQL18 database owner")
+		if err != nil && admissionFailure(err).Step == StepTimeout {
+			return &AdmissionError{Step: StepTimeout}
+		}
+		return &AdmissionError{Step: StepOwner}
 	}
 	for _, group := range baseline.Groups {
 		if conn.Config().User == group || conn.Config().User == group+"_login" {
-			return errors.New("runtime identity cannot act as operator")
+			return &AdmissionError{Step: StepOwner}
 		}
 	}
 	return nil
@@ -151,7 +204,7 @@ func startPool(ctx context.Context, c config.Config, pc *pgxpool.Config, verify 
 	db := &DB{Pool: pool}
 	if err = pool.Ping(ctx); err != nil {
 		db.Close()
-		return nil, errors.New("database startup or workload admission unavailable")
+		return nil, admissionFailure(err)
 	}
 	if c.Runtime.Workload == "worker" {
 		// One extra connection, outside the shared pool, for lease renewal. The
@@ -176,7 +229,7 @@ func startPool(ctx context.Context, c config.Config, pc *pgxpool.Config, verify 
 		db.LeasePool = lease
 		if err = lease.Ping(ctx); err != nil {
 			db.Close()
-			return nil, errors.New("database lease connection unavailable")
+			return nil, fmt.Errorf("database lease connection unavailable: %w", admissionFailure(err))
 		}
 	}
 	return db, nil

@@ -65,6 +65,35 @@ key and opaque object version identity.
 Native Render connection encryption and exact-host routing are separate from
 these SQL permissions. An encrypted transport is not proof of workload grants.
 
+### Reading a refused admission
+
+A runtime that fails to connect or fails `baseline.Verify` logs
+`database admission failed: step=<step>` (the backup cron prints
+`backup database admission failed: step=<step>`). The step is a fixed word; the
+log never carries the host, login, role, SQLSTATE text or driver message. Unless
+noted, the step is the first failing check, in this order:
+
+| Step | Meaning |
+| --- | --- |
+| `auth` | The server refused the login (SQLSTATE 28P01 or 28000). |
+| `role-conn-limit` | The server refused the connection for a connection cap (SQLSTATE 53300). |
+| `connect` | Any other failure to open or use the connection. |
+| `timeout` | A connect, startup or admission-check deadline ended first. |
+| `identity` | PG18 or the baseline identity/checksum receipt is missing or differs. |
+| `forward-receipts` | A `forward_upgrades` row is unknown, or the required recovery receipt is missing or differs. |
+| `console-absent` | The console retirement receipt exists but console schemas or roles remain. |
+| `receipt-acl` | The `forward_upgrades` table's ownership or grants differ. |
+| `session-admit-fn` | The UTxO RPC reclaim receipt exists but the session admission function differs from the reviewed body. |
+| `recovery-fn` | The provider recovery admission function differs from the reviewed body. |
+| `login-capability` | The login's own privileges, memberships or connection cap differ from the workload capability. |
+| `owner` | Operator commands only: the connection is not the actual PG18 database owner. |
+
+Diagnose from the step without database access: `forward-receipts` after a
+release means the database holds a receipt this image does not know (deploy the
+newer image), `receipt-acl` or `*-fn` means the database or image was changed out
+of band, and `login-capability` means the workload's login differs from
+`LoginForGroup`.
+
 ## Explicit provider recovery forward upgrade
 
 The immutable `schema.sql`, `grants.sql` and `database_identity` checksum remain

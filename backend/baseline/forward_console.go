@@ -72,7 +72,7 @@ func verifyConsoleAbsent(ctx context.Context, q Querier) error {
 	err := q.QueryRow(ctx, `SELECT to_regnamespace('console_auth') IS NULL AND to_regnamespace('console_observe') IS NULL
  AND NOT EXISTS(SELECT FROM pg_catalog.pg_roles WHERE rolname IN ('aggro_render_console','aggro_render_console_login'))`).Scan(&absent)
 	if err != nil || !absent {
-		return errors.New("console schemas or roles remain after retirement")
+		return stepError(StepConsoleAbsent, "console schemas or roles remain after retirement", err)
 	}
 	return nil
 }

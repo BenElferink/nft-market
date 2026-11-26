@@ -64,7 +64,7 @@ func run() error {
 	defer cancel()
 	db, err := store.Open(ctx, cfg)
 	if err != nil {
-		return errors.New("backup database admission failed")
+		return admissionFailure(err)
 	}
 	defer db.Close()
 	objects, closeObjects, err := objectstore.Open(ctx, bucket, prefix)
@@ -114,6 +114,16 @@ func run() error {
 		return err
 	}
 	return json.NewEncoder(os.Stdout).Encode(result)
+}
+
+// admissionFailure names the failed admission step and nothing else: the driver
+// error can carry the database host or login, so it is never printed.
+func admissionFailure(err error) error {
+	var admission *store.AdmissionError
+	if errors.As(err, &admission) {
+		return fmt.Errorf("backup database admission failed: step=%s", admission.Step)
+	}
+	return errors.New("backup database admission failed")
 }
 
 // Reconstruction authenticates immutable bytes only. Applying them to any SQL
