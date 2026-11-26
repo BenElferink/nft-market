@@ -1,9 +1,13 @@
 package main
 
 import (
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/benelferink/nft-market/backend/internal/store"
 )
 
 func TestQualificationArguments(t *testing.T) {
@@ -56,5 +60,25 @@ func TestBackupRejectsArguments(t *testing.T) {
 	os.Args = []string{"dbbackup", "unexpected"}
 	if err := run(); err == nil {
 		t.Fatal("unexpected argument accepted")
+	}
+}
+
+func TestAdmissionFailureNamesOnlyTheStep(t *testing.T) {
+	leaky := errors.New(`failed to connect to host=db.internal user=aggro_render_backup_login: password authentication failed`)
+	for _, tc := range []struct {
+		name string
+		err  error
+		want string
+	}{
+		{"step", &store.AdmissionError{Step: "forward-receipts"}, "backup database admission failed: step=forward-receipts"},
+		{"wrapped step", fmt.Errorf("lease: %w", &store.AdmissionError{Step: "role-conn-limit"}), "backup database admission failed: step=role-conn-limit"},
+		{"no step", leaky, "backup database admission failed"},
+		{"step with driver text beside it", errors.Join(leaky, &store.AdmissionError{Step: "auth"}), "backup database admission failed: step=auth"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := admissionFailure(tc.err).Error(); got != tc.want {
+				t.Fatalf("got %q, want %q", got, tc.want)
+			}
+		})
 	}
 }

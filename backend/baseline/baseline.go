@@ -9,8 +9,10 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 const Identity = "aggro-render-v1"
@@ -211,6 +213,42 @@ type Querier interface {
 	QueryRow(context.Context, string, ...any) pgx.Row
 }
 
+// Admission steps name which runtime-admission check refused. They are a fixed
+// vocabulary of static words so a startup log can say where admission stopped
+// without catalog names, role names or driver text.
+const (
+	StepIdentity        = "identity"
+	StepForwardReceipts = "forward-receipts"
+	StepReceiptACL      = "receipt-acl"
+	StepConsoleAbsent   = "console-absent"
+	StepSessionAdmitFn  = "session-admit-fn"
+	StepRecoveryFn      = "recovery-fn"
+	StepLoginCapability = "login-capability"
+	// StepTimeout replaces the check's own step when its context deadline ended
+	// the check, which says nothing about what the database holds.
+	StepTimeout = "timeout"
+)
+
+// StepError is an admission refusal tagged with the step that produced it. Error
+// returns the unchanged static message; the cause is deliberately not retained or
+// unwrapped, so refusal mapping and logs never see driver text.
+type StepError struct {
+	Step string
+	msg  string
+}
+
+func (e *StepError) Error() string { return e.msg }
+
+// stepError tags msg with step. A check cut short by a deadline reports
+// StepTimeout instead, so a slow database is not read as a refusal.
+func stepError(step, msg string, cause error) error {
+	var network net.Error
+	if errors.Is(cause, context.DeadlineExceeded) || pgconn.Timeout(cause) || (errors.As(cause, &network) && network.Timeout()) {
+		step = StepTimeout
+	}
+	return &StepError{Step: step, msg: msg}
+}
+
 // Verify is the runtime admission check. expectedGroup is one of Groups, never
 // user input. It rejects the schema owner, privileged logins, unexpected group
 // memberships, a different PG major and a different baseline. It does not grant
@@ -223,7 +261,7 @@ func Verify(ctx context.Context, q Querier, expectedGroup string) error {
 		}
 	}
 	if !known {
-		return errors.New("unknown database workload capability")
+		return stepError(StepLoginCapability, "unknown database workload capability", nil)
 	}
 	if err := VerifyIdentity(ctx, q); err != nil {
 		return err
@@ -233,7 +271,7 @@ func Verify(ctx context.Context, q Querier, expectedGroup string) error {
 	}
 	spec, err := LoginForGroup(expectedGroup)
 	if err != nil {
-		return err
+		return stepError(StepLoginCapability, err.Error(), nil)
 	}
 	var safe bool
 	err = q.QueryRow(ctx, `SELECT current_user=session_user AND r.rolcanlogin AND r.rolinherit AND r.rolname=$2 AND r.rolconnlimit=$3 AND NOT (r.rolsuper OR r.rolcreatedb OR r.rolcreaterole OR r.rolreplication OR r.rolbypassrls)
@@ -248,7 +286,7 @@ func Verify(ctx context.Context, q Querier, expectedGroup string) error {
   AND NOT EXISTS(SELECT FROM pg_catalog.pg_namespace n WHERE n.nspname IN ('public','catalogue','application','operations','authorizer','console_auth','console_observe') AND pg_catalog.has_schema_privilege(r.oid,n.oid,'CREATE'))
   FROM pg_catalog.pg_roles r WHERE rolname=current_user`, expectedGroup, spec.Name, spec.ConnectionLimit).Scan(&safe)
 	if err != nil || !safe {
-		return errors.New("database login exceeds or differs from workload capability")
+		return stepError(StepLoginCapability, "database login exceeds or differs from workload capability", err)
 	}
 	return nil
 }
@@ -259,10 +297,10 @@ func VerifyIdentity(ctx context.Context, q Querier) error {
 	var version int
 	var identity, sum string
 	if err := q.QueryRow(ctx, `SELECT current_setting('server_version_num')::integer,identity,sha256 FROM operations.database_identity WHERE singleton`).Scan(&version, &identity, &sum); err != nil {
-		return errors.New("fresh database identity unavailable")
+		return stepError(StepIdentity, "fresh database identity unavailable", err)
 	}
 	if version < 180000 || version >= 190000 || identity != Identity || sum != checksum() {
-		return errors.New("database version or baseline identity differs")
+		return stepError(StepIdentity, "database version or baseline identity differs", nil)
 	}
 	return nil
 }
