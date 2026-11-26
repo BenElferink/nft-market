@@ -23,7 +23,21 @@ async function open(page: Page) {
 
 const feed = (page: Page) => page.getByTestId("activity-feed");
 const total = async (page: Page) => Number(await feed(page).getAttribute("data-total"));
-const elements = (page: Page) => page.evaluate(() => document.querySelectorAll("*").length);
+// One read for both numbers: the count only means something together with where the window was.
+const elements = (page: Page) => page.evaluate(() => {
+  // The window renders rows around the viewport and the list ends below its last row, so a window at the end shows
+  // fewer rows than one still part-way up (a page that landed since the last scroll, or a render that has not caught
+  // up with the scroll). Only like positions compare: scrolled to the bottom with the list's last row rendered.
+  const total = Number(document.querySelector('[data-testid="activity-feed"]')?.getAttribute("data-total"));
+  const rows = [...document.querySelectorAll('[data-testid="activity-feed-list"] > [data-index]')];
+  const columns = rows[0] ? getComputedStyle(rows[0]).gridTemplateColumns.split(" ").length : 0;
+  const lastRendered = Math.max(-1, ...rows.map(row => Number(row.getAttribute("data-index"))));
+  return {
+    count: document.querySelectorAll("*").length,
+    atEnd: window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 2
+      && columns > 0 && lastRendered === Math.ceil(total / columns) - 1,
+  };
+});
 
 test("30 pages stay within the DOM, memory and request budgets", async ({ page }) => {
   // Request timing comes from the page's own clock: it is exact, where test-runner events jitter.
@@ -32,7 +46,7 @@ test("30 pages stay within the DOM, memory and request budgets", async ({ page }
     (window as unknown as { __clicks: number[] }).__clicks = [];
   });
   await open(page);
-  const samples: { pages: number; dom: number; resident: number }[] = [];
+  const samples: { pages: number; dom: number; atEnd: boolean; resident: number }[] = [];
   const target = 30 * PAGE;
   for (let guard = 0; guard < 400 && (await total(page)) < target; guard++) {
     await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
@@ -43,14 +57,18 @@ test("30 pages stay within the DOM, memory and request budgets", async ({ page }
     }
     await page.waitForTimeout(150);
     const pages = Math.round((await total(page)) / PAGE);
-    samples.push({ pages, dom: await elements(page), resident: Number(await feed(page).getAttribute("data-resident-pages")) });
+    const { count, atEnd } = await elements(page);
+    samples.push({ pages, dom: count, atEnd, resident: Number(await feed(page).getAttribute("data-resident-pages")) });
   }
   expect(await total(page)).toBeGreaterThanOrEqual(target);
 
   const settled = samples.filter(sample => sample.pages >= 8);
-  const doms = settled.map(sample => sample.dom).sort((a, b) => a - b);
+  // The absolute budget holds wherever the viewport is. Flatness (no growth with the pages loaded) is compared among
+  // samples taken at the end of the list, where the rendered rows are the same however long the list is.
+  expect(Math.max(...settled.map(sample => sample.dom))).toBeLessThanOrEqual(1800);
+  const doms = settled.filter(sample => sample.atEnd).map(sample => sample.dom).sort((a, b) => a - b);
+  expect(doms.length).toBeGreaterThanOrEqual(10);
   const median = doms[Math.floor(doms.length / 2)];
-  expect(Math.max(...doms)).toBeLessThanOrEqual(1800);
   expect(Math.max(...doms)).toBeLessThanOrEqual(median * 1.1);
   expect(Math.min(...doms)).toBeGreaterThanOrEqual(median * 0.9);
   expect(Math.max(...samples.map(sample => sample.resident * PAGE))).toBeLessThanOrEqual(960);
@@ -65,7 +83,10 @@ test("30 pages stay within the DOM, memory and request budgets", async ({ page }
   for (let index = 1; index < requests.length; index++) {
     expect(requests[index].start).toBeGreaterThanOrEqual(requests[index - 1].end - 1);
     const afterClick = clicks.some(at => requests[index].start >= at && requests[index].start - at < 300);
-    if (!afterClick) expect(requests[index].start - requests[index - 1].start).toBeGreaterThanOrEqual(399);
+    // The feed spaces its loads by 400 ms when it decides to load; this is when the browser sent each request, which
+    // under load can be tens of ms after the decision, so two starts can land nearer than 400. Without the limit
+    // they follow each other as fast as a request completes.
+    if (!afterClick) expect(requests[index].start - requests[index - 1].start).toBeGreaterThanOrEqual(350);
   }
 });
 

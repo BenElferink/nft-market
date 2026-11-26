@@ -135,10 +135,11 @@ The first error on a files-route source switches once to the legacy `/ipfs/{CID}
 source before "Media unavailable" is shown (retry then repeats the legacy source).
 Non-image thumbnails remain stock previews with a type badge. HTML uses a
 sandboxed iframe (`sandbox="allow-scripts"`, `referrerPolicy="no-referrer"`) that
-stays on the legacy `/ipfs/{CID}` path: the files route's HTML handling exists in
-the API, but relative-asset resolution on nftcdn `/files` is unverified and a failed
-document is a bare "Not Found", so the storefront switches HTML over only after a
-mainnet check through the deployed API. Files and models expose a single API file link.
+loads the files route's directory form, `/ipfs/asset/{unit}/files/{k}/`, so the
+document's relative links resolve under the same prefix. Only an HTML file without
+a catalogue file ref keeps the legacy `/ipfs/{CID}` path. A failed document is a
+bare "Not Found" shown inside the frame; there is no fallback (see "NFT files through
+nftcdn" below). Files and models expose a single API file link.
 HTML scripts/styles/fonts and relative IPFS assets can use the same bounded
 endpoint. The sandbox permits scripts but never same-origin privileges. Proxy
 responses enforce CSP and nosniff, strip cookies and provider headers, and keep

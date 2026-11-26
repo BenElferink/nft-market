@@ -73,6 +73,21 @@ export async function prepareDesign(page: Page, theme: "light" | "dark" = "dark"
   });
 }
 
+/**
+ * React reveals streamed Suspense content in batches, which can land after `load`. Until then the
+ * document holds the boundary's fallback and the hidden streamed copy side by side (two
+ * `collection-quotes`, two `asset-filters-open`), and rows keep moving as the copy replaces it.
+ * The hidden copy is `display: none`, so users and assistive technology never reach it;
+ * a locator that matches both is a test that read the page too early.
+ */
+export async function waitForStreamsRevealed(page: Page) {
+  await page.waitForFunction(
+    () => !document.querySelector('div[hidden][id^="S:"], template[id^="B:"]'),
+    undefined,
+    { timeout: 15_000 },
+  );
+}
+
 export async function openDesign(
   page: Page,
   path: string,
@@ -85,6 +100,7 @@ export async function openDesign(
   } catch {
     await page.waitForLoadState("domcontentloaded");
   }
+  await waitForStreamsRevealed(page);
   await page.addStyleTag({
     content: "nextjs-portal, [data-next-badge-root] { display: none !important; }",
   });
