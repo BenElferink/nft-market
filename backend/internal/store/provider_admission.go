@@ -21,12 +21,21 @@ type ProviderSessionRequest struct {
 	Class             int16
 	Token             int64
 	Wait, Hold, Grace time.Duration
+	// Slots > 1 selects the paid-plan Ogmios routine with that many concurrent
+	// connections (#365); Slot is the one a take granted. Zero keeps the
+	// single-owner Free routine.
+	Slots, Slot int16
 }
+
+// Flexible reports whether this is a multi-connection Ogmios request.
+func (r ProviderSessionRequest) Flexible() bool { return r.Port.Provider == "ogmios" && r.Slots > 1 }
+
 type ProviderSessionDecision struct {
 	AdmissionDecision
 	Token      int64
 	UsableFor  time.Duration
 	Recovering bool
+	Slot       int16
 }
 
 var ErrProviderSessionOutcomeStale = errors.New("provider session outcome lost ownership")
@@ -60,7 +69,15 @@ func (db *DB) ProviderSession(ctx context.Context, action string, r ProviderSess
 	var usable, retry int
 	args := []any{action, r.Port.Network, r.Port.Provider, r.Port.ID, r.Owner, r.Class, r.Token, r.Wait.Milliseconds(), r.Hold.Milliseconds(), r.Grace.Milliseconds()}
 	var err error
-	if r.Port.Provider == "ogmios" {
+	if r.Flexible() {
+		if action == "cancel" {
+			// Flexible takes never queue a waiter, so there is nothing to cancel.
+			d.Allowed = true
+			return d, nil
+		}
+		err = db.ogmiosPool(r.Port.Provider).QueryRow(ctx, `SELECT allowed,slot,token,usable_ms,retry_after_ms FROM provider_ogmios_flexible_admit($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+			action, r.Port.Network, r.Port.Provider, r.Port.ID, r.Slots, r.Slot, r.Owner, r.Class, r.Token, r.Hold.Milliseconds(), r.Grace.Milliseconds()).Scan(&d.Allowed, &d.Slot, &d.Token, &usable, &retry)
+	} else if r.Port.Provider == "ogmios" {
 		err = db.ogmiosPool(r.Port.Provider).QueryRow(ctx, `SELECT allowed,token,usable_ms,retry_after_ms,recovery FROM provider_ogmios_session_admit($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, args...).Scan(&d.Allowed, &d.Token, &usable, &retry, &d.Recovering)
 	} else {
 		err = db.Pool.QueryRow(ctx, `SELECT allowed,token,usable_ms,retry_after_ms FROM provider_session_admit($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, args...).Scan(&d.Allowed, &d.Token, &usable, &retry)
@@ -76,6 +93,11 @@ func (db *DB) ProviderSession(ctx context.Context, action string, r ProviderSess
 func (db *DB) ProviderSessionOutcome(ctx context.Context, r ProviderSessionRequest, kind string) error {
 	if r.Port.Provider != "ogmios" {
 		return ErrProviderSessionOutcomeInvalid
+	}
+	if r.Flexible() {
+		// The paid plan keeps no recovery episodes: a failed or abandoned slot
+		// is free again after its usable deadline and grace.
+		return nil
 	}
 	switch kind {
 	case "ready", "throttled", "transport", "auth", "protocol", "release_failed", "close_failed":

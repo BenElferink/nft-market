@@ -127,8 +127,7 @@ func TestCallerCanceledOgmiosConnectionSpendsNoRecoveryBudget(t *testing.T) {
 }
 
 // Real provider failures keep opening a recovery episode: a refused upgrade,
-// and a handshake that runs out the caller's deadline (a deadline is not a
-// cancellation).
+// and a handshake that runs out of time (a deadline is not a cancellation).
 func TestOgmiosProviderFailureStillOpensRecovery(t *testing.T) {
 	t.Run("refused-upgrade", func(t *testing.T) {
 		db := providerSQLFixture(t)
@@ -145,21 +144,28 @@ func TestOgmiosProviderFailureStillOpensRecovery(t *testing.T) {
 			t.Fatal("provider failure did not open recovery", episodes, attempts, transport, occupied)
 		}
 	})
-	t.Run("caller-deadline", func(t *testing.T) {
-		db := providerSQLFixture(t)
-		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			<-r.Context().Done()
-		}))
-		defer server.Close()
-		client := admittedClient(db, server.URL, time.Second)
-		ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
-		defer cancel()
-		s, err := client.Connect(ctx)
-		if s != nil || err == nil {
-			t.Fatal("stalled handshake returned a session", s, err)
-		}
-		if episodes, attempts, transport, occupied := recoveryState(t, db); episodes != 1 || attempts != 1 || !transport || !occupied {
-			t.Fatal("stalled handshake did not open recovery", episodes, attempts, transport, occupied)
-		}
-	})
+	// A handshake that runs out its time is a provider failure, whether the
+	// caller's deadline or the lease's own usable deadline (1 s here) ends it.
+	for _, tc := range []struct {
+		name     string
+		deadline time.Duration
+	}{{"caller-deadline", 500 * time.Millisecond}, {"lease-expiry", 1500 * time.Millisecond}} {
+		t.Run(tc.name, func(t *testing.T) {
+			db := providerSQLFixture(t)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				<-r.Context().Done()
+			}))
+			defer server.Close()
+			client := admittedClient(db, server.URL, time.Second)
+			ctx, cancel := context.WithTimeout(context.Background(), tc.deadline)
+			defer cancel()
+			s, err := client.Connect(ctx)
+			if s != nil || err == nil {
+				t.Fatal("stalled handshake returned a session", s, err)
+			}
+			if episodes, attempts, transport, occupied := recoveryState(t, db); episodes != 1 || attempts != 1 || !transport || !occupied {
+				t.Fatal("stalled handshake did not open recovery", episodes, attempts, transport, occupied)
+			}
+		})
+	}
 }

@@ -201,6 +201,13 @@ func runRenderBroker(ctx, startup context.Context, db *store.DB, c config.Config
 	if err := baseline.VerifyCollectionTraitFacets(startup, db.Pool); err != nil {
 		return err
 	}
+	// The paid Ogmios plan admits through its own routine (#365); refuse to start
+	// rather than fail every provider session.
+	if c.ProviderAdmission.Plan == "flexible" {
+		if err := baseline.VerifyProviderFlexibleOgmios(startup, db.Pool); err != nil {
+			return err
+		}
+	}
 	newProvider := func(workload string) *provider.Client {
 		p := provider.New(c)
 		p.Workload = workload

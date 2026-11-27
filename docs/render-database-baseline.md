@@ -240,6 +240,35 @@ that grants the console login elsewhere is refused. The 49 functions that still
 name the console schemas in `SET search_path` are unaffected: missing schemas are
 skipped and runtime logins cannot create them.
 
+## Flexible Ogmios admission upgrade
+
+`upgrades/provider-flexible-ogmios-v1.sql` adds one function,
+`operations.provider_ogmios_flexible_admit`, executable by the broker role only,
+and changes no existing object (#365). Like the other additive upgrades it writes
+**no** `operations.forward_upgrades` receipt, and it leaves every admission
+routine that a released image verifies byte for byte untouched, so an older image
+keeps starting after it. `baseline.VerifyProviderFlexibleOgmios` checks the exact
+body, attributes, owner and grants when an active broker starts with
+`PROVIDER_PLAN=flexible`; on Free nothing checks or calls it.
+
+For an existing database, run the exact image command
+`/app/entrypoint operator install-provider-flexible-ogmios-v1` with the same fixed
+owner inputs and bounds as the other fixed upgrades. It takes no arguments,
+creates the function in one short transaction without touching data, and is
+idempotent: run it twice and expect `applied:true`, then `applied:false`. A
+differing function is refused with `post-state-mismatch`, never replaced.
+
+Release order:
+
+1. Publish the image and run the install above from it.
+2. Deploy the broker and the API with the image, still on Free.
+3. Set `PROVIDER_PLAN=flexible` on the broker and the API, and redeploy each.
+   The broker logs no admission stall; the walk resumes within minutes.
+
+Rollback: an image older than this change rejects `PROVIDER_PLAN=flexible` at
+startup, so remove the variable (back to Free) before rolling an image back. The
+function can stay; older images ignore it.
+
 ## Collection trait facets upgrade
 
 `upgrades/collection-trait-facets-v1.sql` adds two empty tables and changes no

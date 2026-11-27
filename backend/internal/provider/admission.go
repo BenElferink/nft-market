@@ -271,6 +271,9 @@ func (c *Client) AcquireProviderSession(ctx context.Context, name string) (*Admi
 		return nil, ErrAdmissionUnavailable
 	}
 	r := store.ProviderSessionRequest{Port: p, Owner: hex.EncodeToString(nonce[:]), Class: int16(admissionClass(ctx)), Wait: policy.QueueWait, Hold: policy.SessionHold, Grace: policy.ReconnectGrace}
+	if n := policy.OgmiosConnections(); name == "ogmios" && n > 1 {
+		r.Slots = int16(n)
+	}
 	if limit, ok := ctx.Value(sessionWaitKey{}).(time.Duration); ok && limit > 0 && limit < r.Wait {
 		r.Wait = limit
 	}
@@ -303,7 +306,7 @@ func (c *Client) AcquireProviderSession(ctx context.Context, name string) (*Admi
 			return nil, ErrAdmissionUnavailable
 		}
 		if d.Allowed {
-			r.Token = d.Token
+			r.Token, r.Slot = d.Token, d.Slot
 			if name == "utxorpc" {
 				if _, err := c.AcquireAdmission(waitctx, name); err != nil {
 					cleanup, cancel := context.WithTimeout(context.Background(), 2*time.Second)
@@ -463,6 +466,9 @@ func (l *AdmissionLease) outcome(kind string) error {
 	if l == nil || l.request.Port.Provider != "ogmios" {
 		return nil
 	}
+	if l.request.Flexible() {
+		return l.flexibleFailure(kind)
+	}
 	reporter, ok := l.client.Admission.(sessionOutcomeStore)
 	if !ok {
 		if l.recovering {
@@ -572,6 +578,30 @@ func (l *AdmissionLease) Close() error {
 		}
 	})
 	return l.closeErr
+}
+
+// flexibleFailureBackoff is the paid plan's only defense against a hot
+// reconnect loop: after a provider-side failure every process waits this long
+// before its next Ogmios take, through the port's shared cooldown (#365).
+const flexibleFailureBackoff = 2 * time.Second
+
+// flexibleFailure records no recovery episode: on the paid plan a failed slot
+// is simply released, and its spare connections absorb a lingering socket.
+// A provider-side failure sets the short shared backoff; local close or
+// release failures do not.
+func (l *AdmissionLease) flexibleFailure(kind string) error {
+	switch kind {
+	case "transport", "auth", "protocol":
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		_ = l.client.admissionCooldown(ctx, "ogmios", flexibleFailureBackoff)
+	}
+	if kind != "ready" {
+		l.closeMu.Lock()
+		l.failureRecorded = true
+		l.closeMu.Unlock()
+	}
+	return nil
 }
 
 // callerCanceled reports whether the caller explicitly canceled this ordinary

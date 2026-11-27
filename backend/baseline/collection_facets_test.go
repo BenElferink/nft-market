@@ -49,6 +49,9 @@ func TestCollectionTraitFacetsUpgradeEqualsFreshInstall(t *testing.T) {
 	if applied, err := baseline.InstallAssetsDeskNameIndex(context.Background(), c); err != nil || !applied {
 		t.Fatal("desk index install", applied, err)
 	}
+	if applied, err := baseline.ApplyProviderFlexibleOgmios(ctx, c); err != nil || !applied {
+		t.Fatal("flexible Ogmios routine install", applied, err)
+	}
 	if got := catalogFacts(t, c, false); got != fresh {
 		t.Fatalf("catalogs differ:\n%s", factsDiff(fresh, got))
 	}

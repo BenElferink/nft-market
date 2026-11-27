@@ -34,8 +34,9 @@ clients/manual confirmation from clearing an open automatic episode.
 
 Cancellation before an Ogmios dial begins releases an ordinary reservation
 without inventing a transport failure. A dial starts only after its cleanup is
-bound atomically to a still-usable lease. Once dialing begins, cancellation and
-uncertain closure retain conservative recovery tracking. A replacement already
+bound atomically to a still-usable lease. Once dialing begins, uncertain closure,
+a deadline and any recovery candidate retain conservative recovery tracking; an
+ordinary caller cancellation is a clean release (see below). A replacement already
 reserved for an open episode remains charged even if canceled before dialing;
 SQL records that candidate as abandoned. Cancellation or lease loss during the
 same-socket identity proof remains a transient failure, while a rejected or
