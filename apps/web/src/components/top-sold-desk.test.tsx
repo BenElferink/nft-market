@@ -32,7 +32,7 @@ describe("TopSoldDesk", () => {
     const large = sale("Large sale", "large", "9007199254740993", 1);
     render(<TopSoldDesk windows={{ 1: [large], 7: [], 30: [], 90: [] }} />);
     expect(screen.getByTestId("sale-card-amount")).toHaveTextContent("₳9007199254.740993");
-    expect(screen.getByTestId("sale-card")).toHaveAccessibleName(/Sold.*Large sale.*9007199254\.740993.*Aggro/);
+    expect(screen.getByTestId("sale-card")).toHaveAccessibleName(/Sold.*Large sale.*Aggro.*Sold for.*9007199254\.740993/);
   });
 
 

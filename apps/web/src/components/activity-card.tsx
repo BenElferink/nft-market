@@ -8,7 +8,7 @@ import { AssetCard, AssetCardPrice } from "@/components/asset-card";
 import { EventAgo } from "@/components/time-ago";
 import { VenueBadge } from "@/components/venue-badge";
 import { apiMediaUrl, isAssetUnit } from "@/lib/api-media";
-import { NativeAssets, NativeListingPrice } from "@/components/native-assets";
+import { nativeSummary } from "@/components/native-assets";
 
 export function ActivityCard({ event }: { event: ActivityEvent }) {
   const collectionOffer = event.offerKind === "collection";
@@ -23,6 +23,13 @@ export function ActivityCard({ event }: { event: ActivityEvent }) {
   const orderTotal = event.priceScope === "order";
   const rawPeer = Boolean(event.targetSourceOrder);
   const unknownPrice = event.kind === "accept" && !event.amountLovelace && !event.amountAssets?.length;
+  const summary = nativeSummary({ nativePrice: event.nativePrice, assets: event.amountAssets, lovelace: event.amountLovelace, chain: event.chain });
+  const label = unknownPrice ? "Settlement price unavailable"
+    : event.amountAssets?.length && rawPeer ? "Raw assets exchanged"
+    : orderTotal ? "Order total"
+    : event.kind === "sale" ? "Sold for"
+    : event.amountAssets?.length ? "Native consideration"
+    : event.kind === "list" ? "Listed at" : event.kind === "update-price" ? "Updated to" : event.kind === "unlist" ? "Listing removed" : "Offer amount";
   return <AssetCard
     href={href}
     linkWholeCard
@@ -37,14 +44,18 @@ export function ActivityCard({ event }: { event: ActivityEvent }) {
     subtitle={collectionOffer
       ? <Badge size="s" variant="accent" className="max-w-full" data-testid="activity-card-offer-scope" icon={<OfferIcon className={badgeIconClass("s")} />}>Collection offer</Badge>
       : <p className="truncate" title={event.collectionTitle}>{event.collectionTitle || "Recorded activity"}</p>}
-    quote={event.nativePrice ? <NativeListingPrice price={event.nativePrice} /> : event.amountAssets?.length ? <div className="min-w-0 space-y-1"><p className="text-[11px] text-muted">{rawPeer ? "Raw assets exchanged" : orderTotal ? "Order total" : event.kind === "sale" ? "Sold for" : "Native consideration"}</p><NativeAssets assets={event.amountAssets} />{event.amountLovelace && /^[1-9][0-9]*$/.test(event.amountLovelace) ? <AssetCardPrice label="ADA consideration" amount={event.amountLovelace} chain={event.chain} /> : null}</div> : <AssetCardPrice
-      label={unknownPrice ? "Settlement price unavailable" : orderTotal ? "Order total" : event.kind === "sale" ? "Sold for" : event.kind === "list" ? "Listed at" : event.kind === "update-price" ? "Updated to" : event.kind === "unlist" ? "Listing removed" : "Offer amount"}
-      amount={event.kind === "unlist" ? undefined : event.amountLovelace}
-      previous={event.kind === "update-price" ? event.previousAmountLovelace : undefined}
-      chain={event.chain}
-      amountTestId="activity-card-amount"
-    />}
-    metadata={<>{orderTotal && event.members?.length ? <span className="break-words text-[11px] text-muted">{event.members.length} asset {event.members.length === 1 ? "type" : "types"} · {unknownPrice ? "transferred" : "price for the complete order"}</span> : null}<VenueBadge venue={event.venue} chain={event.chain} size="s" />
-      <time className="tabular shrink-0 text-[11px] text-muted" dateTime={validDate ? date.toISOString() : undefined}><EventAgo event={event} /></time></>}
+    aside={<VenueBadge venue={event.venue} chain={event.chain} size="s" />}
+    quote={<>
+      <AssetCardPrice
+        label={label}
+        age={<time className="tabular" dateTime={validDate ? date.toISOString() : undefined}><EventAgo event={event} /></time>}
+        amount={event.kind === "unlist" ? null : event.amountLovelace}
+        summary={event.kind === "unlist" ? undefined : summary}
+        previous={event.kind === "update-price" ? event.previousAmountLovelace : undefined}
+        chain={event.chain}
+        amountTestId="activity-card-amount"
+      />
+      {orderTotal && event.members?.length ? <p className="break-words text-[11px] text-muted">{event.members.length} asset {event.members.length === 1 ? "type" : "types"} · {unknownPrice ? "transferred" : "price for the complete order"}</p> : null}
+    </>}
   />;
 }

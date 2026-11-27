@@ -39,8 +39,8 @@ import {
   updatePriceIntent,
 } from "@aggro/tx";
 import { TimeAgo } from "@/components/time-ago";
-import { AssetCard, AssetCardPrice } from "@/components/asset-card";
-import { ListingNativeConsideration } from "@/components/native-assets";
+import { AssetCard } from "@/components/asset-card";
+import { ListingCardPrice } from "@/components/listing-card";
 import { ActivityKindBadge } from "@/components/activity-kind-badge";
 import {
   AssetKindBadge,
@@ -383,6 +383,12 @@ function WalletAsset({
             : "Confirm price";
 
   const listedAt = listing?.listedAt ? Date.parse(listing.listedAt) : NaN;
+  const listed = Boolean(listing && listingHasAsk(listing));
+  const age = listed && Number.isFinite(listedAt)
+    ? <time className="tabular" dateTime={listing?.listedAt} data-testid="wallet-listed-ago"><TimeAgo at={listedAt} /></time>
+    : undefined;
+  // A card with an ask keeps the action row from first paint; any other card has one only when it holds a button.
+  const hasActions = listed || canList || canUnlist || canUpdatePrice || canBuy || canOfferUnlisted || Boolean(listing?.auction);
 
   return (
     <>
@@ -396,32 +402,32 @@ function WalletAsset({
         badge={<ActivityKindBadge kind={listing && listingHasAsk(listing) ? "list" : "unlist"} size="s" data-testid="wallet-asset-status" />}
         cornerBadge={<AssetKindBadge quantity={holding.quantity} truncate />}
         subtitle={<Link href={collectionHref} className="block truncate tracking-tight" title={collectionLabel}>{collectionLabel}</Link>}
-        quote={listing?.recoveryOnly ? <p className="text-xs text-muted">Owner recovery</p> : listing && (listing.marketOrder || listing.nativePrice || listing.priceAssets?.length) ? <ListingNativeConsideration listing={listing} /> : listing && listingHasAsk(listing) ? <AssetCardPrice label="Current ask" amount={listing.priceLovelace} chain={listing.chain} /> : undefined}
-        metadata={listing && listingHasAsk(listing) ? <>
-          <VenueBadge venue={listing.venue} chain={listing.chain} size="s" />
-          {Number.isFinite(listedAt) ? <time className="tabular text-[11px] text-muted" dateTime={listing.listedAt} data-testid="wallet-listed-ago"><TimeAgo at={listedAt} /></time> : null}
-        </> : undefined}
-        actions={<div className="flex min-w-0 flex-col gap-2">
-        {showPrice ? (
-          <label className="text-xs text-muted flex flex-wrap items-center gap-1">
-            {chainCurrencySymbol(currencyChain)}
-            <input
-              className="w-full min-w-0 min-h-11 rounded-xl border border-border bg-background px-3 py-2 text-sm text-foreground"
-              value={ada}
-              onChange={(event) => setAda(event.target.value)}
-              inputMode="decimal"
-            />
-          </label>
-        ) : null}
-        {"error" in parsed && showPrice ? (
-          <p className="text-xs text-danger">{parsed.error}</p>
-        ) : null}
-        <div className="mt-auto flex flex-wrap gap-1.5">
+        aside={listed && listing ? <VenueBadge venue={listing.venue} chain={listing.chain} size="s" /> : undefined}
+        quote={listing?.recoveryOnly ? <p className="text-xs text-muted">Owner recovery{age ? <><span aria-hidden="true"> · </span>{age}</> : null}</p>
+          : listed && listing ? <ListingCardPrice listing={listing} age={age} /> : undefined}
+        fields={ownPage || showPrice ? <div className="flex min-w-0 flex-col gap-2 empty:hidden">
           {ownPage ? <StagedMigrationControl listing={stagedListing} compact onActiveChange={setStagedActive} /> : null}
+          {canMigrate && listing ? <BundleMigrationControl listing={listing} compact/> : null}
+          {showPrice ? (
+            <label className="text-xs text-muted flex flex-wrap items-center gap-1">
+              {chainCurrencySymbol(currencyChain)}
+              <input
+                className="w-full min-w-0 min-h-11 rounded-xl border border-border bg-background px-3 py-2 text-sm text-foreground"
+                value={ada}
+                onChange={(event) => setAda(event.target.value)}
+                inputMode="decimal"
+              />
+            </label>
+          ) : null}
+          {"error" in parsed && showPrice ? (
+            <p className="text-xs text-danger">{parsed.error}</p>
+          ) : null}
+        </div> : undefined}
+        actions={hasActions ? <div data-testid="wallet-asset-actions" className="relative z-[1] flex min-h-[var(--card-actions-height)] flex-wrap items-center gap-1.5 text-sm">
           {canList ? (
             <Button variant="primary"
               type="button"
-              className="max-w-full whitespace-normal px-2.5 py-1 text-xs"
+              className="btn-card"
               disabled={!canPrice}
               onClick={() => {
                 if (!canPrice) return;
@@ -444,7 +450,7 @@ function WalletAsset({
           {canUnlist && listing ? (
             <Button
               type="button"
-              className="max-w-full whitespace-normal px-2.5 py-1 text-xs"
+              className="btn-card"
               onClick={() => setPending(unlistIntent([listing]))}
             >
               <PackageMinus className="size-3.5 shrink-0" aria-hidden="true" />{listing.recoveryOnly ? "Recover assets" : "Unlist"}
@@ -453,7 +459,7 @@ function WalletAsset({
           {canUpdatePrice && listing ? (
             <Button variant="primary"
               type="button"
-              className="max-w-full whitespace-normal px-2.5 py-1 text-xs"
+              className="btn-card"
               disabled={!canPrice}
               onClick={() => {
                 if (!canPrice) return;
@@ -465,23 +471,22 @@ function WalletAsset({
               <Pencil className="size-3.5 shrink-0" aria-hidden="true" />Update price
             </Button>
           ) : null}
-          {canMigrate && listing ? <BundleMigrationControl listing={listing} compact/> : null}
-          {listing?.auction ? <Link href={assetHref} className="btn-primary max-w-full whitespace-normal px-2.5 py-1 text-xs">View auction</Link> : null}
+          {listing?.auction ? <Link href={assetHref} className="btn-primary btn-card">View auction</Link> : null}
           {canBuy && listing ? (
             <>
               <Link
                 href={assetHref}
-                className="btn-primary max-w-full whitespace-normal px-2.5 py-1 text-xs"
+                className="btn-primary btn-card"
               >
                 <ShoppingBag className="size-3.5 shrink-0" aria-hidden="true" />Buy
               </Link>
-              <AddToCart listing={listing} disabled={!access?.canCart} />
+              <AddToCart listing={listing} disabled={!access?.canCart} iconOnly />
             </>
           ) : null}
           {canOfferUnlisted ? (
             <Button variant="primary"
               type="button"
-              className="max-w-full whitespace-normal px-2.5 py-1 text-xs"
+              className="btn-card"
               disabled={!offerUnlistedOk || (session.isConnected && !canPrice)}
               title={
                 offerUnlistedOk
@@ -528,8 +533,7 @@ function WalletAsset({
               {session.isConnected ? "Offer" : "Connect to offer"}
             </Button>
           ) : null}
-        </div>
-        </div>}
+        </div> : undefined}
       />
       <TxConfirmDrawer
         open={pending !== null}

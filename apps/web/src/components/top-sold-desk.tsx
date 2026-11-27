@@ -14,7 +14,7 @@ import {
 import { AssetKindBadge, VenueBadge } from "@/components/venue-badge";
 import { ActivityKindBadge } from "@/components/activity-kind-badge";
 import { AssetCard, AssetCardPrice } from "@/components/asset-card";
-import { NativeAssets } from "@/components/native-assets";
+import { NativeAssets, nativeSummary } from "@/components/native-assets";
 import {
   RankedDesk,
   rankClass,
@@ -40,9 +40,15 @@ export function SaleTile({ sale, rank }: { sale: Sale; rank?: number }) {
     badge={<ActivityKindBadge kind="sale" size="s" />}
     cornerBadge={rank !== undefined ? <Badge size="s" variant="accent" className="tabular">#{rank}</Badge> : undefined}
     subtitle={<><p className="truncate" title={collection}>{collection}</p><AssetKindBadge quantity={sale.asset.quantity} truncate /></>}
-    quote={sale.priceAssets?.length ? <div className="min-w-0 space-y-1"><p className="text-[11px] text-muted">Sold for</p><NativeAssets assets={sale.priceAssets} />{/^[1-9][0-9]*$/.test(sale.priceLovelace) ? <AssetCardPrice label="ADA consideration" amount={sale.priceLovelace} chain={sale.chain} /> : null}</div> : <AssetCardPrice label="Sold for" amount={sale.priceLovelace} chain={sale.chain} amountTestId="sale-card-amount" />}
-    metadata={<><VenueBadge venue={sale.venue} chain={sale.chain} />
-      <time data-testid="sale-sold-at" className="tabular shrink-0 text-[11px] text-muted" dateTime={Number.isFinite(at) ? sale.soldAt : undefined}><SoldAgo soldAt={sale.soldAt} /></time></>}
+    aside={<VenueBadge venue={sale.venue} chain={sale.chain} />}
+    quote={<AssetCardPrice
+      label="Sold for"
+      age={<time data-testid="sale-sold-at" className="tabular" dateTime={Number.isFinite(at) ? sale.soldAt : undefined}><SoldAgo soldAt={sale.soldAt} /></time>}
+      amount={sale.priceLovelace}
+      summary={nativeSummary({ assets: sale.priceAssets, lovelace: sale.priceLovelace, chain: sale.chain })}
+      chain={sale.chain}
+      amountTestId="sale-card-amount"
+    />}
   />;
 }
 

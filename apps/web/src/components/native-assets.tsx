@@ -1,5 +1,6 @@
 import { displayAssetName } from "@aggro/types";
-import type { Listing, Payout } from "@aggro/types";
+import type { ChainId, Listing, Payout } from "@aggro/types";
+import { chainCurrencySymbol, formatTokenAmount } from "@aggro/types";
 import { formatAda } from "@aggro/tx";
 
 /** Raw quantities and exact policy identity; token decimals are never guessed. */
@@ -34,4 +35,26 @@ export function ListingNativeConsideration({ listing }: { listing: Pick<Listing,
     {listing.nativePrice ? <NativeListingPrice price={listing.nativePrice} /> : listing.priceAssets?.length ? <NativeAssets assets={listing.priceAssets} label="Required native consideration" /> : null}
     {/^[1-9][0-9]*$/.test(listing.priceLovelace) ? <p className="text-xs tabular">{formatAda(listing.priceLovelace, listing.chain)} ADA consideration</p> : null}
   </div>;
+}
+
+/** One-line card wording for a price that needs native assets; undefined for an ADA-only price. Token decimals are never guessed. */
+export function nativeSummary({ nativePrice, assets, wildcards = [], lovelace, chain }: {
+  nativePrice?: Listing["nativePrice"];
+  assets?: Payout["assets"];
+  wildcards?: { quantity: string }[];
+  lovelace?: string;
+  chain?: ChainId;
+}) {
+  const name = (assetName: string) => displayAssetName(assetName, "Empty asset name");
+  const parts = [
+    ...(nativePrice
+      ? [{ quantity: nativePrice.quantity, name: nativePrice.anyToken ? "a token you choose" : name(nativePrice.assetName) }]
+      : (assets ?? []).map(asset => ({ quantity: asset.quantity, name: name(asset.unit.slice(56)) }))),
+    ...wildcards.map(wildcard => ({ quantity: wildcard.quantity, name: "a token you choose" })),
+  ];
+  if (!parts.length) return undefined;
+  const ada = lovelace && /^[1-9][0-9]*$/.test(lovelace) ? `${chainCurrencySymbol(chain)}${formatTokenAmount(lovelace, 6)}` : undefined;
+  if (!ada && parts.length === 1) return `${parts[0].quantity} raw units of ${parts[0].name}`;
+  const native = `${parts.length} native ${parts.length === 1 ? "asset" : "assets"}`;
+  return ada ? `${ada} + ${native}` : native;
 }

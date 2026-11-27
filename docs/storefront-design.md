@@ -321,19 +321,20 @@ breaks one.
   common blur and fill. A nested backdrop blur sees nothing behind an ancestor
   that has its own `backdrop-filter` (the header, drawers), so anchor such panels
   outside that ancestor instead of changing the recipe.
-- **Heights are reserved.** Controls that appear after first paint (market
-  actions) sit in a row whose height is fixed, so virtualized rows do not move.
-  A listing card with an ask reserves that row; an unlisted card has one only
-  when it holds a button, so a row of unlisted cards leaves no gap. An unlisted
-  card shows no price block; its chain badge sits beside the asset and
-  collection names (the currency mark alone on narrow cards).
-  A listed card puts the venue badge beside the names and the market actions
-  beside the price, under the badge; the listing age follows "Current ask".
-  On narrow cards the venue badge and the actions wrap below.
-- **Grid cards quote one line.** Every venue shows "Current ask" with the ADA
-  total, or a short native-asset summary. Complete order terms belong on the
-  asset page and the cart review. Virtualized rows follow measured heights, never
-  an assumed card height.
+- **One card layout.** Every asset card is the shared `AssetCard`: grid,
+  favorites, cart, wallet, activity and top sold. The venue or chain badge sits
+  beside the asset and collection names, the price is one line with its age after
+  the label ("Current ask · 2m"), and actions sit beside the price under the
+  badge. On narrow cards the badge and actions wrap below. Wallet price inputs
+  and migration panels are full-width above the price. A card without a price
+  shows no price block; its action row exists only when it holds a button, so a
+  row of unlisted cards leaves no gap.
+- **Heights are reserved.** A card with an ask reserves its action row from first
+  paint. Virtualized rows follow measured heights, never an assumed card height.
+- **Card prices are summaries.** Native-asset and multi-asset prices read as a
+  short summary. Complete order terms belong on the asset page and the cart
+  review. The chain badge of an unlisted listing card is the currency mark alone
+  on narrow cards.
 - **Proof shows context.** Screenshots show the element beside its siblings, at
   desktop and phone width, in light and dark, before and after.
 
