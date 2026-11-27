@@ -312,8 +312,11 @@ breaks one.
   everywhere it applies.
 - **Siblings match.** A new element in a group uses its siblings' component,
   spacing, height, alignment and icon treatment: in a list of text rows it is a
-  text row (same list, same gap, no glyph that shifts the text column). Do not
-  open a separate container with its own gap for one more item.
+  row (same list, same gap, same icon slot). A row group's icon treatment matches
+  the group: either every row has an icon in the shared leading slot (`icon` prop
+  of `NavDrawerLink` / `NavDrawerExternalLink`, `size-4 shrink-0`) or none does, so
+  all labels share one column. Do not open a separate container with its own gap
+  for one more item.
 - **Glass is the shared recipe.** Floating panels use `glass-strong` with the
   common blur and fill. A nested backdrop blur sees nothing behind an ancestor
   that has its own `backdrop-filter` (the header, drawers), so anchor such panels

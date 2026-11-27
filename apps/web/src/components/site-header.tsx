@@ -17,6 +17,7 @@ import { WalletButton } from "@/components/wallet-button";
 import { CartLink } from "@/lib/cart";
 import { ABOUT_LINKS, HEADER_NAV, SOCIAL_X, MENU_NAV_AFTER_ACTIVITY, MENU_NAV_BEFORE_ACTIVITY } from "@/lib/nav";
 import { ChainCoverage } from "@/components/site-about";
+import { XGlyph } from "@/components/brand-marks";
 import { GlobalSearch } from "@/components/global-search";
 import { ActivityToggle } from "@/components/activity-drawer";
 import { useClientReady } from "@/lib/use-client-ready";
@@ -123,9 +124,9 @@ export function SiteHeader() {
                 key={item.href}
                 href={item.href}
                 active={navActive(pathname, item.href)}
+                icon={item.icon}
                 onClick={() => setOpen(false)}
               >
-                <item.icon className="size-4 shrink-0" aria-hidden="true" />
                 {item.label}
               </NavDrawerLink>
             ))}
@@ -137,9 +138,9 @@ export function SiteHeader() {
             {MENU_NAV_AFTER_ACTIVITY.map(item => <NavDrawerLink key={item.href}
               href={item.href}
               active={navActive(pathname, item.href)}
+              icon={item.icon}
               onClick={() => setOpen(false)}
             >
-              <item.icon className="size-4 shrink-0" aria-hidden="true" />
               {item.label}
             </NavDrawerLink>)}
           </nav>
@@ -149,11 +150,11 @@ export function SiteHeader() {
               About
             </h2>
             <nav aria-label="About links" className="flex flex-col gap-1">
-              <NavDrawerExternalLink href={SOCIAL_X.href} label={SOCIAL_X.label} title={SOCIAL_X.title}>
+              <NavDrawerExternalLink href={SOCIAL_X.href} label={SOCIAL_X.label} title={SOCIAL_X.title} icon={XGlyph}>
                 Aggro on X
               </NavDrawerExternalLink>
               {ABOUT_LINKS.map((item) => (
-                <NavDrawerLink key={item.href} href={item.href} active={navActive(pathname, item.href)} onClick={() => setOpen(false)}>
+                <NavDrawerLink key={item.href} href={item.href} active={navActive(pathname, item.href)} icon={item.icon} onClick={() => setOpen(false)}>
                   {item.label}
                 </NavDrawerLink>
               ))}

@@ -121,8 +121,15 @@ describe("SiteHeader", () => {
     const strip = (value: string) => value.split(" ").filter((name) => name !== "text-foreground" && name !== "text-muted" && !name.startsWith("hover:text")).join(" ");
     const main = within(drawer.getByRole("navigation", { name: "Menu navigation" })).getAllByRole("link");
     for (const link of main) expect(strip(classes(link))).toBe(strip(classes(about[0]!)));
-    // Text rows carry no glyph that would shift the text column.
-    for (const link of about) expect(link.querySelector("svg")).toBeNull();
+    // Every row in the group has its icon in the same leading slot, sized and spaced like the main menu rows.
+    const iconClass = (link: HTMLElement) => {
+      const icons = link.querySelectorAll("svg");
+      expect(icons).toHaveLength(1);
+      expect(link.firstElementChild?.firstElementChild).toBe(icons[0]);
+      return icons[0]!.getAttribute("class")?.split(" ").filter((name) => !name.startsWith("lucide")).sort().join(" ");
+    };
+    const expected = iconClass(main[0]!);
+    for (const link of [...main, ...about]) expect(iconClass(link)).toBe(expected);
   });
 
   it("marks the active Market destination", () => {
