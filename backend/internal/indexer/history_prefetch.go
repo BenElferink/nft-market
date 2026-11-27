@@ -35,17 +35,23 @@ import (
 // or retries the producing job.
 
 const (
-	// prefetchSessionWait bounds the prefetch's place in the shared provider
-	// session queue: a busy slot is a skip, not a wait.
-	prefetchSessionWait = time.Second
-	// prefetchBudget bounds a consumer's wait for an in-flight prefetch: the
-	// session wait, the bridge child's seven-second process budget and its
-	// one-second exit allowance.
-	prefetchBudget = prefetchSessionWait + 9*time.Second
+	// prefetchProcessBudget is the bridge child's seven-second process budget
+	// plus its exit allowance, after the session is granted.
+	prefetchProcessBudget = 9 * time.Second
 	// discardWait bounds how long a pull waits, under the gate, for a canceled
 	// prefetch to close its session.
 	discardWait = 2 * time.Second
 )
+
+// prefetchSessionWait bounds the prefetch's place in the shared provider
+// session queue. The producing pull released the same UTxO RPC port moments
+// earlier, and a released port stays closed for the reconnect grace, so the
+// wait covers that grace plus one second. A slot still busy after that is a
+// skip, not a wait. It never exceeds the configured queue wait.
+func (e *Engine) prefetchSessionWait() time.Duration {
+	policy := e.Provider.Config.ProviderAdmission.Defaults()
+	return min(policy.ReconnectGrace+time.Second, policy.QueueWait)
+}
 
 type nativePrefetch struct {
 	cp         provider.Checkpoint // successor checkpoint, producing job's fence
@@ -173,6 +179,12 @@ func (e *Engine) startNativePrefetch(ctx context.Context, cp provider.Checkpoint
 	if !poolHasIdleConnection(e.DB) {
 		return "skipped:pool_busy"
 	}
+	// A queue wait no longer than the reconnect grace could never be granted
+	// right after the producing pull's release.
+	sessionWait := e.prefetchSessionWait()
+	if sessionWait <= e.Provider.Config.ProviderAdmission.Defaults().ReconnectGrace {
+		return "skipped:grace"
+	}
 	releaseTurn, ok := e.tryTakeSourceTurn()
 	if !ok {
 		return "skipped:turn_busy"
@@ -180,12 +192,15 @@ func (e *Engine) startNativePrefetch(ctx context.Context, cp provider.Checkpoint
 	succ := provider.Checkpoint{Network: cp.Network, WatchHash: cp.WatchHash, SchemaVersion: cp.SchemaVersion, Height: last.Height,
 		Point: &provider.Point{Slot: last.Slot, Hash: last.Hash}, CoveredSlot: last.Slot, Fence: cp.Fence}
 	pctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	// The budget bounds a consumer's wait for an in-flight prefetch: the
+	// session wait, then the child's process budget.
+	budget := sessionWait + prefetchProcessBudget
 	pf := &nativePrefetch{cp: succ, leaseName: lease.Name, leaseOwner: lease.Owner, leaseToken: lease.Token,
-		deadline: time.Now().Add(prefetchBudget), cancel: cancel, done: make(chan struct{})}
+		deadline: time.Now().Add(budget), cancel: cancel, done: make(chan struct{})}
 	// The producing job's context ends with that job, so the prefetch keeps its
 	// values (lease, admission class) but is bounded by its own budget. After a
 	// lease loss it can only finish into a slot the next owner never matches.
-	stopTimer := time.AfterFunc(prefetchBudget, cancel)
+	stopTimer := time.AfterFunc(budget, cancel)
 	e.prefetch.mu.Lock()
 	old := e.prefetch.slot
 	e.prefetch.slot = pf
@@ -198,7 +213,7 @@ func (e *Engine) startNativePrefetch(ctx context.Context, cp provider.Checkpoint
 		defer releaseTurn()
 		defer stopTimer.Stop()
 		defer cancel()
-		s, err := src.OpenSuccessor(provider.WithSessionWait(pctx, prefetchSessionWait), succ, prev)
+		s, err := src.OpenSuccessor(provider.WithSessionWait(pctx, sessionWait), succ, prev)
 		if err != nil {
 			pf.err = err
 			return
@@ -249,17 +264,27 @@ func (e *Engine) consumeNativePrefetch(ctx context.Context, pf *nativePrefetch, 
 		return discard("checkpoint")
 	}
 	waitStart := time.Now()
-	timer := time.NewTimer(max(0, time.Until(pf.deadline)))
-	defer timer.Stop()
+	// A finished prefetch always wins: select picks at random among ready
+	// cases, and an expired timer must not relabel a result as a timeout.
 	select {
 	case <-pf.done:
-	case <-timer.C:
-		return discard("timeout")
-	case <-ctx.Done():
-		return discard("canceled")
+	default:
+		timer := time.NewTimer(max(0, time.Until(pf.deadline)))
+		defer timer.Stop()
+		select {
+		case <-pf.done:
+		case <-timer.C:
+			return discard("timeout")
+		case <-ctx.Done():
+			return discard("canceled")
+		}
 	}
 	tr.prefetchWait = time.Since(waitStart)
 	if pf.err != nil || pf.stream == nil {
+		tr.prefetchError = historyErrorClass(pf.err)
+		if pf.err != nil && tr.prefetchError == "" {
+			tr.prefetchError = "yield"
+		}
 		return historyPull{}, nil, "discarded:error"
 	}
 	adopter, ok := pf.stream.(provider.FenceAdopter)

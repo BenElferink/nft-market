@@ -89,9 +89,12 @@ The prefetch runs only when all of these hold:
   costs admission statements;
 - the in-process native stream turn is free (discovery and metadata repair
   take that turn normally; the prefetch only tries it);
-- the shared session slot is granted within one second (`WithSessionWait`),
-  which also bounds the SQL waiter's expiry, so the prefetch never holds a long
-  place in the queue ahead of required work.
+- the shared session slot is granted within the reconnect grace plus one
+  second (`WithSessionWait`, never more than the queue wait), which also bounds
+  the SQL waiter's expiry. The producing pull released the same port moments
+  earlier and a released port stays closed for that grace, so a shorter wait
+  would always be refused; a longer one would hold a place in the queue ahead
+  of required work.
 
 The next ordinary discovery pull uses the parked result only when, under the
 proof gate and together with taking the retained checkpoint proof, every

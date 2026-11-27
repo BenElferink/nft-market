@@ -37,9 +37,9 @@ type sessionWaitKey struct{}
 
 // WithSessionWait caps how long AcquireProviderSession may queue for a shared
 // session, both locally and as the SQL waiter's own expiry. Optional work (the
-// native discovery prefetch) uses it so a busy slot is a quick skip, never a
-// long place in the queue ahead of later required waiters. A cap can only
-// shorten the configured wait.
+// native discovery prefetch) uses it so a slot still busy after a bounded wait
+// is a skip, never a long place in the queue ahead of later required waiters.
+// A cap can only shorten the configured wait.
 func WithSessionWait(ctx context.Context, d time.Duration) context.Context {
 	return context.WithValue(ctx, sessionWaitKey{}, d)
 }
