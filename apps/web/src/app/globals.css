@@ -1589,6 +1589,8 @@ body:has(.nav-progress) #main-content {
 @media (pointer: coarse) {
   :is(.btn-primary, .btn-ghost, .btn-up, .btn-down).btn-card, :is(.btn-primary, .btn-ghost, .btn-up, .btn-down).btn-sm { min-height: 2.75rem; }
 }
+/* Cart icon on cards: exactly the action row's height, so listed and unlisted cards match. */
+.btn-ghost.btn-card-icon, .btn-ghost-invert.btn-card-icon { box-sizing: border-box; flex-shrink: 0; padding: 0; width: var(--card-actions-height); height: var(--card-actions-height); min-width: var(--card-actions-height); min-height: var(--card-actions-height); }
 /* Small round icon button; the hit area extends past the visible circle. */
 .btn-ghost.btn-icon-sm { position: absolute; min-height: 2rem; min-width: 2rem; border-color: transparent; background: transparent; }
 .btn-ghost.btn-icon-sm::after { content: ""; position: absolute; inset: -6px; }
