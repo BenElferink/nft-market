@@ -45,3 +45,33 @@ func TestProviderAdmissionAcceptsFlexibleOgmiosConnections(t *testing.T) {
 		t.Fatalf("wrong Flexible admission: %+v", p)
 	}
 }
+
+// Flexible raises the Kupo and UTxO RPC ceiling to twenty requests per second;
+// Free keeps five, and the default stays five on both.
+func TestProviderAdmissionFlexibleRequestRates(t *testing.T) {
+	for _, tc := range []struct {
+		plan, rps string
+		ok        bool
+	}{{"flexible", "15", true}, {"flexible", "20", true}, {"flexible", "21", false}, {"free", "6", false}, {"", "6", false}, {"free", "5", true}} {
+		t.Run(tc.plan+"/"+tc.rps, func(t *testing.T) {
+			cleanEnv(t)
+			if tc.plan != "" {
+				t.Setenv("PROVIDER_PLAN", tc.plan)
+			}
+			t.Setenv("KUPO_REQUESTS_PER_SECOND", tc.rps)
+			t.Setenv("UTXORPC_REQUESTS_PER_SECOND", tc.rps)
+			c, e := Load()
+			if (e == nil) != tc.ok {
+				t.Fatal("request rate acceptance", e)
+			}
+			if tc.ok && (c.ProviderAdmission.KupoRPS == 0 || c.ProviderAdmission.KupoRPS != c.ProviderAdmission.UTxORPCRPS) {
+				t.Fatal("rate not applied", c.ProviderAdmission)
+			}
+		})
+	}
+	cleanEnv(t)
+	t.Setenv("PROVIDER_PLAN", "flexible")
+	if c, e := Load(); e != nil || c.ProviderAdmission.KupoRPS != 5 || c.ProviderAdmission.UTxORPCRPS != 5 {
+		t.Fatal("Flexible changed the default rate", e)
+	}
+}

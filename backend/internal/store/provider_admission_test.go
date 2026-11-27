@@ -78,6 +78,13 @@ func TestProviderRequestsAreGlobalSlidingAndSurviveRestart(t *testing.T) {
 	if _, err = db.ReserveProviderRequest(ctx, p, 1, 20); err == nil {
 		t.Fatal("Flexible RPS accepted while Free selected")
 	}
+	// The Flexible routine accepts up to twenty and refuses more (#365).
+	if _, err = db.ReserveFlexibleProviderRequest(ctx, p, 1, 21); err == nil {
+		t.Fatal("rate above the Flexible plan accepted")
+	}
+	if d, err = db.ReserveFlexibleProviderRequest(ctx, p, 1, 20); err != nil {
+		t.Fatal(err)
+	}
 }
 func TestPublicProviderBurstReservesIngestionAndTransactionCapacity(t *testing.T) {
 	db, _, p := admissionFixture(t)

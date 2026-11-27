@@ -81,8 +81,8 @@ Blockfrost; returned datum bytes must still match the requested hash.
 | Backend setting | Default | Allowed range |
 | --- | --- | --- |
 | `PROVIDER_PLAN` | `free` | `free` or `flexible` |
-| `KUPO_REQUESTS_PER_SECOND` | 5 | 1–5 |
-| `UTXORPC_REQUESTS_PER_SECOND` | 5 | 1–5 |
+| `KUPO_REQUESTS_PER_SECOND` | 5 | 1–5 on Free, 1–20 on Flexible |
+| `UTXORPC_REQUESTS_PER_SECOND` | 5 | 1–5 on Free, 1–20 on Flexible |
 | `PROVIDER_ADMISSION_QUEUE_WAIT_MS` | 12000 | 50–15000 |
 | `PROVIDER_SESSION_HOLD_MS` | 8000 | 100–8000 |
 | `PROVIDER_RECONNECT_GRACE_MS` | 2000 | 2000–5000 |
@@ -94,34 +94,50 @@ turn uses the same lifecycle; its open consumes the shared request budget.
 
 ## Flexible plan (#365)
 
-`PROVIDER_PLAN=flexible` selects Demeter's Flexible plan for the Ogmios port:
-five concurrent connections, billed per message. Free stays the default, and
-every other limit (Kupo and UTxO RPC requests per second, session hold, reconnect
-grace, queue wait) is unchanged on both plans.
+`PROVIDER_PLAN=flexible` selects Demeter's Flexible plan, which Ben enabled on
+27 Nov 2026 for the Ogmios, Kupo and UTxO RPC ports: five concurrent Ogmios
+connections, twenty Kupo and twenty UTxO RPC requests per second (about 1.7M per
+day each), billed at $0.30 per 100k messages or requests. Free stays the default
+and unchanged. Session hold, reconnect grace and queue wait are the same on both
+plans.
 
-On Flexible the port is five independent single-owner slots. Slot 0 is the port's
-own admission row, the one Free fences; slots 1–4 are rows keyed by a digest of
-it. `operations.provider_ogmios_flexible_admit` takes the first slot that is
-free, or whose owner expired after its usable deadline and reconnect grace, in
-one statement. It records no recovery episode, has no replacement budget and no
-five-minute escalation: a dead owner's lingering socket fits within the spare
-connections. A deploy's old and new broker, and a replacement for a crashed
-owner, therefore never wait on each other. When all five are held, a take polls
-every 250 ms until one is released, within the normal queue wait. An episode the
-Free routine left open on slot 0 is resolved by the first Flexible take of it.
+**Ogmios.** On Flexible the port is five independent single-owner slots. Slot 0
+is the port's own admission row, the one Free fences; slots 1–4 are rows keyed by
+a digest of it. `operations.provider_ogmios_flexible_admit` takes the first slot
+that is free in one statement. A slot is free again once its owner released or
+expired and the reconnect grace (two seconds) passed, so a closing socket retires
+before the slot is dialed again. There is no recovery episode, replacement budget
+or five-minute escalation, so a deploy's old and new broker, and a replacement for
+a crashed owner, never wait on each other beyond that grace. When all five are
+held, a take polls every 250 ms within the normal queue wait; unlike Free's
+waiter queue it has no work-class order or FIFO. An episode the Free routine left
+open on a slot is resolved when Flexible takes or releases that slot, so Free and
+Flexible clients can share the port during the switch or a rollback.
 
-The only backoff is short and shared: a provider-side failure (`transport`,
-`auth`, `protocol`) sets the port's cooldown for two seconds, and a 429 keeps the
-thirty-second cooldown. A caller's own cancellation is a clean release on both
-plans (#364).
+The backoff is short and shared through the port's cooldown: two seconds after a
+transport or protocol failure, thirty seconds after an authentication failure or
+a 429. If the provider still counts a dead owner's socket after the grace, the
+next dial can be one connection too many; the provider then answers 429 and the
+port cools down for thirty seconds, not hours. A caller's own cancellation is a
+clean release on both plans (#364).
 
-The routine is the additive `provider-flexible-ogmios-v1` upgrade
-([baseline runbook](render-database-baseline.md#flexible-ogmios-admission-upgrade)).
+**Kupo and UTxO RPC.** `KUPO_REQUESTS_PER_SECOND` and
+`UTXORPC_REQUESTS_PER_SECOND` accept up to 20 on Flexible; the default stays 5.
+Above 5, `operations.provider_request_reserve_flexible` keeps the sliding
+one-second windows in `operations.provider_request_windows`, with the same class
+reservations relative to the limit (anonymous and batch work leave two positions,
+ingestion and foreground work leave one each). The port row's shared cooldown and
+counters still apply. Neither the app nor SQL enforces a daily request cap: at a
+sustained 20 per second a day is about 1.73M requests, Demeter's daily figure, so
+the production setting is **15 per second** for both, about 1.3M per day at most,
+with headroom below the per-second limit for the boundary between our sliding
+window and Demeter's own window. UTxO RPC still runs one active stream turn.
+
+The routines are the additive `provider-flexible-plan-v1` upgrade
+([baseline runbook](render-database-baseline.md#flexible-plan-admission-upgrade)).
 An active broker started with `PROVIDER_PLAN=flexible` refuses to start without
-it. Only the broker role admits Ogmios sessions; the API and authorizer reach
-Ogmios through the broker and accept the same setting.
-
-Kupo and UTxO RPC keep five requests per second: Flexible's twenty is not used.
+it. Only the broker role admits provider sessions and requests; the API and
+authorizer reach the providers through the broker and accept the same settings.
 Key rotation (#214) was postponed by Ben on 27 Nov 2026 and is not a precondition.
 
 ## Expired owners and confirmed recovery

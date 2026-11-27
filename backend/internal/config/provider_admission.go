@@ -27,6 +27,10 @@ type ProviderAdmission struct {
 // connection limit per key.
 const FlexibleOgmiosConnections = 5
 
+// FlexibleRequestsPerSecond is Demeter Flexible's Kupo and UTxO RPC request
+// rate per key.
+const FlexibleRequestsPerSecond = 20
+
 // OgmiosConnections is the plan's concurrent Ogmios connection limit.
 func (p ProviderAdmission) OgmiosConnections() int {
 	if p.Plan == "flexible" {
@@ -67,17 +71,23 @@ func (c *Config) loadProviderAdmission() error {
 	}
 	p = p.Defaults()
 	p.Required = true
+	// Demeter Flexible allows twenty Kupo and UTxO RPC requests per second
+	// (#365); Free allows five. The default stays five on both plans.
+	maxRPS := 5
+	if p.Plan == "flexible" {
+		maxRPS = FlexibleRequestsPerSecond
+	}
 	for _, item := range []struct {
 		name   string
 		target *int
 		max    int
 	}{
-		{"KUPO_REQUESTS_PER_SECOND", &p.KupoRPS, 5}, {"UTXORPC_REQUESTS_PER_SECOND", &p.UTxORPCRPS, 5},
+		{"KUPO_REQUESTS_PER_SECOND", &p.KupoRPS, maxRPS}, {"UTXORPC_REQUESTS_PER_SECOND", &p.UTxORPCRPS, maxRPS},
 	} {
 		if raw := os.Getenv(item.name); raw != "" {
 			n, err := strconv.Atoi(raw)
 			if err != nil || n < 1 || n > item.max {
-				return errors.New(item.name + " must be 1 through 5")
+				return errors.New(item.name + " must be 1 through " + strconv.Itoa(item.max) + " on the " + p.Plan + " plan")
 			}
 			*item.target = n
 		}

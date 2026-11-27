@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/benelferink/nft-market/backend/internal/config"
 	"github.com/benelferink/nft-market/backend/internal/store"
 )
 
@@ -182,6 +183,12 @@ func (c *Client) requestProvider(u *url.URL) string {
 	return ""
 }
 
+// flexibleRequestStore reserves Kupo and UTxO RPC requests on the Flexible
+// plan's window table (#365).
+type flexibleRequestStore interface {
+	ReserveFlexibleProviderRequest(context.Context, store.AdmissionPort, int16, int) (store.AdmissionDecision, error)
+}
+
 // AcquireAdmission reserves one attempted unary request/stream open. Failed I/O
 // is not refunded. The caller must never infer a billable unit from this count.
 func (c *Client) AcquireAdmission(ctx context.Context, name string) (func(), error) {
@@ -195,12 +202,24 @@ func (c *Client) AcquireAdmission(ctx context.Context, name string) (func(), err
 	if err != nil {
 		return nil, err
 	}
-	limit := c.Config.ProviderAdmission.Defaults().KupoRPS
+	policy := c.Config.ProviderAdmission.Defaults()
+	limit, ceiling := policy.KupoRPS, 5
 	if name == "utxorpc" {
-		limit = c.Config.ProviderAdmission.Defaults().UTxORPCRPS
+		limit = policy.UTxORPCRPS
 	}
-	if limit < 1 || limit > 5 {
+	if policy.Plan == "flexible" {
+		ceiling = config.FlexibleRequestsPerSecond
+	}
+	if limit < 1 || limit > ceiling {
 		return nil, ErrAdmissionUnavailable
+	}
+	reserve := c.Admission.ReserveProviderRequest
+	if policy.Plan == "flexible" {
+		flexible, ok := c.Admission.(flexibleRequestStore)
+		if !ok {
+			return nil, ErrAdmissionUnavailable
+		}
+		reserve = flexible.ReserveFlexibleProviderRequest
 	}
 	wait := c.Config.ProviderAdmission.Defaults().QueueWait
 	if admissionClass(ctx) >= AdmissionBatch {
@@ -209,7 +228,7 @@ func (c *Client) AcquireAdmission(ctx context.Context, name string) (func(), err
 	end := time.Now().Add(wait)
 	for {
 		opctx, cancel := context.WithTimeout(ctx, 2*time.Second)
-		d, e := c.Admission.ReserveProviderRequest(opctx, p, int16(admissionClass(ctx)), limit)
+		d, e := reserve(opctx, p, int16(admissionClass(ctx)), limit)
 		cancel()
 		if e != nil {
 			return nil, ErrAdmissionUnavailable
@@ -590,11 +609,16 @@ const flexibleFailureBackoff = 2 * time.Second
 // A provider-side failure sets the short shared backoff; local close or
 // release failures do not.
 func (l *AdmissionLease) flexibleFailure(kind string) error {
+	backoff := flexibleFailureBackoff
 	switch kind {
-	case "transport", "auth", "protocol":
+	case "auth":
+		// A rejected key does not recover by retrying: back off like a 429.
+		backoff = 30 * time.Second
+		fallthrough
+	case "transport", "protocol":
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
-		_ = l.client.admissionCooldown(ctx, "ogmios", flexibleFailureBackoff)
+		_ = l.client.admissionCooldown(ctx, "ogmios", backoff)
 	}
 	if kind != "ready" {
 		l.closeMu.Lock()

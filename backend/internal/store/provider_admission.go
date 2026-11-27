@@ -64,6 +64,18 @@ func (db *DB) ReserveProviderRequest(ctx context.Context, p AdmissionPort, class
 	d.RetryAfter = time.Duration(ms) * time.Millisecond
 	return d, err
 }
+
+// ReserveFlexibleProviderRequest is ReserveProviderRequest on Demeter's Flexible
+// plan (#365): up to twenty Kupo or UTxO RPC requests per second per port, in
+// the paid plan's own window table. Only a client configured with
+// PROVIDER_PLAN=flexible calls it.
+func (db *DB) ReserveFlexibleProviderRequest(ctx context.Context, p AdmissionPort, class int16, limit int) (AdmissionDecision, error) {
+	var d AdmissionDecision
+	var ms int
+	err := db.Pool.QueryRow(ctx, `SELECT allowed,retry_after_ms FROM provider_request_reserve_flexible($1,$2,$3,$4,$5)`, p.Network, p.Provider, p.ID, class, limit).Scan(&d.Allowed, &ms)
+	d.RetryAfter = time.Duration(ms) * time.Millisecond
+	return d, err
+}
 func (db *DB) ProviderSession(ctx context.Context, action string, r ProviderSessionRequest) (ProviderSessionDecision, error) {
 	var d ProviderSessionDecision
 	var usable, retry int
