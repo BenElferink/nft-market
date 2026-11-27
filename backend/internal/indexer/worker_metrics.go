@@ -125,8 +125,17 @@ func collectWorkerMetrics(ctx context.Context, e *Engine, status *WorkerStatus, 
 }
 
 func publishWorkerMetrics(ctx context.Context, e *Engine, status *WorkerStatus) error {
+	return publishWorkerMetricsEvery(ctx, e, status, 15*time.Second, 10*time.Second)
+}
+
+// publishWorkerMetricsEvery never stops the worker for a failed snapshot. The
+// snapshot is observability: a slow or failing database already shows as a
+// stale observed_at (the controller rejects old snapshots and the process is
+// not ready), so a failed attempt is logged and retried on the next tick.
+// Stopping the process would only drop the source lease (#279).
+func publishWorkerMetricsEvery(ctx context.Context, e *Engine, status *WorkerStatus, interval, attemptTimeout time.Duration) error {
 	cpu := &cpuSample{}
-	ticker := time.NewTicker(15 * time.Second)
+	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	defer func() {
 		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
@@ -136,7 +145,7 @@ func publishWorkerMetrics(ctx context.Context, e *Engine, status *WorkerStatus) 
 		_, _ = e.DB.Pool.Exec(cleanup, `UPDATE worker_processes SET observed_at=clock_timestamp(),metrics=jsonb_set(metrics,'{ready}','false') WHERE process_id=$1`, e.ProcessID)
 	}()
 	for {
-		checkCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		checkCtx, cancel := context.WithTimeout(ctx, attemptTimeout)
 		m, err := collectWorkerMetrics(checkCtx, e, status, cpu)
 		if err == nil {
 			_, err = e.DB.Pool.Exec(checkCtx, `INSERT INTO worker_processes(process_id,network,observed_at,metrics) VALUES($1,$2,clock_timestamp(),$3::jsonb) ON CONFLICT(process_id) DO UPDATE SET observed_at=EXCLUDED.observed_at,metrics=EXCLUDED.metrics`, e.ProcessID, m.Network, store.JSON(m))
@@ -150,9 +159,13 @@ func publishWorkerMetrics(ctx context.Context, e *Engine, status *WorkerStatus) 
 			if ctx.Err() != nil {
 				return nil
 			}
-			return err
+			if fatalSQL(err) {
+				return err
+			}
+			slog.Warn("continuous worker metrics snapshot failed; retrying", "timeout", errors.Is(err, context.DeadlineExceeded), "sqlstate", sqlClass(err))
+		} else {
+			slog.Info("continuous worker metrics", "snapshot", string(store.JSON(m)))
 		}
-		slog.Info("continuous worker metrics", "snapshot", string(store.JSON(m)))
 		select {
 		case <-ctx.Done():
 			return nil

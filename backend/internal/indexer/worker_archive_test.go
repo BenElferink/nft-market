@@ -61,7 +61,7 @@ func TestWorkerArchiveSQLFailureStopsWithSafeError(t *testing.T) {
 }
 
 func TestWorkerArchiveRetryableSQLStates(t *testing.T) {
-	for code, want := range map[string]bool{"40P01": true, "40001": true, "55P03": true, "57014": false, "42501": false, "23505": false} {
+	for code, want := range map[string]bool{"40P01": true, "40001": true, "55P03": true, "57014": true, "57P01": true, "08006": true, "08P01": false, "53300": true, "42501": false, "23505": false, "28000": false} {
 		if retryableArchiveSQL(code) != want {
 			t.Fatal(code, want)
 		}
@@ -99,5 +99,21 @@ func TestWorkerArchiveDeadlockVictimRetriesWithoutStopping(t *testing.T) {
 	cancel()
 	if err := <-done; err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestWorkerFatalSQLWalksJoinedErrors(t *testing.T) {
+	retry := &pgconn.PgError{Code: "40P01"}
+	fatal := &pgconn.PgError{Code: "42501"}
+	for name, c := range map[string]struct {
+		err  error
+		want bool
+	}{
+		"nil": {nil, false}, "timeout": {context.DeadlineExceeded, false}, "retryable": {fmt.Errorf("x: %w", retry), false},
+		"fatal": {fmt.Errorf("x: %w", fatal), true}, "joined fatal second": {errors.Join(retry, fatal), true}, "joined retryable": {errors.Join(retry, context.DeadlineExceeded), false},
+	} {
+		if fatalSQL(c.err) != c.want {
+			t.Fatal(name)
+		}
 	}
 }

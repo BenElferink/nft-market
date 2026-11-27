@@ -126,7 +126,7 @@ Alert on the `commit_ms` metric. Warn when p95 `commit_ms` exceeds 8000 ms for
 SIGTERM cancels both pipelines, stops new claims, interrupts network work and
 drains started engines before their resources close. Interrupted claims return
 without consuming a retry; already committed work remains committed. Startup,
-queue, unrecoverable lease-renewal or metrics-database failure cancels both pipelines. The
+queue, unrecoverable lease-renewal or non-retryable archive/metrics SQL failure (permission, missing relation, constraint, syntax) cancels both pipelines. A timed-out or otherwise transient metrics snapshot, archive pass or archive failure-metric write is logged and retried (archive with 1-30 s backoff) and never stops the process; a stale snapshot already marks it not ready. The
 Render worker drain is bounded to 30 seconds within the broker supervisor's
 35-second bound; timeout is reported as a failure.
 A managed process restart opens the persisted checkpoint; it never installs an
