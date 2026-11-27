@@ -196,6 +196,17 @@ func (e *Engine) historyWatchHash() string {
 	return e.historyWatchHashFor(int(e.activeStage.Load()))
 }
 
+// ValidateGated rejects a gated registry entry without a stage, which would
+// otherwise never be watched.
+func ValidateGated(gated []GatedVenue) error {
+	for _, v := range gated {
+		if v.Stage < 1 || v.Venue == "" || v.Address == "" {
+			return fmt.Errorf("gated venue %q needs a venue, address and stage >= 1", v.Address)
+		}
+	}
+	return nil
+}
+
 // gatedThrough returns the gated venues of stages 1..stage.
 func (e *Engine) gatedThrough(stage int) []Venue {
 	out := []Venue{}

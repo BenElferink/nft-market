@@ -62,6 +62,9 @@ func venueBackfillOperator(ctx context.Context, c config.Config, db *store.DB, a
 	if err := json.Unmarshal(registry.GatedVenues, &e.Gated); err != nil {
 		return nil, err
 	}
+	if err := indexer.ValidateGated(e.Gated); err != nil {
+		return nil, err
+	}
 	armed, err := e.ArmVenueBackfill(ctx, indexer.VenueBackfill{Venue: opt.Venue, Stage: 1, Resume: indexer.SpaceBudzBackfillStart, MinSales: opt.MinSales, MaxSales: opt.MaxSales, MinLovelace: opt.MinLovelace, MaxLovelace: opt.MaxLovelace})
 	if err != nil {
 		return nil, err

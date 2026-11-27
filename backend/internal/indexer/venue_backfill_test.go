@@ -302,7 +302,11 @@ func TestGatedStagesKeepTheStageOneFingerprint(t *testing.T) {
 	}
 	// #352 activated base + every gated venue: stage 1 must stay that fingerprint.
 	stageOne := legacyWatchHash("mainnet", append(append([]Venue{}, e.Venues...), spacebudz...))
-	if e.historyWatchHashFor(1) != stageOne {
+	// Pinned for the registry without a release; any edit to stage 1 fails here.
+	if stageOne != "1bcd302b4ae58d21f634434678f7d659258623c8e5927c6fe1c894b795202f1d" {
+		t.Fatal("stage-1 registry changed", stageOne)
+	}
+	if e.historyWatchHashFor(1) != stageOne || ValidateGated(e.Gated) != nil || ValidateGated([]GatedVenue{{"spacebudz", cardano.SpaceBudzV1Address, 0}}) == nil {
 		t.Fatal("stage 1 changed the 2021 activation fingerprint")
 	}
 	e.Gated = append(e.Gated, GatedVenue{"spacebudz", "addr1zx4d0x8ssw4f2pkh5mmwg6wq6zdx7zvz8mzy8mhqmm5rp9qpz8gh3k", 2})

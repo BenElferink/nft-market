@@ -40,7 +40,7 @@ type BackfillPoint struct {
 type VenueBackfill struct {
 	Venue  string        `json:"venue"`
 	Stage  int           `json:"stage"`  // the gated stage this run retains and activates
-	Watch  string        `json:"watch"`  // base fingerprint at arming
+	Watch  string        `json:"watch"`  // the previous stage's fingerprint at arming
 	Target BackfillPoint `json:"target"` // primary cursor at arming; fixed while live
 	Resume BackfillPoint `json:"resume"` // last committed block
 	// Observed while re-reading; candidates are Buy/Sell spends priced from
@@ -51,7 +51,7 @@ type VenueBackfill struct {
 	Datums        int64  `json:"datums"`
 	Sales         int64  `json:"sales"`
 	SalesLovelace string `json:"salesLovelace"`
-	// Activation bounds: outside them the cursor keeps the base fingerprint.
+	// Activation bounds: outside them the cursor keeps the previous stage's fingerprint.
 	MinSales    int64  `json:"minSales"`
 	MaxSales    int64  `json:"maxSales"`
 	MinLovelace string `json:"minLovelace"`
