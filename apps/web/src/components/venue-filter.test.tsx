@@ -23,6 +23,15 @@ describe("VenueFilter", () => {
     expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
   });
 
+  it("lists All first, then venues alphabetically by label", () => {
+    render(<VenueFilter value={undefined} onChange={() => {}} />);
+    fireEvent.click(screen.getByTestId("venue-filter"));
+    const labels = screen.getAllByRole("option").map((option) => option.textContent ?? "");
+    expect(labels[0]).toBe("All");
+    const rest = labels.slice(1);
+    expect(rest).toEqual([...rest].sort((a, b) => a.localeCompare(b, "en", { sensitivity: "base" })));
+  });
+
   it("shows the selected venue label in the trigger", () => {
     render(<VenueFilter value="aggro" onChange={() => {}} />);
     expect(screen.getByTestId("venue-filter")).toHaveAttribute("data-value", "aggro");
