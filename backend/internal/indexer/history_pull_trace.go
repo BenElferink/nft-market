@@ -36,6 +36,8 @@ type historyPullTrace struct {
 	prefetch     string
 	prefetchNext string
 	prefetchWait time.Duration
+	// prefetchError is the fixed error class of a discarded:error prefetch.
+	prefetchError string
 }
 
 func newHistoryPullTrace(source string) *historyPullTrace {
@@ -133,6 +135,9 @@ func (e *Engine) recordHistoryPull(tr *historyPullTrace, fromHeight, fromSlot in
 		attrs = append(attrs, "stream_sql_ms", ms(tr.streamSQL))
 		if tr.prefetch != "" {
 			attrs = append(attrs, "prefetch", tr.prefetch, "prefetch_wait_ms", ms(tr.prefetchWait))
+			if tr.prefetchError != "" {
+				attrs = append(attrs, "prefetch_error", tr.prefetchError)
+			}
 		}
 		if tr.prefetchNext != "" {
 			attrs = append(attrs, "prefetch_next", tr.prefetchNext)

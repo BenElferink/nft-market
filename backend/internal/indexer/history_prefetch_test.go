@@ -360,6 +360,15 @@ func TestNativePrefetchConsumeConditions(t *testing.T) {
 		"error": {mutate: func(pf *nativePrefetch, _ *provider.Checkpoint, _ *provider.CheckpointProof, _ *bool, _ *[]Block) {
 			pf.err = provider.ErrChainSourceYield
 		}, want: "discarded:error"},
+		// A prefetch that finished before its consumer arrived is used, or
+		// discarded as an error, never relabeled as a timeout.
+		"finished after deadline": {mutate: func(pf *nativePrefetch, _ *provider.Checkpoint, _ *provider.CheckpointProof, _ *bool, _ *[]Block) {
+			pf.deadline = time.Now().Add(-time.Second)
+		}, want: "used", adoption: true},
+		"error after deadline": {mutate: func(pf *nativePrefetch, _ *provider.Checkpoint, _ *provider.CheckpointProof, _ *bool, _ *[]Block) {
+			pf.deadline = time.Now().Add(-time.Second)
+			pf.err = provider.AdmissionError{RetryAfter: time.Second}
+		}, want: "discarded:error"},
 		"timeout": {mutate: func(pf *nativePrefetch, _ *provider.Checkpoint, _ *provider.CheckpointProof, _ *bool, _ *[]Block) {
 			done := make(chan struct{})
 			pf.done, pf.deadline = done, time.Now().Add(-time.Second)
@@ -372,9 +381,13 @@ func TestNativePrefetchConsumeConditions(t *testing.T) {
 			cp, proof, reusable, blocks := cp, proof, true, []Block(nil)
 			c.mutate(pf, &cp, &proof, &reusable, &blocks)
 			e := &Engine{}
-			pull, stream, got := e.consumeNativePrefetch(ctx, pf, cp, blocks, nativeDiscoveryUnits, nil, proof, reusable, newHistoryPullTrace("native"))
+			tr := newHistoryPullTrace("native")
+			pull, stream, got := e.consumeNativePrefetch(ctx, pf, cp, blocks, nativeDiscoveryUnits, nil, proof, reusable, tr)
 			if got != c.want {
 				t.Fatalf("got %q, want %q", got, c.want)
+			}
+			if name == "error after deadline" && tr.prefetchError != "admission" {
+				t.Fatalf("prefetch error class %q", tr.prefetchError)
 			}
 			if c.adoption != (len(s.adopted) == 1) || c.adoption != (stream != nil) || c.adoption != (len(pull.blocks) == 1) {
 				t.Fatal("adoption or result does not match outcome", s.adopted, stream, pull.blocks)
@@ -383,5 +396,26 @@ func TestNativePrefetchConsumeConditions(t *testing.T) {
 				t.Fatal("adopted fence", s.adopted[0].Fence)
 			}
 		})
+	}
+}
+
+// The producing pull released the same UTxO RPC port just before the prefetch
+// asks for it, and a released port stays closed for the reconnect grace. The
+// prefetch's session wait must outlast that grace, within the queue wait.
+func TestNativePrefetchSessionWaitCoversReconnectGrace(t *testing.T) {
+	for _, c := range []struct {
+		grace, queue, want time.Duration
+	}{
+		{0, 0, 3 * time.Second},
+		{2 * time.Second, 12 * time.Second, 3 * time.Second},
+		{5 * time.Second, 12 * time.Second, 6 * time.Second},
+		{5 * time.Second, 4 * time.Second, 4 * time.Second},
+	} {
+		e := &Engine{Provider: &provider.Client{}}
+		e.Provider.Config.ProviderAdmission.ReconnectGrace = c.grace
+		e.Provider.Config.ProviderAdmission.QueueWait = c.queue
+		if got := e.prefetchSessionWait(); got != c.want {
+			t.Fatalf("grace %v queue %v: wait %v, want %v", c.grace, c.queue, got, c.want)
+		}
 	}
 }

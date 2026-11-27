@@ -423,7 +423,8 @@ wait ran out), `admission_unavailable` (shared admission SQL failed),
 lines also carry `stream_sql_ms`, the admission SQL time inside `stream_ms` (an
 ownership check and frame accounting per frame), and the
 [prefetch](adder-source.md#successor-prefetch) fields: `prefetch` (`used`, or
-`discarded:<reason>`, only when a prefetch was parked), `prefetch_wait_ms` and
+`discarded:<reason>`, only when a prefetch was parked), `prefetch_error` (the
+fixed error class of a `discarded:error`), `prefetch_wait_ms` and
 `prefetch_next` (`started` or `skipped:<reason>`). On a `used` pull, `stream_ms`
 is the prefetch's own background stream and `open_ms` covers only the wait for
 it. Compare `total_ms` against `stream_ms` to see
