@@ -1,5 +1,6 @@
 "use client";
 
+import type { ReactNode } from "react";
 import Link from "next/link";
 import type { Listing } from "@aggro/types";
 import { assetPath, chainCurrencySymbol, collectionPath, defaultCollectionTitle, displayAssetName, formatTokenAmount, listingHasAsk } from "@aggro/types";
@@ -36,6 +37,11 @@ export function ListingCard({
   const href = assetPath(listing.asset.unit, listing.chain);
   if (spent) return null;
 
+  const age = listed && Number.isFinite(listedAt) ? <>
+    <span aria-hidden="true"> · </span><time className="tabular" data-testid="listed-ago" dateTime={listing.listedAt}><TimeAgo at={listedAt} /></time>
+  </> : null;
+  const actions = <ListingCardActions listing={listing} showMigrate={showMigrate} onBuy={onBuy} />;
+
   return <AssetCard
     data-testid="listing-card"
     title={listing.name || "Unnamed asset"}
@@ -48,19 +54,24 @@ export function ListingCard({
     subtitle={<Link href={collectionPath(listing.collectionPolicyId, listing.chain)} className="block truncate" title={collectionTitle || defaultCollectionTitle(listing.collectionPolicyId)}>
       {collectionTitle || defaultCollectionTitle(listing.collectionPolicyId)}
     </Link>}
-    aside={!listed && showChain ? <ChainBadge chain={listing.chain} iconWhenNarrow /> : undefined}
-    quote={listing.recoveryOnly ? <p className="text-xs text-muted">Owner recovery</p> : !listed ? undefined : fullTerms && (listing.marketOrder || listing.nativePrice || listing.priceAssets?.length) ? <ListingNativeConsideration listing={listing} /> : <ListingCardPrice listing={listing} />}
-    metadata={listed ? <><VenueBadge venue={listing.venue} chain={listing.chain} />
-      {Number.isFinite(listedAt) ? <time className="tabular shrink-0 text-[11px] text-muted" data-testid="listed-ago" dateTime={listing.listedAt}><TimeAgo at={listedAt} /></time> : null}</> : undefined}
-    actions={<ListingCardActions listing={listing} showMigrate={showMigrate} onBuy={onBuy} />}
+    aside={listed ? <VenueBadge venue={listing.venue} chain={listing.chain} /> : showChain ? <ChainBadge chain={listing.chain} iconWhenNarrow /> : undefined}
+    // The actions sit beside the price, under the badge, and wrap below it where a card is too narrow for both.
+    quote={listed ? <div className="flex min-w-0 flex-wrap items-end justify-between gap-2">
+      <div className="min-w-0">
+        {listing.recoveryOnly ? <p className="text-xs text-muted">Owner recovery{age}</p>
+          : fullTerms && (listing.marketOrder || listing.nativePrice || listing.priceAssets?.length) ? <><ListingNativeConsideration listing={listing} />{age ? <p className="text-[11px] text-muted">Listed{age}</p> : null}</>
+          : <ListingCardPrice listing={listing} age={age} />}
+      </div>
+      {actions}
+    </div> : listing.recoveryOnly ? <p className="text-xs text-muted">Owner recovery</p> : actions}
   />;
 }
 
 /** One line whatever the venue; the asset page spells out a complete order. */
-function ListingCardPrice({ listing }: { listing: Listing }) {
+function ListingCardPrice({ listing, age }: { listing: Listing; age: ReactNode }) {
   const offered = listing.marketOrder?.offered.length ?? 0;
   return <AssetCardPrice
-    label={offered > 1 ? `Current ask · ${offered} asset types` : "Current ask"}
+    label={<>{offered > 1 ? `Current ask · ${offered} asset types` : "Current ask"}{age}</>}
     amount={listing.priceLovelace}
     summary={nativeAskSummary(listing)}
     chain={listing.chain}
@@ -100,7 +111,7 @@ export function ListingCardActions({ listing, showMigrate = false, onBuy }: {
   // move it. An unlisted card has a row only when it has something to put in it.
   if (!listed && !access.canList && access.reason !== "soon" && access.reason !== "wrong-chain") return null;
   return (
-        <div data-testid="listing-card-actions" className="relative z-[1] mt-auto flex min-h-[var(--card-actions-height)] flex-nowrap items-center gap-1.5 text-sm">
+        <div data-testid="listing-card-actions" className="relative z-[1] flex min-h-[var(--card-actions-height)] flex-nowrap items-center gap-1.5 text-sm">
           {showBuy ? (
             <>
               {onBuy ? (

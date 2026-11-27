@@ -327,6 +327,9 @@ breaks one.
   when it holds a button, so a row of unlisted cards leaves no gap. An unlisted
   card shows no price block; its chain badge sits beside the asset and
   collection names (the currency mark alone on narrow cards).
+  A listed card puts the venue badge beside the names and the market actions
+  beside the price, under the badge; the listing age follows "Current ask".
+  On narrow cards the venue badge and the actions wrap below.
 - **Grid cards quote one line.** Every venue shows "Current ask" with the ADA
   total, or a short native-asset summary. Complete order terms belong on the
   asset page and the cart review. Virtualized rows follow measured heights, never

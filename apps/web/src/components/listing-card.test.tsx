@@ -82,6 +82,13 @@ describe("ListingCard in a grid", () => {
     expect(screen.getByText(/Complete order/)).toBeInTheDocument();
   });
 
+  it("puts the venue beside the names and the actions beside the price", () => {
+    card(cnft);
+    expect(screen.getByTestId("venue-badge").parentElement!.previousElementSibling).toContainElement(screen.getByRole("link", { name: "Hero" }));
+    expect(screen.getByTestId("listing-card-actions").previousElementSibling).toContainElement(screen.getByTestId("listing-card-amount"));
+    expect(screen.getByText("Current ask")).toContainElement(screen.getByTestId("listed-ago"));
+  });
+
   it("reserves no action row on an unlisted card", () => {
     card({ ...listing, seller: "", priceLovelace: "0" });
     expect(screen.queryByText("No current ask")).not.toBeInTheDocument();
