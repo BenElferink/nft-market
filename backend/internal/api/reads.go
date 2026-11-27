@@ -223,7 +223,9 @@ func (s *Server) search(r *http.Request) (any, error) {
 	if kind != "" && kind != "collection" && kind != "asset" {
 		return nil, invalid("Search kind must be collection or asset.")
 	}
-	limit, offset := boundedInt(q.Get("limit"), 12, 1, 50), boundedInt(q.Get("offset"), 0, 0, 1000)
+	// An asset page costs about offset+limit heap fetches (no sort), so depth is
+	// bounded: 40 pages of 24.
+	limit, offset := boundedInt(q.Get("limit"), 12, 1, 50), boundedInt(q.Get("offset"), 0, 0, 960)
 	rows, partial, err := s.DB.SearchPage(r.Context(), q.Get("q"), kind, limit, offset)
 	if err != nil || !partial {
 		return rows, err

@@ -12,6 +12,8 @@ import { publicAPI } from "@/lib/public-api";
 import type { SearchHit } from "@/lib/catalog-search";
 
 const PAGE = 24;
+/** The API serves offsets up to 960 (40 pages of 24); past that there is nothing more to ask for. */
+const MAX_OFFSET = 960;
 type Kind = "collection" | "asset";
 
 function useKindPages(query: string, kind: Kind) {
@@ -42,7 +44,7 @@ function useKindPages(query: string, kind: Kind) {
           const seen = new Set(rows.map((row) => row.href));
           return [...rows, ...body.filter((row) => !seen.has(row.href))];
         });
-        setDone(body.length < PAGE || partial);
+        setDone(body.length < PAGE || partial || offset.current > MAX_OFFSET);
         setSlow(partial);
         setState("idle");
       })
