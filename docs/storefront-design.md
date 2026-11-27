@@ -297,6 +297,32 @@ any other page.
   for activity: the collection Activity drawer reads `GET /activity?policy=` when
   it first opens, as the global Activity drawer does for `GET /activity`.
 
+## Consistency rules
+
+Every storefront UI change follows these rules; reviewers reject a change that
+breaks one.
+
+- **Shared primitives only.** Buttons and icon buttons come from `ui/button.tsx`
+  (`Button` default and `small`, `IconButton`, `IconLink`; card actions use
+  `btn-card` and `btn-card-icon`), navigation and drawer rows from
+  `nav-link.tsx` (`NavLink`, `NavDrawerLink`, `NavDrawerExternalLink`, one
+  `navItemClassName` recipe), surfaces from the `glass-*` classes, labels from
+  `Badge`. Interactive elements carry no one-off padding, height or colour
+  classes. If a size or variant is missing, add it to the primitive and use it
+  everywhere it applies.
+- **Siblings match.** A new element in a group uses its siblings' component,
+  spacing, height, alignment and icon treatment: in a list of text rows it is a
+  text row (same list, same gap, no glyph that shifts the text column). Do not
+  open a separate container with its own gap for one more item.
+- **Glass is the shared recipe.** Floating panels use `glass-strong` with the
+  common blur and fill. A nested backdrop blur sees nothing behind an ancestor
+  that has its own `backdrop-filter` (the header, drawers), so anchor such panels
+  outside that ancestor instead of changing the recipe.
+- **Heights are reserved.** Controls that appear after first paint (market
+  actions) sit in a row whose height is fixed, so virtualized rows do not move.
+- **Proof shows context.** Screenshots show the element beside its siblings, at
+  desktop and phone width, in light and dark, before and after.
+
 ## Navigation and motion
 
 Canonical `NAV` and `PERSONAL_NAV` metadata define destinations and Lucide glyphs; header,
