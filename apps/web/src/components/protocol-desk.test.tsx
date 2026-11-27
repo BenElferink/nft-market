@@ -283,6 +283,15 @@ describe("venue logos", () => {
     expect(img("flipr")).toHaveAttribute("src", "/brands/venues/flipr.svg");
     expect(img("tokenriot")).toHaveAttribute("src", "/brands/venues/tokenriot.svg");
   });
+
+  it("draws the one-colour SpaceBudz mark in the theme foreground instead of a fixed image", () => {
+    view(overview(okTip, [venue("spacebudz")]));
+    const tile = within(screen.getAllByTestId("venue-card").find(c => c.dataset.venue === "spacebudz")!).getByTestId("venue-logo");
+    expect(tile.querySelector("img")).toBeNull();
+    const mark = tile.querySelector(".venue-mark") as HTMLElement;
+    expect(mark).toHaveAttribute("data-mono", "true");
+    expect(mark.style.getPropertyValue("--venue-mark-src")).toBe('url("/brands/venues/spacebudz.svg")');
+  });
 });
 
 describe("chain tip sparklines", () => {
