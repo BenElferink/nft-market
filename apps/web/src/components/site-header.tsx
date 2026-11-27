@@ -148,6 +148,7 @@ export function SiteHeader() {
               <Info className="size-3.5" aria-hidden="true" />
               About
             </h2>
+            <nav aria-label="Social links" className="flex flex-col gap-1"><XLink variant="menu" /></nav>
             {ABOUT_LINKS.length > 0 ? (
               <nav aria-label="About links" className="flex flex-col gap-1">
                 {ABOUT_LINKS.map((item) => (
@@ -157,7 +158,6 @@ export function SiteHeader() {
                 ))}
               </nav>
             ) : null}
-            <nav aria-label="Social links" className="flex flex-col gap-1"><XLink variant="menu" /></nav>
             <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-xs text-muted">
               <ChainCoverage />
             </div>
