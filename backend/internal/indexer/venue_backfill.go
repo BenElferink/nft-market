@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"log/slog"
 	"math/big"
+	"slices"
 	"sort"
+	"strconv"
 	"time"
 
 	"github.com/benelferink/nft-market/backend/internal/archive"
@@ -30,6 +32,31 @@ const venueBackfillKind = "venue-backfill"
 
 // venueBackfillUnits bounds native pulls by bytes/blocks/time, not mint units.
 const venueBackfillUnits = 1 << 30
+
+// venueBackfillOutageDelay is how long a page waits after the native source
+// was unavailable. The wait doesn't spend a retry attempt, so an outage never
+// finishes the job and the primary keeps yielding (#338).
+const venueBackfillOutageDelay = 45 * time.Second
+
+// sourceOutage marks a backfill pull that failed only because the native
+// source was unavailable; the worker defers it instead of failing it.
+type sourceOutage struct{ err error }
+
+func (o sourceOutage) Error() string { return o.err.Error() }
+func (o sourceOutage) Unwrap() error { return o.err }
+
+// jobRetryDelay reports a dependency failure the worker defers without
+// spending an attempt: provider admission, or a venue-backfill source outage.
+func jobRetryDelay(err error) (time.Duration, bool) {
+	if delay, ok := provider.AdmissionRetryDelay(err); ok {
+		return delay, true
+	}
+	var outage sourceOutage
+	if errors.As(err, &outage) {
+		return venueBackfillOutageDelay, true
+	}
+	return 0, false
+}
 
 type BackfillPoint struct {
 	Height int64  `json:"height"`
@@ -57,6 +84,13 @@ type VenueBackfill struct {
 	MinLovelace string `json:"minLovelace"`
 	MaxLovelace string `json:"maxLovelace"`
 	State       string `json:"state,omitempty"` // "", "activated" or "held"
+	// Addresses is the stage's gated address set at arming. A resumed run must
+	// gate the same set, or the rows kept before the halt miss an address.
+	Addresses []string `json:"addresses,omitempty"`
+	// ResumedFrom is the job whose committed state a resume continued, and
+	// ResumedError that job's last error (operator output only).
+	ResumedFrom  string `json:"-"`
+	ResumedError string `json:"-"`
 }
 
 // SpaceBudzBackfillStart is the canonical block before the first transaction
@@ -111,6 +145,24 @@ func (e *Engine) gatedAddresses(venue string, stage int) []string {
 // ArmVenueBackfill validates the installed cursor and enqueues the first page.
 // The target is the current primary cursor; the primary yields from now on.
 func (e *Engine) ArmVenueBackfill(ctx context.Context, b VenueBackfill) (VenueBackfill, error) {
+	return e.armVenueBackfill(ctx, b, false)
+}
+
+// ResumeVenueBackfill re-arms a halted run of the venue's stage from its last
+// committed page, keeping that page's counts, so the bounds apply to the whole
+// run. The target is the current primary cursor, so blocks the primary walked
+// with the previous stage's watch set since the halt are read again too (#338).
+func (e *Engine) ResumeVenueBackfill(ctx context.Context, b VenueBackfill) (VenueBackfill, error) {
+	return e.armVenueBackfill(ctx, b, true)
+}
+
+// venueBackfillLastSQL picks the furthest page of the venue stage's runs. Each
+// page's payload is the state committed by the page before it.
+const venueBackfillLastSQL = `SELECT j.id::text,j.payload->'backfill',j.finished_at IS NOT NULL AND NOT EXISTS(SELECT FROM queue_failures f WHERE f.job_id=j.id),COALESCE(j.last_error,'') FROM indexer_jobs j WHERE queue='chain-indexer-discover' AND payload->>'kind'='` + venueBackfillKind + `' AND payload->'backfill'->>'venue'=$1 AND payload->'backfill'->>'stage'=$2 ORDER BY (payload->'backfill'->'resume'->>'height')::bigint DESC,created_at DESC,id DESC LIMIT 1`
+
+const venueBackfillSupersedeSQL = `UPDATE queue_failures SET resolved_at=now() WHERE queue='chain-indexer-discover' AND resolved_at IS NULL AND payload->>'kind'='` + venueBackfillKind + `' AND payload->'backfill'->>'venue'=$1 AND payload->'backfill'->>'stage'=$2`
+
+func (e *Engine) armVenueBackfill(ctx context.Context, b VenueBackfill, resume bool) (VenueBackfill, error) {
 	if !e.historyEnabled() || b.Stage < 1 || len(e.gatedAddresses(b.Venue, b.Stage)) == 0 {
 		return b, errors.New("venue backfill requires retained history and a gated venue stage")
 	}
@@ -129,13 +181,55 @@ func (e *Engine) ArmVenueBackfill(ctx context.Context, b VenueBackfill) (VenueBa
 		if pending, err := e.metadataRepairPending(ctx, tx); err != nil || pending {
 			return errors.Join(err, errors.New("finish the metadata repair before a venue backfill"))
 		}
+		// Before the live check, so a page the queue recovers concurrently is seen
+		// live and refused. Earlier runs' failed pages are superseded: the queue must not recover
+		// them, or each copy would pause the walk and then fail on the cursor.
+		if _, err := tx.Exec(ctx, venueBackfillSupersedeSQL, b.Venue, strconv.Itoa(b.Stage)); err != nil {
+			return err
+		}
 		if pending, err := venueBackfillPending(ctx, tx, ""); err != nil || pending {
 			return errors.Join(err, errors.New("a venue backfill is already live"))
+		}
+		b.SalesLovelace = "0"
+		b.Addresses = e.gatedAddresses(b.Venue, b.Stage)
+		if resume {
+			var last VenueBackfill
+			var finishedClean bool
+			err := tx.QueryRow(ctx, venueBackfillLastSQL, b.Venue, strconv.Itoa(b.Stage)).Scan(&b.ResumedFrom, &last, &finishedClean, &b.ResumedError)
+			if errors.Is(err, pgx.ErrNoRows) || err == nil && last.Venue == "" {
+				return errors.New("no committed venue backfill point to resume")
+			}
+			if err != nil {
+				return err
+			}
+			// A final page that finished cleanly ended its run (held): re-arm instead.
+			if finishedClean {
+				return errors.New("the last venue backfill run finished; arm a new run instead")
+			}
+			if last.Venue != b.Venue || last.Stage != b.Stage || last.Watch != watch {
+				return errors.New("the last venue backfill was armed on another watch set")
+			}
+			// Runs armed before addresses were recorded (#338's first stage-1 run)
+			// gated the two SpaceBudz.io V1 instances.
+			armedWith := last.Addresses
+			if len(armedWith) == 0 && b.Venue == "spacebudz" && b.Stage == 1 {
+				armedWith = []string{cardano.SpaceBudzLaunchAddress, cardano.SpaceBudzV1Address}
+				sort.Strings(armedWith)
+			}
+			if !slices.Equal(armedWith, b.Addresses) {
+				return errors.New("the stage's gated addresses changed since the halted run; arm a new run instead")
+			}
+			if err := last.validate(); err != nil {
+				return err
+			}
+			b.Resume = last.Resume
+			b.Outputs, b.Spends, b.Transactions, b.Datums = last.Outputs, last.Spends, last.Transactions, last.Datums
+			b.Sales, b.SalesLovelace = last.Sales, last.SalesLovelace
 		}
 		if b.Target.Height < b.Resume.Height || b.Target.Slot < b.Resume.Slot {
 			return errors.New("venue backfill start is ahead of the history cursor")
 		}
-		b.Watch, b.SalesLovelace, b.State = watch, "0", ""
+		b.Watch, b.State = watch, ""
 		if err := b.validate(); err != nil {
 			return err
 		}
@@ -198,15 +292,10 @@ func (e *Engine) venueBackfill(ctx context.Context, j *queue.Job, w Work) error 
 			if e.ChainSource == nil {
 				return errors.New("Adder venue backfill source is not configured")
 			}
-			checkpoint = provider.Checkpoint{Network: e.Provider.Config.Public.Network, WatchHash: saved.Watch, SchemaVersion: evidence.SchemaVersion, Height: saved.Resume.Height, Fence: provider.Fence{JobID: j.ID, Token: j.Token}}
-			checkpoint.Point = &provider.Point{Slot: saved.Resume.Slot, Hash: saved.Resume.Hash}
-			checkpoint.CoveredSlot = saved.Resume.Slot
-			var pull historyPull
-			pull, native, err = e.pullChainSourceBounded(ctx, checkpoint, nil, venueBackfillUnits, target)
+			blocks, native, checkpoint, err = e.venueBackfillNativePull(ctx, j, saved, target)
 			if err != nil {
 				return err
 			}
-			blocks = pull.blocks
 		} else {
 			repair := &metadataRepair{TargetHeight: saved.Target.Height, TargetSlot: saved.Target.Slot, TargetHash: saved.Target.Hash}
 			blocks, _, err = pullMetadataRepair(ctx, s, saved.Resume.Height, saved.Resume.Slot, saved.Resume.Hash, repair)
@@ -222,6 +311,24 @@ func (e *Engine) venueBackfill(ctx context.Context, j *queue.Job, w Work) error 
 		reached = last.Height == target.Height && last.Slot == target.Slot && last.Hash == target.Hash
 	}
 	return e.commitVenueBackfill(ctx, j, saved, blocks, reached, native, checkpoint)
+}
+
+// venueBackfillNativePull reads one page from the native source. An outage
+// commits nothing and comes back as sourceOutage, so the page waits and
+// retries from the same point.
+func (e *Engine) venueBackfillNativePull(ctx context.Context, j *queue.Job, saved VenueBackfill, target *Block) ([]Block, provider.ChainStream, provider.Checkpoint, error) {
+	checkpoint := provider.Checkpoint{Network: e.Provider.Config.Public.Network, WatchHash: saved.Watch, SchemaVersion: evidence.SchemaVersion, Height: saved.Resume.Height, Fence: provider.Fence{JobID: j.ID, Token: j.Token}}
+	checkpoint.Point = &provider.Point{Slot: saved.Resume.Slot, Hash: saved.Resume.Hash}
+	checkpoint.CoveredSlot = saved.Resume.Slot
+	pull, native, err := e.pullChainSourceBounded(ctx, checkpoint, nil, venueBackfillUnits, target)
+	if errors.Is(err, provider.ErrChainSourceUnavailable) {
+		slog.Warn("venue backfill source unavailable; page deferred", "venue", saved.Venue, "stage", saved.Stage, "job", j.ID, "height", saved.Resume.Height, "retry_after_s", int(venueBackfillOutageDelay.Seconds()), "error", err)
+		return nil, nil, checkpoint, sourceOutage{err}
+	}
+	if err != nil {
+		return nil, nil, checkpoint, err
+	}
+	return pull.blocks, native, checkpoint, nil
 }
 
 func (e *Engine) commitVenueBackfill(ctx context.Context, j *queue.Job, saved VenueBackfill, blocks []Block, reached bool, native provider.ChainStream, checkpoint provider.Checkpoint) error {

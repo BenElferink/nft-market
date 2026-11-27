@@ -345,7 +345,7 @@ func (e *Engine) worker(ctx context.Context, name string) error {
 				}
 				continue
 			}
-			if delay, retryable := provider.AdmissionRetryDelay(err); retryable {
+			if delay, retryable := jobRetryDelay(err); retryable {
 				deferred := e.Queue.DeferProvider(failureCtx, j, delay)
 				stop()
 				if stopErr := dispositionFailed(name, j, "defer", deferred, err); stopErr != nil {
