@@ -44,6 +44,8 @@ describe("AssetMediaGallery", () => {
     expect(thumbs).toHaveLength(2);
     expect(thumbs[0]).toHaveAttribute("aria-pressed", "true");
     expect(thumbs[0]).toHaveClass("ring-accent");
+    // The scrolling strip clips both axes, so it pads out room for the rings and focus outline.
+    expect(screen.getByTestId("asset-media-thumbs")).toHaveClass("overflow-x-auto", "p-1.5", "-mx-1.5", "-mt-1.5");
     fireEvent.click(thumbs[1]!);
     expect(thumbs[1]).toHaveAttribute("aria-pressed", "true");
     expect(thumbs[1]).toHaveClass("ring-accent");
