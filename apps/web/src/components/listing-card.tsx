@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import type { Listing } from "@aggro/types";
-import { assetPath, collectionPath, defaultCollectionTitle, listingHasAsk } from "@aggro/types";
+import { assetPath, chainCurrencySymbol, collectionPath, defaultCollectionTitle, displayAssetName, formatTokenAmount, listingHasAsk } from "@aggro/types";
 import { TimeAgo } from "@/components/time-ago";
 import { AssetCard, AssetCardPrice } from "@/components/asset-card";
 import { ActivityKindBadge } from "@/components/activity-kind-badge";
@@ -19,6 +19,7 @@ export function ListingCard({
   showChain = true,
   onBuy,
   collectionTitle,
+  fullTerms = false,
 }: {
   listing: Listing;
   collectionTitle?: string;
@@ -26,6 +27,8 @@ export function ListingCard({
   showChain?: boolean;
   index?: number;
   onBuy?: (listing: Listing) => void;
+  /** Review surfaces outside a grid spell out a complete order; grid cards keep a one-line price. */
+  fullTerms?: boolean;
 }) {
   const spent = useListingSpent(listing.id);
   const listed = listingHasAsk(listing);
@@ -45,11 +48,40 @@ export function ListingCard({
     subtitle={<Link href={collectionPath(listing.collectionPolicyId, listing.chain)} className="block truncate" title={collectionTitle || defaultCollectionTitle(listing.collectionPolicyId)}>
       {collectionTitle || defaultCollectionTitle(listing.collectionPolicyId)}
     </Link>}
-    quote={listing.recoveryOnly ? <p className="text-xs text-muted">Owner recovery</p> : listing.marketOrder || listing.nativePrice || listing.priceAssets?.length ? <ListingNativeConsideration listing={listing} /> : <AssetCardPrice label={listed ? "Current ask" : "No current ask"} amount={listed ? listing.priceLovelace : undefined} chain={listing.chain} amountTestId="listing-card-amount" />}
+    aside={!listed && showChain ? <ChainBadge chain={listing.chain} iconWhenNarrow /> : undefined}
+    quote={listing.recoveryOnly ? <p className="text-xs text-muted">Owner recovery</p> : !listed ? undefined : fullTerms && (listing.marketOrder || listing.nativePrice || listing.priceAssets?.length) ? <ListingNativeConsideration listing={listing} /> : <ListingCardPrice listing={listing} />}
     metadata={listed ? <><VenueBadge venue={listing.venue} chain={listing.chain} />
-      {Number.isFinite(listedAt) ? <time className="tabular shrink-0 text-[11px] text-muted" data-testid="listed-ago" dateTime={listing.listedAt}><TimeAgo at={listedAt} /></time> : null}</> : showChain ? <ChainBadge chain={listing.chain} /> : undefined}
+      {Number.isFinite(listedAt) ? <time className="tabular shrink-0 text-[11px] text-muted" data-testid="listed-ago" dateTime={listing.listedAt}><TimeAgo at={listedAt} /></time> : null}</> : undefined}
     actions={<ListingCardActions listing={listing} showMigrate={showMigrate} onBuy={onBuy} />}
   />;
+}
+
+/** One line whatever the venue; the asset page spells out a complete order. */
+function ListingCardPrice({ listing }: { listing: Listing }) {
+  const offered = listing.marketOrder?.offered.length ?? 0;
+  return <AssetCardPrice
+    label={offered > 1 ? `Current ask · ${offered} asset types` : "Current ask"}
+    amount={listing.priceLovelace}
+    summary={nativeAskSummary(listing)}
+    chain={listing.chain}
+    amountTestId="listing-card-amount"
+  />;
+}
+
+/** Short wording for an ask that needs native assets; undefined for an ADA-only ask. Token decimals are never guessed. */
+function nativeAskSummary({ nativePrice, priceAssets, priceLovelace, marketOrder, chain }: Listing) {
+  const name = (assetName: string) => displayAssetName(assetName, "Empty asset name");
+  const parts = [
+    ...(nativePrice
+      ? [{ quantity: nativePrice.quantity, name: nativePrice.anyToken ? "a token you choose" : name(nativePrice.assetName) }]
+      : (priceAssets ?? []).map(asset => ({ quantity: asset.quantity, name: name(asset.unit.slice(56)) }))),
+    ...(marketOrder?.obligations.flatMap(row => row.wildcards ?? []) ?? []).map(wildcard => ({ quantity: wildcard.quantity, name: "a token you choose" })),
+  ];
+  if (!parts.length) return undefined;
+  const ada = /^[1-9][0-9]*$/.test(priceLovelace) ? `${chainCurrencySymbol(chain)}${formatTokenAmount(priceLovelace, 6)}` : undefined;
+  if (!ada && parts.length === 1) return `${parts[0].quantity} raw units of ${parts[0].name}`;
+  const native = `${parts.length} native ${parts.length === 1 ? "asset" : "assets"}`;
+  return ada ? `${ada} + ${native}` : native;
 }
 
 /** The same eligibility and navigation actions serve cards and compact feeds. */
@@ -64,6 +96,9 @@ export function ListingCardActions({ listing, showMigrate = false, onBuy }: {
   const href = assetPath(listing.asset.unit, listing.chain);
   const migrateHref = assetPath(listing.asset.unit, listing.chain, { migrate: true });
   const showBuy = listed && access.reason !== "seller" && access.reason !== "soon" && access.reason !== "wrong-chain";
+  // A card with an ask keeps the row's height from first paint, so buttons that follow the wallet session do not
+  // move it. An unlisted card has a row only when it has something to put in it.
+  if (!listed && !access.canList && access.reason !== "soon" && access.reason !== "wrong-chain") return null;
   return (
         <div data-testid="listing-card-actions" className="relative z-[1] mt-auto flex min-h-[var(--card-actions-height)] flex-nowrap items-center gap-1.5 text-sm">
           {showBuy ? (

@@ -32,7 +32,6 @@ describe("ListingCard action row height", () => {
   // non-wrapping row with a reserved minimum, whatever the wallet session or listing state renders in it.
   const states: [string, Listing, string | null][] = [
     ["listed, no wallet", listing, null],
-    ["unlisted, no wallet", { ...listing, priceLovelace: undefined } as Listing, null],
     ["listed, other wallet", listing, "addr_test_other"],
   ];
   it.each(states)("reserves one fixed row (%s)", (_name, item, address) => {
@@ -44,6 +43,53 @@ describe("ListingCard action row height", () => {
     expect(row).toHaveClass("min-h-[var(--card-actions-height)]", "flex-nowrap");
     expect(row).not.toHaveClass("flex-wrap");
     for (const control of within(row).queryAllByRole("button")) expect(control).not.toHaveClass("py-2", "py-2.5");
+  });
+});
+
+describe("ListingCard in a grid", () => {
+  const card = (item: Listing, props: Partial<Parameters<typeof ListingCard>[0]> = {}) =>
+    render(<ToastProvider><CartProvider><ListingCard listing={item} showMigrate {...props} /></CartProvider></ToastProvider>);
+  const policy = "b".repeat(56);
+  const order = { offered: [{ unit: listing.asset.unit, quantity: "1" }], obligations: [] } as unknown as NonNullable<Listing["marketOrder"]>;
+  const cnft: Listing = { ...listing, venue: "cnftio", priceLovelace: "99000000", marketOrder: order };
+
+  it("quotes a CNFT.io order in one line, without the order breakdown", () => {
+    card(cnft);
+    expect(screen.getByText("Current ask")).toBeInTheDocument();
+    expect(screen.getByTestId("listing-card-amount")).toHaveTextContent("₳99");
+    expect(screen.queryByText(/Complete order|raw units|Order total|ADA consideration|Asset name/)).not.toBeInTheDocument();
+    expect(screen.getByTestId("listing-card-actions")).toBeInTheDocument();
+  });
+
+  it("says how many asset types a bundle order carries", () => {
+    card({ ...cnft, marketOrder: { ...order, offered: [...order.offered, { unit: `${policy}02`, quantity: "1" }] } });
+    expect(screen.getByText("Current ask · 2 asset types")).toBeInTheDocument();
+  });
+
+  it.each([
+    ["a native price", { priceLovelace: "0", nativePrice: { policyId: policy, assetName: "4142", quantity: "500", anyToken: false } }, "500 raw units of AB"],
+    ["ADA plus native assets", { priceLovelace: "3000000", priceAssets: [{ unit: `${policy}01`, quantity: "5" }, { unit: `${policy}02`, quantity: "6" }] }, "₳3 + 2 native assets"],
+  ])("summarizes %s in one truncated line", (_name, price, text) => {
+    card({ ...listing, venue: "jpg-v2", ...price });
+    const amount = screen.getByTestId("listing-card-amount");
+    expect(amount.textContent).toBe(text);
+    expect(amount).toHaveClass("truncate");
+    expect(amount).toHaveAttribute("title", text);
+  });
+
+  it("keeps the complete terms on a review surface", () => {
+    card(cnft, { fullTerms: true });
+    expect(screen.getByText(/Complete order/)).toBeInTheDocument();
+  });
+
+  it("reserves no action row on an unlisted card", () => {
+    card({ ...listing, seller: "", priceLovelace: "0" });
+    expect(screen.queryByText("No current ask")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("listing-card-amount")).not.toBeInTheDocument();
+    // The chain sits beside the asset and collection names, not in a row of its own.
+    expect(screen.getByTestId("chain-badge").parentElement!.previousElementSibling).toContainElement(screen.getByRole("link", { name: "Hero" }));
+    expect(screen.queryByTestId("listing-card-actions")).not.toBeInTheDocument();
+    expect(screen.getByTestId("listing-card").querySelector(".empty\\:hidden")).toBeEmptyDOMElement();
   });
 });
 
