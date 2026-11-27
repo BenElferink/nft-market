@@ -518,6 +518,10 @@ func (l *AdmissionLease) Close() error {
 		return nil
 	}
 	l.once.Do(func() {
+		// Read before our own cancel below: only the caller can have canceled the
+		// lease context yet. Expiry surfaces as DeadlineExceeded (or nil, when
+		// the expiry timer wins), never Canceled.
+		callerCanceled := l.callerCanceled()
 		l.cancel()
 		l.closeMu.Lock()
 		l.closed = true
@@ -531,7 +535,12 @@ func (l *AdmissionLease) Close() error {
 			}
 		}
 		l.closeMu.Lock()
-		unfinished := l.transportStarted && !l.established && !l.failureRecorded
+		// A caller that canceled its own unfinished session (shutdown, a
+		// discarded pull, a dropped request) proves nothing about the provider:
+		// the transport is already closed locally, so release it like an
+		// established session instead of opening a recovery episode that spends
+		// a replacement reservation (#364).
+		unfinished := l.transportStarted && !l.established && !l.failureRecorded && !callerCanceled
 		l.closeMu.Unlock()
 		if unfinished {
 			// Expiry can race a dial/proof failure. Persist the dependency failure
@@ -563,6 +572,15 @@ func (l *AdmissionLease) Close() error {
 		}
 	})
 	return l.closeErr
+}
+
+// callerCanceled reports whether the caller explicitly canceled this ordinary
+// (non-recovery) lease. A caller deadline is not cancellation: a dial that runs
+// out the caller's time is still a transport failure. Recovery candidates keep
+// their existing outcomes: their reservation is already charged and the episode
+// stays open until a candidate proves ready.
+func (l *AdmissionLease) callerCanceled() bool {
+	return l != nil && !l.recovering && l.ctx != nil && errors.Is(l.ctx.Err(), context.Canceled)
 }
 
 // releaseRetryDelays bounds the background release retries (about three minutes in
