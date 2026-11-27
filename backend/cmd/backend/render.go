@@ -189,6 +189,13 @@ func runRenderBroker(ctx, startup context.Context, db *store.DB, c config.Config
 	if c.BrokerMode == config.BrokerStandby {
 		return runRenderStandbyBroker(ctx, c)
 	}
+	// The paid plan admits through its own routines (#365), for request-only
+	// serving too: refuse to start rather than fail every provider call.
+	if c.ProviderAdmission.Plan == "flexible" {
+		if err := baseline.VerifyProviderFlexiblePlan(startup, db.Pool); err != nil {
+			return err
+		}
+	}
 	if c.BrokerMode == config.BrokerRequests {
 		return runRenderRequestBroker(ctx, db, c)
 	}

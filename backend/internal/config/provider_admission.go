@@ -8,10 +8,14 @@ import (
 	"time"
 )
 
-// ProviderAdmission can lower the selected Free limits. A paid tier is an
-// explicit operator decision and cannot be selected by autoscaling or retries.
+// ProviderAdmission can lower the selected plan's limits. A paid tier is an
+// explicit operator decision (PROVIDER_PLAN) and is never selected by
+// autoscaling or retries.
 type ProviderAdmission struct {
-	Required       bool
+	Required bool
+	// Plan is "free" (the default: one Ogmios connection) or "flexible"
+	// (Demeter Flexible: five concurrent Ogmios connections, #365).
+	Plan           string
 	KupoRPS        int
 	UTxORPCRPS     int
 	QueueWait      time.Duration
@@ -19,7 +23,26 @@ type ProviderAdmission struct {
 	ReconnectGrace time.Duration
 }
 
+// FlexibleOgmiosConnections is Demeter Flexible's concurrent Ogmios
+// connection limit per key.
+const FlexibleOgmiosConnections = 5
+
+// FlexibleRequestsPerSecond is Demeter Flexible's Kupo and UTxO RPC request
+// rate per key.
+const FlexibleRequestsPerSecond = 20
+
+// OgmiosConnections is the plan's concurrent Ogmios connection limit.
+func (p ProviderAdmission) OgmiosConnections() int {
+	if p.Plan == "flexible" {
+		return FlexibleOgmiosConnections
+	}
+	return 1
+}
+
 func (p ProviderAdmission) Defaults() ProviderAdmission {
+	if p.Plan == "" {
+		p.Plan = "free"
+	}
 	if p.KupoRPS == 0 {
 		p.KupoRPS = 5
 	}
@@ -38,22 +61,33 @@ func (p ProviderAdmission) Defaults() ProviderAdmission {
 	return p
 }
 func (c *Config) loadProviderAdmission() error {
-	if plan := strings.TrimSpace(os.Getenv("PROVIDER_PLAN")); plan != "" && plan != "free" {
-		return errors.New("PROVIDER_PLAN must be free; paid transition requires operator approval and qualification")
+	plan := strings.TrimSpace(os.Getenv("PROVIDER_PLAN"))
+	if plan != "" && plan != "free" && plan != "flexible" {
+		return errors.New("PROVIDER_PLAN must be free or flexible")
 	}
-	p := c.ProviderAdmission.Defaults()
+	p := c.ProviderAdmission
+	if plan != "" {
+		p.Plan = plan
+	}
+	p = p.Defaults()
 	p.Required = true
+	// Demeter Flexible allows twenty Kupo and UTxO RPC requests per second
+	// (#365); Free allows five. The default stays five on both plans.
+	maxRPS := 5
+	if p.Plan == "flexible" {
+		maxRPS = FlexibleRequestsPerSecond
+	}
 	for _, item := range []struct {
 		name   string
 		target *int
 		max    int
 	}{
-		{"KUPO_REQUESTS_PER_SECOND", &p.KupoRPS, 5}, {"UTXORPC_REQUESTS_PER_SECOND", &p.UTxORPCRPS, 5},
+		{"KUPO_REQUESTS_PER_SECOND", &p.KupoRPS, maxRPS}, {"UTXORPC_REQUESTS_PER_SECOND", &p.UTxORPCRPS, maxRPS},
 	} {
 		if raw := os.Getenv(item.name); raw != "" {
 			n, err := strconv.Atoi(raw)
 			if err != nil || n < 1 || n > item.max {
-				return errors.New(item.name + " must be 1 through 5 on the selected Free plan")
+				return errors.New(item.name + " must be 1 through " + strconv.Itoa(item.max) + " on the " + p.Plan + " plan")
 			}
 			*item.target = n
 		}

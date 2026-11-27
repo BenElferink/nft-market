@@ -37,6 +37,9 @@ func TestAssetsDeskNameIndexInstallEqualsFreshInstall(t *testing.T) {
 		}
 	}
 	exec(t, c, `DELETE FROM catalogue.assets`)
+	if _, err := baseline.ApplyProviderFlexiblePlan(ctx, c); err != nil {
+		t.Fatal(err)
+	}
 	if got := catalogFacts(t, c, false); got != fresh {
 		t.Fatalf("catalogs differ:\n%s", factsDiff(fresh, got))
 	}

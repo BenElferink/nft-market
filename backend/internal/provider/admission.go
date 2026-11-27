@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/benelferink/nft-market/backend/internal/config"
 	"github.com/benelferink/nft-market/backend/internal/store"
 )
 
@@ -182,6 +183,12 @@ func (c *Client) requestProvider(u *url.URL) string {
 	return ""
 }
 
+// flexibleRequestStore reserves Kupo and UTxO RPC requests on the Flexible
+// plan's window table (#365).
+type flexibleRequestStore interface {
+	ReserveFlexibleProviderRequest(context.Context, store.AdmissionPort, int16, int) (store.AdmissionDecision, error)
+}
+
 // AcquireAdmission reserves one attempted unary request/stream open. Failed I/O
 // is not refunded. The caller must never infer a billable unit from this count.
 func (c *Client) AcquireAdmission(ctx context.Context, name string) (func(), error) {
@@ -195,12 +202,24 @@ func (c *Client) AcquireAdmission(ctx context.Context, name string) (func(), err
 	if err != nil {
 		return nil, err
 	}
-	limit := c.Config.ProviderAdmission.Defaults().KupoRPS
+	policy := c.Config.ProviderAdmission.Defaults()
+	limit, ceiling := policy.KupoRPS, 5
 	if name == "utxorpc" {
-		limit = c.Config.ProviderAdmission.Defaults().UTxORPCRPS
+		limit = policy.UTxORPCRPS
 	}
-	if limit < 1 || limit > 5 {
+	if policy.Plan == "flexible" {
+		ceiling = config.FlexibleRequestsPerSecond
+	}
+	if limit < 1 || limit > ceiling {
 		return nil, ErrAdmissionUnavailable
+	}
+	reserve := c.Admission.ReserveProviderRequest
+	if policy.Plan == "flexible" {
+		flexible, ok := c.Admission.(flexibleRequestStore)
+		if !ok {
+			return nil, ErrAdmissionUnavailable
+		}
+		reserve = flexible.ReserveFlexibleProviderRequest
 	}
 	wait := c.Config.ProviderAdmission.Defaults().QueueWait
 	if admissionClass(ctx) >= AdmissionBatch {
@@ -209,7 +228,7 @@ func (c *Client) AcquireAdmission(ctx context.Context, name string) (func(), err
 	end := time.Now().Add(wait)
 	for {
 		opctx, cancel := context.WithTimeout(ctx, 2*time.Second)
-		d, e := c.Admission.ReserveProviderRequest(opctx, p, int16(admissionClass(ctx)), limit)
+		d, e := reserve(opctx, p, int16(admissionClass(ctx)), limit)
 		cancel()
 		if e != nil {
 			return nil, ErrAdmissionUnavailable
@@ -271,6 +290,9 @@ func (c *Client) AcquireProviderSession(ctx context.Context, name string) (*Admi
 		return nil, ErrAdmissionUnavailable
 	}
 	r := store.ProviderSessionRequest{Port: p, Owner: hex.EncodeToString(nonce[:]), Class: int16(admissionClass(ctx)), Wait: policy.QueueWait, Hold: policy.SessionHold, Grace: policy.ReconnectGrace}
+	if n := policy.OgmiosConnections(); name == "ogmios" && n > 1 {
+		r.Slots = int16(n)
+	}
 	if limit, ok := ctx.Value(sessionWaitKey{}).(time.Duration); ok && limit > 0 && limit < r.Wait {
 		r.Wait = limit
 	}
@@ -303,7 +325,7 @@ func (c *Client) AcquireProviderSession(ctx context.Context, name string) (*Admi
 			return nil, ErrAdmissionUnavailable
 		}
 		if d.Allowed {
-			r.Token = d.Token
+			r.Token, r.Slot = d.Token, d.Slot
 			if name == "utxorpc" {
 				if _, err := c.AcquireAdmission(waitctx, name); err != nil {
 					cleanup, cancel := context.WithTimeout(context.Background(), 2*time.Second)
@@ -463,6 +485,9 @@ func (l *AdmissionLease) outcome(kind string) error {
 	if l == nil || l.request.Port.Provider != "ogmios" {
 		return nil
 	}
+	if l.request.Flexible() {
+		return l.flexibleFailure(kind)
+	}
 	reporter, ok := l.client.Admission.(sessionOutcomeStore)
 	if !ok {
 		if l.recovering {
@@ -518,6 +543,10 @@ func (l *AdmissionLease) Close() error {
 		return nil
 	}
 	l.once.Do(func() {
+		// Read before our own cancel below: only the caller can have canceled the
+		// lease context yet. Expiry surfaces as DeadlineExceeded (or nil, when
+		// the expiry timer wins), never Canceled.
+		callerCanceled := l.callerCanceled()
 		l.cancel()
 		l.closeMu.Lock()
 		l.closed = true
@@ -531,7 +560,12 @@ func (l *AdmissionLease) Close() error {
 			}
 		}
 		l.closeMu.Lock()
-		unfinished := l.transportStarted && !l.established && !l.failureRecorded
+		// A caller that canceled its own unfinished session (shutdown, a
+		// discarded pull, a dropped request) proves nothing about the provider:
+		// the transport is already closed locally, so release it like an
+		// established session instead of opening a recovery episode that spends
+		// a replacement reservation (#364).
+		unfinished := l.transportStarted && !l.established && !l.failureRecorded && !callerCanceled
 		l.closeMu.Unlock()
 		if unfinished {
 			// Expiry can race a dial/proof failure. Persist the dependency failure
@@ -563,6 +597,44 @@ func (l *AdmissionLease) Close() error {
 		}
 	})
 	return l.closeErr
+}
+
+// flexibleFailureBackoff is the paid plan's only defense against a hot
+// reconnect loop: after a provider-side failure every process waits this long
+// before its next Ogmios take, through the port's shared cooldown (#365).
+const flexibleFailureBackoff = 2 * time.Second
+
+// flexibleFailure records no recovery episode: on the paid plan a failed slot
+// is simply released, and its spare connections absorb a lingering socket.
+// A provider-side failure sets the short shared backoff; local close or
+// release failures do not.
+func (l *AdmissionLease) flexibleFailure(kind string) error {
+	backoff := flexibleFailureBackoff
+	switch kind {
+	case "auth":
+		// A rejected key does not recover by retrying: back off like a 429.
+		backoff = 30 * time.Second
+		fallthrough
+	case "transport", "protocol":
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		_ = l.client.admissionCooldown(ctx, "ogmios", backoff)
+	}
+	if kind != "ready" {
+		l.closeMu.Lock()
+		l.failureRecorded = true
+		l.closeMu.Unlock()
+	}
+	return nil
+}
+
+// callerCanceled reports whether the caller explicitly canceled this ordinary
+// (non-recovery) lease. A caller deadline is not cancellation: a dial that runs
+// out the caller's time is still a transport failure. Recovery candidates keep
+// their existing outcomes: their reservation is already charged and the episode
+// stays open until a candidate proves ready.
+func (l *AdmissionLease) callerCanceled() bool {
+	return l != nil && !l.recovering && l.ctx != nil && errors.Is(l.ctx.Err(), context.Canceled)
 }
 
 // releaseRetryDelays bounds the background release retries (about three minutes in

@@ -34,8 +34,9 @@ clients/manual confirmation from clearing an open automatic episode.
 
 Cancellation before an Ogmios dial begins releases an ordinary reservation
 without inventing a transport failure. A dial starts only after its cleanup is
-bound atomically to a still-usable lease. Once dialing begins, cancellation and
-uncertain closure retain conservative recovery tracking. A replacement already
+bound atomically to a still-usable lease. Once dialing begins, uncertain closure,
+a deadline and any recovery candidate retain conservative recovery tracking; an
+ordinary caller cancellation is a clean release (see below). A replacement already
 reserved for an open episode remains charged even if canceled before dialing;
 SQL records that candidate as abandoned. Cancellation or lease loss during the
 same-socket identity proof remains a transient failure, while a rejected or
@@ -54,8 +55,17 @@ local timings. `remaining_at_dial_ms` records the effective context budget befor
 dialing; `before_dial_ms` includes SQL and local waiting. `total_ms` includes
 bounded cleanup. No raw error, endpoint, key, header or response body is logged.
 Match the token to the recovery attempt to distinguish a dial failure from a
-post-upgrade ownership or identity-proof failure. A `transport` SQL outcome alone
-does not establish whether the cause was provider failure or caller cancellation.
+post-upgrade ownership or identity-proof failure.
+
+A caller that cancels its own ordinary (non-recovery) Ogmios turn before it is
+established, during the dial or the ownership check, records no failure outcome:
+the transport is closed locally first and the turn is released like an
+established session, so it opens no episode and spends no replacement
+reservation. This covers broker shutdown, a discarded pull and an API client
+dropping a relayed request. A failed local close still records `close_failed`.
+A caller deadline is not cancellation: a handshake that runs out of time, a
+refused upgrade and every recovery candidate keep their outcomes. Before this
+rule, such cancellations filled the 24-hour budget and stalled ingestion (#364).
 
 The ordinary failure delay is one/two/four seconds, increasing to a five-minute
 cap. HTTP429 keeps at least the shared thirty-second cooldown. Eight attempts,

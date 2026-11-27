@@ -408,7 +408,13 @@ func (c *Client) Connect(ctx context.Context) (_ *Session, resultErr error) {
 			}
 			return nil, lease.failed(kind, fmt.Errorf("Ogmios connection failed: %w", HTTPError{response.StatusCode}))
 		}
-		return nil, lease.failed("transport", fmt.Errorf("Ogmios connection failed: %w", safeTransportError(ctx, e)))
+		failure := fmt.Errorf("Ogmios connection failed: %w", safeTransportError(ctx, e))
+		if lease.callerCanceled() {
+			// The caller aborted its own dial before any upgrade. Release (the
+			// deferred lease.Close) decides the outcome from the same state.
+			return nil, errors.Join(ErrAdmissionUnavailable, failure)
+		}
+		return nil, lease.failed("transport", failure)
 	}
 	s.SetReadLimit(8000000)
 	session := &Session{Socket: s, client: c, release: release, lease: lease}

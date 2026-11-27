@@ -204,6 +204,9 @@ func Install(ctx context.Context, conn *pgx.Conn) (bool, error) {
 		if err = applyAssetsDeskNameIndexTx(ctx, tx); err != nil {
 			return false, err
 		}
+		if _, err = applyProviderFlexiblePlanTx(ctx, tx); err != nil {
+			return false, err
+		}
 	}
 	return fresh, tx.Commit(ctx)
 }

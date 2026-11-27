@@ -240,6 +240,42 @@ that grants the console login elsewhere is refused. The 49 functions that still
 name the console schemas in `SET search_path` are unaffected: missing schemas are
 skipped and runtime logins cannot create them.
 
+## Flexible plan admission upgrade
+
+`upgrades/provider-flexible-plan-v1.sql` adds two functions,
+`operations.provider_ogmios_flexible_admit` and
+`operations.provider_request_reserve_flexible`, executable by the broker role
+only, and one table, `operations.provider_request_windows`, which only the backup
+login may read, as it reads every operations table (#365). It changes no existing
+object. Like the other additive upgrades
+it writes **no** `operations.forward_upgrades` receipt, and it leaves every
+admission routine that a released image verifies byte for byte untouched, so an
+older image keeps starting after it. `baseline.VerifyProviderFlexiblePlan` checks
+both exact bodies, attributes, owner and grants, and the table's columns,
+defaults, owner, constraints, index and exact privileges, when an active broker
+starts with `PROVIDER_PLAN=flexible`; on
+Free nothing checks or calls them.
+
+For an existing database, run the exact image command
+`/app/entrypoint operator install-provider-flexible-plan-v1` with the same fixed
+owner inputs and bounds as the other fixed upgrades. It takes no arguments,
+creates the objects in one short transaction without touching data, and is
+idempotent: run it twice and expect `applied:true`, then `applied:false`. A
+differing object is refused with `post-state-mismatch`, never replaced.
+
+Release order:
+
+1. Publish the image and run the install above from it.
+2. Deploy the broker and the API with the image, still on Free.
+3. On the broker and the API set `PROVIDER_PLAN=flexible`,
+   `KUPO_REQUESTS_PER_SECOND=15` and `UTXORPC_REQUESTS_PER_SECOND=15`, and
+   redeploy each. The broker logs no admission stall; the walk resumes within
+   minutes.
+
+Rollback: an image older than this change rejects `PROVIDER_PLAN=flexible` and
+any rate above 5 at startup, so remove the three variables (back to Free) before
+rolling an image back. The objects can stay; older images ignore them.
+
 ## Collection trait facets upgrade
 
 `upgrades/collection-trait-facets-v1.sql` adds two empty tables and changes no

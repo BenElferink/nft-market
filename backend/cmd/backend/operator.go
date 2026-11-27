@@ -52,7 +52,7 @@ var concurrentIndexInstalls = map[string]struct {
 // only path that may use DATABASE_OWNER_URL_FILE.
 func fixedUpgrade(name string) bool {
 	switch name {
-	case "upgrade-provider-recovery-v1", "install-metadata-datum-index-v1", "install-collection-trait-facets-v1", "upgrade-retire-console-v1", "check-retire-console-v1", "provision-retired-console-group-v1", "upgrade-utxorpc-reclaim-v1", "revert-utxorpc-reclaim-v1":
+	case "upgrade-provider-recovery-v1", "install-metadata-datum-index-v1", "install-collection-trait-facets-v1", "install-provider-flexible-plan-v1", "upgrade-retire-console-v1", "check-retire-console-v1", "provision-retired-console-group-v1", "upgrade-utxorpc-reclaim-v1", "revert-utxorpc-reclaim-v1":
 		return true
 	}
 	return false
@@ -75,7 +75,7 @@ func runOperator(ctx context.Context, c config.Config, args []string) (result er
 		return errors.New("owner URL file is reserved for the fixed upgrade command")
 	}
 	switch args[0] {
-	case "upgrade-provider-recovery-v1", "install-metadata-datum-index-v1", "install-collection-trait-facets-v1", "upgrade-retire-console-v1", "check-retire-console-v1", "provision-retired-console-group-v1", "upgrade-utxorpc-reclaim-v1", "revert-utxorpc-reclaim-v1":
+	case "upgrade-provider-recovery-v1", "install-metadata-datum-index-v1", "install-collection-trait-facets-v1", "install-provider-flexible-plan-v1", "upgrade-retire-console-v1", "check-retire-console-v1", "provision-retired-console-group-v1", "upgrade-utxorpc-reclaim-v1", "revert-utxorpc-reclaim-v1":
 		if len(args) != 1 {
 			return errors.New("fixed owner upgrade accepts no arguments")
 		}
@@ -360,6 +360,12 @@ func runFixedUpgrade(ctx context.Context, name string, conn *pgx.Conn) (store.Do
 			return nil, err
 		}
 		return store.Document{"index": "chain_history_datum_metadata_page", "applied": applied, "baseIdentity": baseline.Identity, "tradingEnabled": false}, nil
+	case "install-provider-flexible-plan-v1":
+		applied, err := baseline.ApplyProviderFlexiblePlan(ctx, conn)
+		if err != nil {
+			return nil, err
+		}
+		return store.Document{"upgrade": baseline.ProviderFlexiblePlanUpgrade, "applied": applied, "baseIdentity": baseline.Identity, "tradingEnabled": false}, nil
 	case "install-collection-trait-facets-v1":
 		applied, err := baseline.ApplyCollectionTraitFacets(ctx, conn)
 		if err != nil {
