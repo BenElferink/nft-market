@@ -515,7 +515,7 @@ function CartDrawer({
                 }} />
                 <span className="min-w-0 break-words">Select {listing.name}</span>
               </label>
-              <ListingCard listing={listing} collectionTitle={cardCollections.find(row => row.policyId.toLowerCase() === listing.collectionPolicyId.toLowerCase() && resolveChain(row.chain) === resolveChain(listing.chain))?.title} />
+              <ListingCard listing={listing} fullTerms collectionTitle={cardCollections.find(row => row.policyId.toLowerCase() === listing.collectionPolicyId.toLowerCase() && resolveChain(row.chain) === resolveChain(listing.chain))?.title} />
               {!access.canCart ? <p className="break-words text-xs text-muted">{access.ownAccount ? "This is your own listing." : access.buyDisabledReason ?? "This source is unavailable for this wallet or network."}</p> : null}
             </div>;
           })}

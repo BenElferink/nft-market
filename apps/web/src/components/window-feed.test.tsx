@@ -237,3 +237,64 @@ describe("WindowFeed restoration", () => {
     expect(screen.getByRole("feed")).toBeInTheDocument();
   });
 });
+
+describe("WindowFeed row positions", () => {
+  const heights = new Map<number, number>();
+  const rows = () => Array.from(screen.getByRole("feed").querySelectorAll<HTMLElement>("[data-index]"));
+  const top = (row: HTMLElement) => Number(/translateY\((-?[\d.]+)px\)/.exec(row.style.transform)![1]);
+  /** Each mounted row starts where the row above ends. */
+  const expectNoOverlap = () => {
+    const mounted = rows();
+    expect(mounted.length).toBeGreaterThan(2);
+    for (let i = 1; i < mounted.length; i++) expect(top(mounted[i]) - top(mounted[i - 1])).toBe(heights.get(i - 1));
+  };
+  let observers: { callback: ResizeObserverCallback; targets: Set<Element> }[] = [];
+
+  beforeEach(() => {
+    // An earlier hydration test deletes jsdom's own scrollY.
+    Object.defineProperty(window, "scrollY", { configurable: true, writable: true, value: 0 });
+    heights.clear();
+    [571, 500, 500, 500].forEach((height, row) => heights.set(row, height));
+    observers = [];
+    vi.stubGlobal("ResizeObserver", class {
+      private entry: (typeof observers)[number];
+      constructor(callback: ResizeObserverCallback) { this.entry = { callback, targets: new Set() }; observers.push(this.entry); }
+      observe(target: Element) { this.entry.targets.add(target); }
+      unobserve(target: Element) { this.entry.targets.delete(target); }
+      disconnect() { this.entry.targets.clear(); }
+    });
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      const index = this.getAttribute("data-index");
+      return { top: 0, height: index === null ? 0 : heights.get(Number(index)) ?? 500 } as DOMRect;
+    });
+  });
+  afterEach(() => { vi.unstubAllGlobals(); });
+
+  it("keeps a measured row's height when the estimate for unmeasured rows changes", async () => {
+    render(<Harness pages={3} checkpoint={1} />);
+    await flush();
+    await flush();
+    expectNoOverlap();
+    // Scrolling records the page's average height, which becomes the estimate; loading more rebuilds the layout.
+    fireEvent.scroll(window);
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 200)); });
+    fireEvent.click(screen.getByRole("button", { name: "Load more activity" }));
+    await flush();
+    await flush();
+    expectNoOverlap();
+  });
+
+  it("moves the rows below when a row's height changes after first render", async () => {
+    render(<Harness pages={1} />);
+    await flush();
+    expectNoOverlap();
+    const row = rows()[1];
+    heights.set(1, 640);
+    await act(async () => {
+      for (const { callback, targets } of observers) if (targets.has(row)) {
+        callback([{ target: row, borderBoxSize: [{ blockSize: 640, inlineSize: 800 }] } as unknown as ResizeObserverEntry], {} as ResizeObserver);
+      }
+    });
+    expectNoOverlap();
+  });
+});

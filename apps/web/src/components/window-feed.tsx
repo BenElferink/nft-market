@@ -97,7 +97,15 @@ export function WindowFeed<T>({
   const [seeded, setSeeded] = useState(0);
   const [focusedRow, setFocusedRow] = useState<number | null>(null);
 
+  const rowKey = (row: number) => `${cols}:${feed.getItemKey(row * cols) ?? `row-${row}`}`;
+  // Real height of every row measured so far. The virtualizer stores a height only when it differs from the one it
+  // already holds, so a row exactly as tall as the estimate stays unstored; once the estimate changes (a page
+  // average, a new seed) its slot would change while the row did not, and rows would overlap or leave gaps with
+  // no resize to correct them. A measured row is therefore its own estimate.
+  const measuredRows = useRef(new Map<string, number>());
   const estimateRow = (row: number) => {
+    const known = measuredRows.current.get(rowKey(row));
+    if (known !== undefined) return known;
     const meta = feed.getPageMeta(feed.getItemPage(row * cols));
     if (meta?.measuredHeight && meta.count) return Math.max(48, (meta.measuredHeight / meta.count) * cols);
     return seed.current ?? estimateRowHeight;
@@ -109,7 +117,7 @@ export function WindowFeed<T>({
     scrollMargin: margin,
     scrollPaddingStart: HEADER_CLEARANCE,
     estimateSize: estimateRow,
-    getItemKey: row => `${cols}:${feed.getItemKey(row * cols) ?? `row-${row}`}`,
+    getItemKey: rowKey,
     initialRect: { width: 1280, height: 800 },
     rangeExtractor: (range: Range) => {
       const base = defaultRangeExtractor(range);
@@ -119,9 +127,12 @@ export function WindowFeed<T>({
     measureElement: (element, entry) => {
       const box = entry?.borderBoxSize?.[0]?.blockSize ?? element.getBoundingClientRect().height;
       const height = Math.round(box);
-      if (height <= 0) return estimateRowHeight;
+      const index = Number(element.getAttribute("data-index"));
+      // A hidden or detached row measures zero: keep what is known about it.
+      if (height <= 0) return estimateRow(index);
       if (element.getAttribute("data-resident") === "1") {
-        rowHeights.current.set(Number(element.getAttribute("data-index")), height);
+        measuredRows.current.set(rowKey(index), height);
+        rowHeights.current.set(index, height);
         if (seed.current === null) { seed.current = height; seededAtCols.current = cols; setSeeded(version => version + 1); }
       }
       return height;

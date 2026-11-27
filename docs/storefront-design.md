@@ -323,6 +323,17 @@ breaks one.
   outside that ancestor instead of changing the recipe.
 - **Heights are reserved.** Controls that appear after first paint (market
   actions) sit in a row whose height is fixed, so virtualized rows do not move.
+  A listing card with an ask reserves that row; an unlisted card has one only
+  when it holds a button, so a row of unlisted cards leaves no gap. An unlisted
+  card shows no price block; its chain badge sits beside the asset and
+  collection names (the currency mark alone on narrow cards).
+  A listed card puts the venue badge beside the names and the market actions
+  beside the price, under the badge; the listing age follows "Current ask".
+  On narrow cards the venue badge and the actions wrap below.
+- **Grid cards quote one line.** Every venue shows "Current ask" with the ADA
+  total, or a short native-asset summary. Complete order terms belong on the
+  asset page and the cart review. Virtualized rows follow measured heights, never
+  an assumed card height.
 - **Proof shows context.** Screenshots show the element beside its siblings, at
   desktop and phone width, in light and dark, before and after.
 

@@ -18,6 +18,8 @@ type AssetCardProps = Omit<HTMLAttributes<HTMLElement>, "title" | "children"> & 
   badge?: ReactNode;
   cornerBadge?: ReactNode;
   subtitle?: ReactNode;
+  /** Sits to the right of the title and subtitle; wraps below them when a narrow card has no room. */
+  aside?: ReactNode;
   quote?: ReactNode;
   metadata?: ReactNode;
 } & (
@@ -37,6 +39,7 @@ export function AssetCard({
   badge,
   cornerBadge,
   subtitle,
+  aside,
   quote,
   metadata,
   actions,
@@ -55,12 +58,15 @@ export function AssetCard({
   const content = <>
     {href && !linkWholeCard ? <Link href={href} className="block" aria-label={`View ${title}`}>{media}</Link> : media}
     <div className="flex min-w-0 flex-1 flex-col gap-2 p-3">
-      <div className="min-w-0">
-        {href && !linkWholeCard ? <Link href={href} className={titleClass} title={title}>{title}</Link>
-          : <p className={titleClass} title={title}>{title}</p>}
-        {subtitle != null ? <div className="min-w-0 text-xs text-muted">{subtitle}</div> : null}
+      <div className="@container flex min-w-0 flex-wrap items-center gap-2">
+        <div className="min-w-0 grow basis-24">
+          {href && !linkWholeCard ? <Link href={href} className={titleClass} title={title}>{title}</Link>
+            : <p className={titleClass} title={title}>{title}</p>}
+          {subtitle != null ? <div className="min-w-0 text-xs text-muted">{subtitle}</div> : null}
+        </div>
+        {aside != null ? <div className="shrink-0">{aside}</div> : null}
       </div>
-      {quote != null ? <div className="mt-auto min-w-0">{quote}</div> : null}
+      {quote != null ? <div className="mt-auto min-w-0 empty:hidden">{quote}</div> : null}
       {metadata != null ? <div className="badge-row justify-between gap-1.5 pt-1">{metadata}</div> : null}
       {actions != null ? <div className="min-w-0">{actions}</div> : null}
     </div>
@@ -71,9 +77,11 @@ export function AssetCard({
 }
 
 /** Card quotes keep integer-string precision rather than shortening large amounts. */
-export function AssetCardPrice({ label, amount, previous, chain, amountTestId }: {
-  label: string;
+export function AssetCardPrice({ label, amount, summary, previous, chain, amountTestId }: {
+  label: ReactNode;
   amount?: string;
+  /** Wording that replaces the amount, kept to one line. */
+  summary?: string;
   previous?: string;
   chain?: ChainId;
   amountTestId?: string;
@@ -83,7 +91,7 @@ export function AssetCardPrice({ label, amount, previous, chain, amountTestId }:
   return <>
     <p className="text-[11px] text-muted">{label}</p>
     <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5 tabular">
-      <p className="break-all text-sm font-semibold tabular" data-testid={amountTestId}>{display(amount) || "—"}</p>
+      <p className={`text-sm font-semibold tabular ${summary ? "min-w-0 max-w-full truncate" : "break-all"}`} title={summary} data-testid={amountTestId}>{summary ?? (display(amount) || "—")}</p>
       {old ? <span className="break-all text-xs text-muted"><span className="sr-only">Previously </span><s>{old}</s></span> : null}
     </div>
   </>;

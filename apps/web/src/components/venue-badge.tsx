@@ -33,7 +33,8 @@ function useVenueBadgeShowChainStyle(showChainStyle?: boolean): boolean {
   return venueBadgeShowsChainStyle(filterChain, session);
 }
 
-export function ChainBadge({ chain, size = "s" }: { chain?: ChainId; size?: "s" | "m" | "l" }) {
+/** `iconWhenNarrow` leaves only the currency mark when the surrounding `@container` is too narrow for a name beside it. */
+export function ChainBadge({ chain, size = "s", iconWhenNarrow = false }: { chain?: ChainId; size?: "s" | "m" | "l"; iconWhenNarrow?: boolean }) {
   const id = resolveChain(chain);
   return (
     <Badge
@@ -42,8 +43,9 @@ export function ChainBadge({ chain, size = "s" }: { chain?: ChainId; size?: "s" 
       size={size}
       icon={<ChainCurrencyMark chain={id} size={size} />}
       variant={chainVariant(id)}
+      title={iconWhenNarrow ? CHAIN_LABEL[id] : undefined}
     >
-      {CHAIN_LABEL[id]}
+      {iconWhenNarrow ? <span className="@max-[13rem]:sr-only">{CHAIN_LABEL[id]}</span> : CHAIN_LABEL[id]}
     </Badge>
   );
 }
