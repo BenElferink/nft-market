@@ -61,3 +61,26 @@ func TestWorkerRejectsMisroutedOrUnfencedSourceWork(t *testing.T) {
 		}
 	}
 }
+
+// A snapshot that times out must be logged and retried, never returned as a
+// worker error that stops the broker (#279).
+func TestWorkerMetricsTimeoutDoesNotStopPublisher(t *testing.T) {
+	e := integrationEngine(t)
+	e.ProcessID = "metrics-timeout-fixture"
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	// A 1ns attempt budget makes every snapshot fail with context deadline exceeded.
+	go func() {
+		done <- publishWorkerMetricsEvery(ctx, e, &WorkerStatus{}, 10*time.Millisecond, time.Nanosecond)
+	}()
+	select {
+	case err := <-done:
+		t.Fatalf("publisher stopped on a timed-out snapshot: %v", err)
+	case <-time.After(200 * time.Millisecond):
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}
