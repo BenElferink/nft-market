@@ -267,6 +267,19 @@ describe("disabled venues", () => {
       expect(within(c).getByText(/Registry profiles/)).toBeInTheDocument();
     }
   });
+  it("shows SpaceBudz as coming soon, without disabled styling or a reason, between pending and disabled venues", () => {
+    view(overview(okTip, [disabled("tokhun"), disabled("spacebudz"), venue("flipr")]));
+    const cards = screen.getAllByTestId("venue-card");
+    expect(cards.map(c => c.dataset.venue)).toEqual(["flipr", "spacebudz", "tokhun"]);
+    const c = cards.find(card => card.dataset.venue === "spacebudz")!;
+    expect(c).toHaveAttribute("data-status", "comingSoon");
+    expect(within(c).getByTestId("venue-status")).toHaveTextContent("Coming soon");
+    expect(within(c).queryByText("Disabled")).not.toBeInTheDocument();
+    expect(within(c).queryByTestId("venue-disabled-reason")).not.toBeInTheDocument();
+    expect(within(c).getByTestId("venue-actions")).toBeInTheDocument();
+    expect(within(c).getByTestId("venue-listings")).toHaveTextContent("7");
+    expect(within(cards.find(card => card.dataset.venue === "tokhun")!).getByTestId("venue-status")).toHaveTextContent("Disabled");
+  });
 });
 
 describe("venue logos", () => {

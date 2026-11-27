@@ -8,6 +8,8 @@ export type ProtocolVenue = components["schemas"]["ProtocolVenue"];
 export type ProtocolProfile = components["schemas"]["ProtocolProfile"];
 export type ProtocolLiquidity = components["schemas"]["ProtocolLiquidity"];
 export type VenueStatus = ProtocolVenue["status"];
+/** What the protocol page shows: the API status, or "comingSoon" for a disabled venue whose trading is planned. */
+export type VenueDisplayStatus = VenueStatus | "comingSoon";
 export type TipStatus = ProtocolTip["status"];
 export type ProtocolTipSample = components["schemas"]["ProtocolTipSample"];
 
@@ -59,7 +61,12 @@ export function formatObservedAge(observedAt: string | null | undefined, now: nu
 }
 
 export const TIP_STATUS_LABEL: Record<TipStatus, string> = { ok: "Synced", stale: "Stale", unavailable: "Unavailable" };
-export const VENUE_STATUS_LABEL: Record<VenueStatus, string> = { active: "Active", pending: "Pending activation", disabled: "Disabled" };
+export const VENUE_STATUS_LABEL: Record<VenueDisplayStatus, string> = {
+  active: "Active",
+  pending: "Pending activation",
+  comingSoon: "Coming soon",
+  disabled: "Disabled",
+};
 
 const ACTION_LABEL: Record<string, string> = {
   buy: "Buy",
@@ -124,8 +131,12 @@ export const VENUE_LOGO: Record<string, VenueLogo> = {
 const DISABLED_REASON: Record<string, string> = {
   tokhun: "Disabled for safety. Tokhun's on-chain contract doesn't verify ownership, price, payment or delivery, so trades can't be routed through it safely.",
   crashr: "Disabled until verified. No verified mainnet deployment matches Crashr's audited contract source.",
-  spacebudz: "Read-only. Aggro records SpaceBudz.io listings, bids and sales, but doesn't trade through its contract.",
 };
+/**
+ * Venues the API reports disabled only because Aggro doesn't trade through them yet, with trading planned.
+ * They show as coming soon, without a disabled reason; mirrors docs/third-party-venues.md.
+ */
+const COMING_SOON_VENUES: ReadonlySet<string> = new Set(["spacebudz"]); // trading: #344
 export function disabledReason(venue: string): string {
   return DISABLED_REASON[venue] ?? "Not supported on Aggro yet.";
 }
@@ -151,7 +162,7 @@ export interface VenueRow {
   label: string;
   logo: VenueLogo | null;
   disabledReason: string | null;
-  status: VenueStatus;
+  status: VenueDisplayStatus;
   actions: string[];
   profiles: VenueProfileRow[];
   liquidity: VenueLiquidity | null;
@@ -160,7 +171,7 @@ export interface VenueRow {
 }
 
 type Window = "1d" | "7d" | "30d";
-const STATUS_RANK: Record<VenueStatus, number> = { active: 0, pending: 1, disabled: 2 };
+const STATUS_RANK: Record<VenueDisplayStatus, number> = { active: 0, pending: 1, comingSoon: 2, disabled: 3 };
 
 function parseSales(sales: ProtocolLiquidity["sales"][Window]): VenueSales {
   return { count: sales.count, volumeLovelace: BigInt(sales.volumeLovelace) };
@@ -190,7 +201,7 @@ function parseLiquidity(value: ProtocolLiquidity): VenueLiquidity {
   return { listingCount: value.listingCount, sales: { "1d": parseSales(value.sales["1d"]), "7d": parseSales(value.sales["7d"]), "30d": parseSales(value.sales["30d"]) } };
 }
 
-function mergeStatus(a: VenueStatus, b: VenueStatus): VenueStatus {
+function mergeStatus(a: VenueDisplayStatus, b: VenueDisplayStatus): VenueDisplayStatus {
   return STATUS_RANK[a] <= STATUS_RANK[b] ? a : b;
 }
 
@@ -225,15 +236,20 @@ export function buildVenueRows(venues: readonly ProtocolVenue[]): VenueRow[] {
     existing.liquidity = addLiquidity(existing.liquidity, liquidity);
   }
   const rows = [...merged.values()];
-  for (const row of rows) row.disabledReason = row.status === "disabled" ? disabledReason(row.key) : null;
+  for (const row of rows) {
+    if (row.status === "disabled" && COMING_SOON_VENUES.has(row.key)) row.status = "comingSoon";
+    row.disabledReason = row.status === "disabled" ? disabledReason(row.key) : null;
+  }
   const known = rows.every(row => row.liquidity);
   const total = known ? rows.reduce((sum, row) => sum + row.liquidity!.sales["30d"].volumeLovelace, 0n) : 0n;
   for (const row of rows) {
     row.sharePermille = known && total > 0n ? Number((row.liquidity!.sales["30d"].volumeLovelace * 1000n) / total) : null;
   }
   return rows.sort((a, b) => {
-    const disabled = Number(a.status === "disabled") - Number(b.status === "disabled");
-    if (disabled) return disabled;
+    // Live and pending venues first, then coming soon, then disabled.
+    const rank = (row: VenueRow): number => Math.max(1, STATUS_RANK[row.status]);
+    const byStatus = rank(a) - rank(b);
+    if (byStatus) return byStatus;
     const volume = (row: VenueRow): bigint => row.liquidity?.sales["30d"].volumeLovelace ?? -1n;
     const by = volume(b) - volume(a);
     if (by !== 0n) return by > 0n ? 1 : -1;
