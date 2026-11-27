@@ -203,10 +203,22 @@ func TestSearchPageCarriesImageUnitsAndPagesWithinDeadline(t *testing.T) {
 			t.Fatalf("asset hit lacks unit: %v", r)
 		}
 	}
-	first, _, err := db.SearchPage(ctx, "paged club", "asset", 2, 0)
-	second, _, err2 := db.SearchPage(ctx, "paged club", "asset", 2, 2)
-	if err != nil || err2 != nil || len(first) != 2 || len(second) != 2 || String(first[1], "unit") >= String(second[0], "unit") {
-		t.Fatalf("asset paging unstable: %v %v %v %v", first, second, err, err2)
+	// Pages are unsorted but must tile the match set: no repeats, none missing.
+	seen := map[string]bool{}
+	for off := 0; off < 6; off += 2 {
+		page, _, err := db.SearchPage(ctx, "paged club", "asset", 2, off)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, r := range page {
+			if seen[String(r, "unit")] {
+				t.Fatalf("asset repeated across pages: %v", r)
+			}
+			seen[String(r, "unit")] = true
+		}
+	}
+	if len(seen) != 5 {
+		t.Fatalf("asset pages cover %d of 5 matches", len(seen))
 	}
 	if only, _, err := db.SearchPage(ctx, "paged club", "collection", 5, 0); err != nil || len(only) != 1 {
 		t.Fatalf("collection filter: %v %v", only, err)

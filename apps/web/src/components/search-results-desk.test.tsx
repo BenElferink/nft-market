@@ -57,4 +57,22 @@ describe("SearchResultsDesk", () => {
     expect(screen.queryByText("No assets match.")).not.toBeInTheDocument();
     expect(screen.getByText("No collections match.")).toBeInTheDocument();
   });
+
+  it("stops offering more assets once the API's paging depth is reached", async () => {
+    const fetchMock = vi.fn(async (url: string) => {
+      const u = new URL(String(url));
+      if (u.searchParams.get("kind") === "collection") return json([]);
+      const off = Number(u.searchParams.get("offset"));
+      return json(Array.from({ length: 24 }, (_, i) => asset(off + i)));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    render(<SearchResultsDesk />);
+    for (let page = 0; page < 40; page++) {
+      const more = await screen.findByTestId("search-more-asset");
+      fireEvent.click(more);
+      await waitFor(() => expect(screen.getAllByTestId("search-result")).toHaveLength(24 * (page + 2)));
+    }
+    expect(screen.queryByTestId("search-more-asset")).not.toBeInTheDocument();
+    expect(Math.max(...fetchMock.mock.calls.map(([u]) => Number(new URL(String(u)).searchParams.get("offset"))))).toBe(960);
+  }, 60_000);
 });

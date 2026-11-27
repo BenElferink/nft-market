@@ -644,15 +644,14 @@ func (db *DB) SearchPage(ctx context.Context, query, kind string, limit, offset 
 	}
 	// The asset name search is best effort. It goes through a trigram index that
 	// can match millions of rows for a common term, and an ORDER BY would have to
-	// gather every match first. Collections already answered the query, so cap the
-	// asset work to its own short budget and drop it rather than fail the request.
-	// Only a paged asset request pays for a stable order, since offsets need one.
+	// gather every match first: with a few million assets that is a heap fetch per
+	// match, far past the budget on a cold, small database. So no query here sorts.
+	// Matches come back in index (physical) order, a page costs about offset+limit
+	// heap fetches, and the caller bounds the offset. Collections already answered
+	// the query, so cap the asset work to its own short budget and drop it rather
+	// than fail the request.
 	actx, acancel := context.WithTimeout(ctx, assetSearchBudget)
 	defer acancel()
-	order := ""
-	if kind == "asset" {
-		order = " ORDER BY unit"
-	}
 	want := limit
 	if kind == "" {
 		want = max(limit-len(out), 0)
@@ -660,7 +659,7 @@ func (db *DB) SearchPage(ctx context.Context, query, kind string, limit, offset 
 	if want == 0 {
 		return out, false, nil
 	}
-	assets, e := db.Documents(actx, `SELECT body FROM assets WHERE chain='cardano' AND `+nftSQL+` AND (unit=$1 OR unit LIKE $2 OR name ILIKE $3 ESCAPE '\')`+order+` LIMIT $4 OFFSET $5`, id, id+"%", like, want, offset)
+	assets, e := db.Documents(actx, `SELECT body FROM assets WHERE chain='cardano' AND `+nftSQL+` AND (unit=$1 OR unit LIKE $2 OR name ILIKE $3 ESCAPE '\') LIMIT $4 OFFSET $5`, id, id+"%", like, want, offset)
 	if e != nil {
 		if errors.Is(e, context.DeadlineExceeded) {
 			return out, true, nil

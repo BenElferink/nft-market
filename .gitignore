@@ -25,3 +25,6 @@ apps/web/next-env.d.ts
 deploy/releases/
 deploy/build-logs/
 **/__pycache__/
+
+# Local Claude Code permission grants
+.claude/settings.local.json
