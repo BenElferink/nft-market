@@ -2,7 +2,8 @@
 
 import { Button, IconButton } from "@/components/ui/button";
 import { publicAPI } from "@/lib/public-api";
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { SearchThumb } from "@/components/search-thumb";
@@ -32,6 +33,11 @@ export function GlobalSearch({
   const [active, setActive] = useState(-1);
   const [retry, setRetry] = useState(0);
   const rootRef = useRef<HTMLDivElement>(null);
+  const resultsRef = useRef<HTMLDivElement>(null);
+  const fieldRef = useRef<HTMLDivElement>(null);
+  // The header paints its own backdrop blur, which would hide the page from a nested blurred panel. Outside a
+  // dialog the results are portalled to <body> and anchored under the field so the shared glass recipe applies.
+  const [anchor, setAnchor] = useState<{ top: number; left: number; width: number } | null>(null);
   const local = useMemo(
     () => searchCatalog({ listings, collections }, query, SEARCH_DROPDOWN_LIMIT),
     [listings, collections, query],
@@ -50,9 +56,25 @@ export function GlobalSearch({
     router.push(resultsHref);
   };
 
+  useLayoutEffect(() => {
+    if (!show || !fieldRef.current || rootRef.current?.closest('[role="dialog"]')) { setAnchor(null); return; }
+    const place = () => {
+      const rect = fieldRef.current?.getBoundingClientRect();
+      if (rect) setAnchor({ top: rect.bottom + 8, left: rect.left, width: rect.width });
+    };
+    place();
+    window.addEventListener("resize", place);
+    window.addEventListener("scroll", place, true);
+    return () => {
+      window.removeEventListener("resize", place);
+      window.removeEventListener("scroll", place, true);
+    };
+  }, [show]);
+
   useEffect(() => {
     const onDoc = (event: MouseEvent) => {
-      if (!rootRef.current?.contains(event.target as Node)) setOpen(false);
+      const target = event.target as Node;
+      if (!rootRef.current?.contains(target) && !resultsRef.current?.contains(target)) setOpen(false);
     };
     document.addEventListener("mousedown", onDoc);
     return () => document.removeEventListener("mousedown", onDoc);
@@ -96,65 +118,12 @@ export function GlobalSearch({
     document.getElementById(`${listId}-${active}`)?.scrollIntoView?.({ block: "nearest" });
   }, [active, listId, show]);
 
-  return (
-    <div ref={rootRef} className={className} onBlur={(event) => {
-      if (!event.currentTarget.contains(event.relatedTarget as Node | null)) { setOpen(false); setActive(-1); }
-    }}>
-      <div className="relative">
-        <Search
-          className="pointer-events-none absolute z-10 left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-foreground"
-          aria-hidden="true"
-        />
-
-        <input
-          ref={inputRef}
-          autoFocus={autoFocus}
-          type="search"
-          role="combobox"
-          aria-autocomplete="list"
-          aria-haspopup="listbox"
-          aria-expanded={show}
-          aria-controls={show ? listId : undefined}
-          aria-activedescendant={show && active >= 0 && active < optionCount ? `${listId}-${active}` : undefined}
-          data-testid="global-search"
-          className="search-field pl-10 pr-11"
-          placeholder="Search collections and assets"
-          value={query}
-          onChange={(event) => {
-            setActive(-1);
-            setQuery(event.target.value);
-            setOpen(true);
-          }}
-          onFocus={() => setOpen(true)}
-          onKeyDown={(event) => {
-            if (event.key === "Escape") {
-              setOpen(false);
-              setActive(-1);
-            } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-              event.preventDefault();
-              setOpen(true);
-              if (optionCount) setActive((index) => index < 0 ? event.key === "ArrowDown" ? 0 : optionCount - 1 : (index + (event.key === "ArrowDown" ? 1 : -1) + optionCount) % optionCount);
-            } else if (show && (event.key === "Home" || event.key === "End") && active >= 0) {
-              event.preventDefault();
-              setActive(event.key === "Home" ? 0 : optionCount - 1);
-            } else if (show && event.key === "Enter") {
-              event.preventDefault();
-              if (active >= 0) document.getElementById(`${listId}-${active}`)?.click();
-              else if (query.trim()) seeAll();
-            }
-          }}
-          aria-label="Search collections and assets"
-          autoComplete="off"
-        />
-        {query ? <IconButton label="Clear search" size="small" className="absolute right-2 top-1/2 z-10 -translate-y-1/2 text-muted hover:text-foreground" onClick={() => {
-          setQuery(""); setOpen(false); setActive(-1); inputRef.current?.focus();
-        }}><X className="h-3.5 w-3.5" aria-hidden="true" /></IconButton> : null}
-      </div>
-      <span role="status" aria-live="polite" className="sr-only">{show ? waiting ? "Searching…" : failed ? "Search failed. Retry available." : `${hits.length} search results available. Use up and down arrows to explore, or press Enter to see all results.` : ""}</span>
-      {show ? (
+  const panel = show ? (
         <div
+          ref={resultsRef}
           data-testid="global-search-results"
-          className="animate-pop absolute z-[70] mt-2 max-h-[min(28rem,60dvh)] w-full overflow-y-auto glass-popover rounded-[20px] py-1 shadow-lg"
+          className={`animate-pop ${anchor ? "fixed z-[70]" : "absolute z-[70] mt-2 w-full"} max-h-[min(28rem,60dvh)] overflow-y-auto glass-strong rounded-[20px] border border-border py-1 shadow-lg`}
+          style={anchor ? { top: anchor.top, left: anchor.left, width: anchor.width } : undefined}
         >
           {waiting ? (
             <p className="px-4 py-3 text-sm text-muted">Searching…</p>
@@ -208,7 +177,65 @@ export function GlobalSearch({
             ) : null}
           </ul>
         </div>
-      ) : null}
+  ) : null;
+
+  return (
+    <div ref={rootRef} className={className} onBlur={(event) => {
+      const next = event.relatedTarget as Node | null;
+      if (!event.currentTarget.contains(next) && !resultsRef.current?.contains(next)) { setOpen(false); setActive(-1); }
+    }}>
+      <div ref={fieldRef} className="relative">
+        <Search
+          className="pointer-events-none absolute z-10 left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-foreground"
+          aria-hidden="true"
+        />
+
+        <input
+          ref={inputRef}
+          autoFocus={autoFocus}
+          type="search"
+          role="combobox"
+          aria-autocomplete="list"
+          aria-haspopup="listbox"
+          aria-expanded={show}
+          aria-controls={show ? listId : undefined}
+          aria-activedescendant={show && active >= 0 && active < optionCount ? `${listId}-${active}` : undefined}
+          data-testid="global-search"
+          className="search-field pl-10 pr-11"
+          placeholder="Search collections and assets"
+          value={query}
+          onChange={(event) => {
+            setActive(-1);
+            setQuery(event.target.value);
+            setOpen(true);
+          }}
+          onFocus={() => setOpen(true)}
+          onKeyDown={(event) => {
+            if (event.key === "Escape") {
+              setOpen(false);
+              setActive(-1);
+            } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+              event.preventDefault();
+              setOpen(true);
+              if (optionCount) setActive((index) => index < 0 ? event.key === "ArrowDown" ? 0 : optionCount - 1 : (index + (event.key === "ArrowDown" ? 1 : -1) + optionCount) % optionCount);
+            } else if (show && (event.key === "Home" || event.key === "End") && active >= 0) {
+              event.preventDefault();
+              setActive(event.key === "Home" ? 0 : optionCount - 1);
+            } else if (show && event.key === "Enter") {
+              event.preventDefault();
+              if (active >= 0) document.getElementById(`${listId}-${active}`)?.click();
+              else if (query.trim()) seeAll();
+            }
+          }}
+          aria-label="Search collections and assets"
+          autoComplete="off"
+        />
+        {query ? <IconButton label="Clear search" size="small" className="absolute right-2 top-1/2 z-10 -translate-y-1/2 text-muted hover:text-foreground" onClick={() => {
+          setQuery(""); setOpen(false); setActive(-1); inputRef.current?.focus();
+        }}><X className="h-3.5 w-3.5" aria-hidden="true" /></IconButton> : null}
+      </div>
+      <span role="status" aria-live="polite" className="sr-only">{show ? waiting ? "Searching…" : failed ? "Search failed. Retry available." : `${hits.length} search results available. Use up and down arrows to explore, or press Enter to see all results.` : ""}</span>
+      {anchor && panel ? createPortal(panel, document.body) : panel}
     </div>
   );
 }
