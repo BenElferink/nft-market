@@ -49,7 +49,9 @@ export function AssetMediaGallery({ listing }: { listing: Listing }) {
         </MediaWell>
       </div>
       {files.length > 1 ? (
-        <div className="flex gap-2 overflow-x-auto pb-1" data-testid="asset-media-thumbs">
+        // Horizontal overflow also clips vertically: the padding holds each thumb's ring
+        // (4px) and focus outline (5px), and the negative margins keep the thumbs in place.
+        <div className="-mx-1.5 -mt-1.5 -mb-0.5 flex scroll-px-1.5 gap-2 overflow-x-auto p-1.5" data-testid="asset-media-thumbs">
           {files.map((file, i) => {
             const selected = i === index;
             return (
