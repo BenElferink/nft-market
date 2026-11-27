@@ -81,9 +81,16 @@ describe("historical activity cards", () => {
     expect(screen.queryByText(/₳0/)).not.toBeInTheDocument();
   });
 
-  it("does not present an unlisting as an available ask", () => {
+  it("does not present an unlisting as an available ask, nor with an empty price line", () => {
     render(<ActivityCard event={{ ...event, kind: "unlist" }} />);
-    expect(screen.getByTestId("activity-card-amount")).toHaveTextContent("—");
+    expect(screen.queryByTestId("activity-card-amount")).not.toBeInTheDocument();
     expect(screen.getByText("Listing removed")).toBeInTheDocument();
+    expect(screen.queryByText("—")).not.toBeInTheDocument();
+  });
+
+  it("summarizes a native-asset sale in one line", () => {
+    render(<ActivityCard event={{ ...event, kind: "sale", amountLovelace: "3000000", amountAssets: [{ unit: policy + "41", quantity: "5" }, { unit: policy + "42", quantity: "6" }] }} />);
+    expect(screen.getByTestId("activity-card-amount")).toHaveTextContent("₳3 + 2 native assets");
+    expect(screen.getByTestId("activity-card-amount")).toHaveClass("truncate");
   });
 });

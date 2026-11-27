@@ -145,6 +145,10 @@ describe("WalletDesk", () => {
     expect(within(card).getByRole("link", { name: "View Alpha" })).toHaveAttribute("href", `/asset/cardano/${listing.asset.unit}`);
     expect(card.querySelector("a a, a button, a input")).toBeNull();
     expect(within(card).getByRole("button", { name: /add to cart/i }).closest("a")).toBeNull();
+    // The shared layout: venue beside the names, actions beside the one-line price.
+    expect(within(card).getByTestId("venue-badge").parentElement!.previousElementSibling).toContainElement(within(card).getByRole("link", { name: "Alpha", exact: true }));
+    expect(within(card).getByTestId("wallet-asset-actions").previousElementSibling).toContainElement(within(card).getByText("₳88"));
+    expect(within(card).getByRole("link", { name: "Buy" })).toHaveClass("btn-primary", "btn-card");
   });
 
   it("does not present a zero-priced row as a current ask", async () => {

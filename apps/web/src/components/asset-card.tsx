@@ -18,13 +18,19 @@ type AssetCardProps = Omit<HTMLAttributes<HTMLElement>, "title" | "children"> & 
   badge?: ReactNode;
   cornerBadge?: ReactNode;
   subtitle?: ReactNode;
-  /** Sits to the right of the title and subtitle; wraps below them when a narrow card has no room. */
+  /** The venue or chain badge: right of the title and subtitle, wrapping below them when a narrow card has no room. */
   aside?: ReactNode;
+  /** The price block. Omit it when there is no price to show. */
   quote?: ReactNode;
-  metadata?: ReactNode;
 } & (
-  | { linkWholeCard: true; actions?: never }
-  | { linkWholeCard?: false; actions?: ReactNode }
+  | { linkWholeCard: true; actions?: never; fields?: never }
+  | {
+    linkWholeCard?: false;
+    /** Buttons, beside the price and wrapping below it on narrow cards. Pass a node that renders nothing when there are none. */
+    actions?: ReactNode;
+    /** Full-width inputs and panels above the price. */
+    fields?: ReactNode;
+  }
 );
 
 /** Shared asset presentation; callers retain history, eligibility, and action logic. */
@@ -41,8 +47,8 @@ export function AssetCard({
   subtitle,
   aside,
   quote,
-  metadata,
   actions,
+  fields,
   linkWholeCard = false,
   className = "",
   ...attributes
@@ -66,9 +72,13 @@ export function AssetCard({
         </div>
         {aside != null ? <div className="shrink-0">{aside}</div> : null}
       </div>
-      {quote != null ? <div className="mt-auto min-w-0 empty:hidden">{quote}</div> : null}
-      {metadata != null ? <div className="badge-row justify-between gap-1.5 pt-1">{metadata}</div> : null}
-      {actions != null ? <div className="min-w-0">{actions}</div> : null}
+      <div className="mt-auto flex min-w-0 flex-col gap-2 empty:hidden">
+        {fields}
+        {quote != null ? <div className="flex min-w-0 flex-wrap items-end justify-between gap-2">
+          <div className="min-w-0">{quote}</div>
+          {actions}
+        </div> : actions}
+      </div>
     </div>
   </>;
   const classes = `asset-card card-hover group glass market-card flex h-full min-w-0 flex-col overflow-hidden rounded-2xl ${className}`;
@@ -77,22 +87,25 @@ export function AssetCard({
 }
 
 /** Card quotes keep integer-string precision rather than shortening large amounts. */
-export function AssetCardPrice({ label, amount, summary, previous, chain, amountTestId }: {
+export function AssetCardPrice({ label, age, amount, summary, previous, chain, amountTestId }: {
   label: ReactNode;
-  amount?: string;
+  /** When the price was set or paid; follows the label. */
+  age?: ReactNode;
+  /** `null` leaves the label alone, for a record that has no price at all. */
+  amount?: string | null;
   /** Wording that replaces the amount, kept to one line. */
   summary?: string;
   previous?: string;
   chain?: ChainId;
   amountTestId?: string;
 }) {
-  const display = (raw?: string) => raw && /^\d+$/.test(raw) ? `${chainCurrencySymbol(chain)}${formatTokenAmount(raw, 6)}` : undefined;
+  const display = (raw?: string | null) => raw && /^\d+$/.test(raw) ? `${chainCurrencySymbol(chain)}${formatTokenAmount(raw, 6)}` : undefined;
   const old = display(previous);
   return <>
-    <p className="text-[11px] text-muted">{label}</p>
-    <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5 tabular">
+    <p className="text-[11px] text-muted">{label}{age ? <><span aria-hidden="true"> · </span>{age}</> : null}</p>
+    {amount === null && !summary ? null : <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5 tabular">
       <p className={`text-sm font-semibold tabular ${summary ? "min-w-0 max-w-full truncate" : "break-all"}`} title={summary} data-testid={amountTestId}>{summary ?? (display(amount) || "—")}</p>
       {old ? <span className="break-all text-xs text-muted"><span className="sr-only">Previously </span><s>{old}</s></span> : null}
-    </div>
+    </div>}
   </>;
 }

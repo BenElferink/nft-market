@@ -3,7 +3,7 @@
 import type { ReactNode } from "react";
 import Link from "next/link";
 import type { Listing } from "@aggro/types";
-import { assetPath, chainCurrencySymbol, collectionPath, defaultCollectionTitle, displayAssetName, formatTokenAmount, listingHasAsk } from "@aggro/types";
+import { assetPath, collectionPath, defaultCollectionTitle, listingHasAsk } from "@aggro/types";
 import { TimeAgo } from "@/components/time-ago";
 import { AssetCard, AssetCardPrice } from "@/components/asset-card";
 import { ActivityKindBadge } from "@/components/activity-kind-badge";
@@ -12,7 +12,7 @@ import { AddToCart } from "@/lib/cart";
 import { listingAccessForSession, migrateHint } from "@/lib/listing-access";
 import { useListingSpent } from "@/lib/spent-listings";
 import { useWalletSession } from "@/components/wallet-session";
-import { ListingNativeConsideration } from "@/components/native-assets";
+import { ListingNativeConsideration, nativeSummary } from "@/components/native-assets";
 
 export function ListingCard({
   listing,
@@ -37,10 +37,9 @@ export function ListingCard({
   const href = assetPath(listing.asset.unit, listing.chain);
   if (spent) return null;
 
-  const age = listed && Number.isFinite(listedAt) ? <>
-    <span aria-hidden="true"> · </span><time className="tabular" data-testid="listed-ago" dateTime={listing.listedAt}><TimeAgo at={listedAt} /></time>
-  </> : null;
-  const actions = <ListingCardActions listing={listing} showMigrate={showMigrate} onBuy={onBuy} />;
+  const age = listed && Number.isFinite(listedAt)
+    ? <time className="tabular" data-testid="listed-ago" dateTime={listing.listedAt}><TimeAgo at={listedAt} /></time>
+    : undefined;
 
   return <AssetCard
     data-testid="listing-card"
@@ -55,44 +54,25 @@ export function ListingCard({
       {collectionTitle || defaultCollectionTitle(listing.collectionPolicyId)}
     </Link>}
     aside={listed ? <VenueBadge venue={listing.venue} chain={listing.chain} /> : showChain ? <ChainBadge chain={listing.chain} iconWhenNarrow /> : undefined}
-    // The actions sit beside the price, under the badge, and wrap below it where a card is too narrow for both.
-    quote={listed ? <div className="flex min-w-0 flex-wrap items-end justify-between gap-2">
-      <div className="min-w-0">
-        {listing.recoveryOnly ? <p className="text-xs text-muted">Owner recovery{age}</p>
-          : fullTerms && (listing.marketOrder || listing.nativePrice || listing.priceAssets?.length) ? <><ListingNativeConsideration listing={listing} />{age ? <p className="text-[11px] text-muted">Listed{age}</p> : null}</>
-          : <ListingCardPrice listing={listing} age={age} />}
-      </div>
-      {actions}
-    </div> : listing.recoveryOnly ? <p className="text-xs text-muted">Owner recovery</p> : actions}
+    quote={listing.recoveryOnly ? <p className="text-xs text-muted">Owner recovery{age ? <><span aria-hidden="true"> · </span>{age}</> : null}</p>
+      : !listed ? undefined
+      : fullTerms && (listing.marketOrder || listing.nativePrice || listing.priceAssets?.length) ? <><ListingNativeConsideration listing={listing} />{age ? <p className="text-[11px] text-muted">Listed<span aria-hidden="true"> · </span>{age}</p> : null}</>
+      : <ListingCardPrice listing={listing} age={age} />}
+    actions={<ListingCardActions listing={listing} showMigrate={showMigrate} onBuy={onBuy} />}
   />;
 }
 
-/** One line whatever the venue; the asset page spells out a complete order. */
-function ListingCardPrice({ listing, age }: { listing: Listing; age: ReactNode }) {
+/** The one-line "Current ask" every card shows, whatever the venue; the asset page spells out a complete order. */
+export function ListingCardPrice({ listing, age }: { listing: Listing; age?: ReactNode }) {
   const offered = listing.marketOrder?.offered.length ?? 0;
   return <AssetCardPrice
-    label={<>{offered > 1 ? `Current ask · ${offered} asset types` : "Current ask"}{age}</>}
+    label={offered > 1 ? `Current ask · ${offered} asset types` : "Current ask"}
+    age={age}
     amount={listing.priceLovelace}
-    summary={nativeAskSummary(listing)}
+    summary={nativeSummary({ nativePrice: listing.nativePrice, assets: listing.priceAssets, wildcards: listing.marketOrder?.obligations.flatMap(row => row.wildcards ?? []), lovelace: listing.priceLovelace, chain: listing.chain })}
     chain={listing.chain}
     amountTestId="listing-card-amount"
   />;
-}
-
-/** Short wording for an ask that needs native assets; undefined for an ADA-only ask. Token decimals are never guessed. */
-function nativeAskSummary({ nativePrice, priceAssets, priceLovelace, marketOrder, chain }: Listing) {
-  const name = (assetName: string) => displayAssetName(assetName, "Empty asset name");
-  const parts = [
-    ...(nativePrice
-      ? [{ quantity: nativePrice.quantity, name: nativePrice.anyToken ? "a token you choose" : name(nativePrice.assetName) }]
-      : (priceAssets ?? []).map(asset => ({ quantity: asset.quantity, name: name(asset.unit.slice(56)) }))),
-    ...(marketOrder?.obligations.flatMap(row => row.wildcards ?? []) ?? []).map(wildcard => ({ quantity: wildcard.quantity, name: "a token you choose" })),
-  ];
-  if (!parts.length) return undefined;
-  const ada = /^[1-9][0-9]*$/.test(priceLovelace) ? `${chainCurrencySymbol(chain)}${formatTokenAmount(priceLovelace, 6)}` : undefined;
-  if (!ada && parts.length === 1) return `${parts[0].quantity} raw units of ${parts[0].name}`;
-  const native = `${parts.length} native ${parts.length === 1 ? "asset" : "assets"}`;
-  return ada ? `${ada} + ${native}` : native;
 }
 
 /** The same eligibility and navigation actions serve cards and compact feeds. */
