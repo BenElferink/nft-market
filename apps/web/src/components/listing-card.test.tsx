@@ -4,6 +4,8 @@ import { ListingCard, ListingCardActions } from "./listing-card";
 import { CartProvider } from "@/lib/cart";
 import { MockWalletSession } from "@/components/wallet-session";
 import { ToastProvider } from "@/components/toast";
+import jpgBatch from "../../e2e/fixtures/jpg-batch-orders.json";
+import tokenRiot from "../../e2e/fixtures/complete-value-orders.json";
 import { assetPath, VENUE_ADDRESSES, type Listing } from "@aggro/types";
 import { addressFromPaymentStake } from "@aggro/tx/scripts";
 
@@ -97,6 +99,37 @@ describe("ListingCard in a grid", () => {
     expect(screen.getByTestId("chain-badge").parentElement!.previousElementSibling).toContainElement(screen.getByRole("link", { name: "Hero" }));
     expect(screen.queryByTestId("listing-card-actions")).not.toBeInTheDocument();
     expect(screen.getByTestId("listing-card").querySelector(".empty\\:hidden")).toBeEmptyDOMElement();
+  });
+});
+
+describe("Complex-contract orders on a card, connected wallet", () => {
+  const buyer = addressFromPaymentStake("77".repeat(28), "88".repeat(28), "mainnet");
+  const maker = addressFromPaymentStake("11".repeat(28), "22".repeat(28), "mainnet");
+  const unit = "aa".repeat(28) + "4142", address = "addr1w89s3lfv7gkugker5llecq6x3k2vjvfnvp4692laeqe6w6s93vj3j";
+  const ref = { txHash: "32".repeat(32), index: 0 };
+  const cnft: Listing = { ...listing, venue: "cnftio", utxo: ref, seller: maker, priceLovelace: "3000000", marketProfile: "cnft-v3-direct", marketAddress: address,
+    asset: { unit, policyId: unit.slice(0, 56), assetName: "4142", quantity: "1" },
+    marketOrder: { version: 1, orderId: `cnft-v3-direct:${ref.txHash}#0`, network: "mainnet", profile: "cnft-v3-direct", source: { ref, address, datumHash: "66".repeat(32), value: { lovelace: "3000000", assets: [{ unit, quantity: "1" }] } }, makerAuthority: "11".repeat(28), refundAddress: maker, offered: [{ unit, quantity: "1" }], obligations: [{ payoutIndex: 0, address: maker, exact: { lovelace: "3000000" } }] } };
+
+  it.each<[string, Listing, boolean]>([
+    ["CNFT.io", cnft, false],
+    ["JPG Store value swap", jpgBatch.listings[0] as Listing, true],
+    ["Token Riot", tokenRiot.listing as unknown as Listing, false],
+  ])("%s: Buy hands the whole order to the review and the cart follows the contract", (_name, item, carts) => {
+    const onBuy = vi.fn();
+    render(<ToastProvider><MockWalletSession address={buyer} chain="cardano" networkId={1}><CartProvider>
+      <ListingCard listing={{ ...item, id: crypto.randomUUID() }} onBuy={onBuy} showMigrate />
+    </CartProvider></MockWalletSession></ToastProvider>);
+    const buy = screen.getByRole("button", { name: "Buy" });
+    expect(buy).toBeEnabled();
+    fireEvent.click(buy);
+    expect(onBuy).toHaveBeenCalledWith(expect.objectContaining({ marketProfile: item.marketProfile, marketOrder: item.marketOrder }));
+    const cart = screen.getByTestId("add-to-cart");
+    expect((cart as HTMLButtonElement).disabled).toBe(!carts);
+    if (carts) {
+      fireEvent.click(cart);
+      expect(screen.getByRole("button", { name: /remove from cart|in cart/i })).toBeInTheDocument();
+    }
   });
 });
 
