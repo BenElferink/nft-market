@@ -42,3 +42,16 @@ it.each([false,true])("renders native offered-member raw peer access or recorded
  render(await AssetPage({params:Promise.resolve({chain:"cardano",unit:rawUnit}),searchParams:Promise.resolve({})}));
  expect(screen.getByTestId(historical?"recorded-raw-order-label":"raw-peer-offering-label")).toHaveTextContent(historical?"Recorded raw order":"Raw bound exchange");expect(screen.getByText(/Global supply unavailable/)).toBeInTheDocument();expect(screen.getByTestId("raw-existing-only")).toHaveAttribute("data-existing-only","true");expect(screen.queryByTestId("asset-ask")).not.toBeInTheDocument();expect(screen.queryByText("NFT")).not.toBeInTheDocument();expect(screen.queryByText(/Burned/)).not.toBeInTheDocument();if(historical)expect(screen.getByText(/No current offer is available/)).toBeInTheDocument();
 });
+
+it.each([true,false])("keeps market data and actions below the info panel and above offers (listed %s)",async listed=>{
+ const row=listed?listing:{...listing,id:"asset:"+unit,venue:"aggro" as const,seller:"",marketOrder:undefined,marketProfile:undefined,marketAddress:undefined,asset:{...listing.asset,quantity:"1"}};
+ load.mockResolvedValue({catalog:{listings:[row],offers:[],sales:[],collections:[]},resolved:{listing:row,listed},story:{events:[],headline:""}});
+ render(await AssetPage(props));
+ const panel=screen.getByTestId("asset-info-panel"),market=screen.getByTestId("asset-market"),offers=screen.getByTestId("raw-existing-only");
+ expect(panel).not.toContainElement(market);
+ for(const id of ["asset-listing","asset-ask","live-source-controls"])for(const el of screen.queryAllByTestId(id))expect(panel).not.toContainElement(el);
+ expect(panel.compareDocumentPosition(market)&Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+ expect(market.compareDocumentPosition(offers)&Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+ expect(market).toContainElement(screen.getByTestId("live-source-controls"));
+ if(listed)expect(market).toContainElement(screen.getByTestId("asset-listing"));
+});

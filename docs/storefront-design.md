@@ -202,8 +202,11 @@ Shared radio controls use the same keyboard navigation utility. Preserve virtual
 lists/grids when composing result panels; do not replace windowed results with an
 unbounded collection of cards.
 
-The asset page keeps price and eligible market actions beside its identity and
-artwork on desktop, before traits. Offers and activity follow below.
+The panel beside the asset media carries asset identity and metadata only: name,
+collection, owner, chain, and traits. All market data and actions (current ask,
+venue badge, price, buy, cart, list, delist, migrate) sit below the divider under
+that grid, directly above offers and activity. This holds on desktop and mobile
+and in listed, unlisted and owner states.
 
 On-chain metadata is indexed as flattened paths (`TRAITS[0].ALIEN`,
 `LINKS[0].DISCORD`). `lib/trait-display.ts` turns them into rows for collectors:

@@ -75,7 +75,7 @@ export default async function AssetPage({
     <div className="space-y-5">
       <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
         <AssetMediaGallery listing={listing} />
-        <div className="surface-panel flex min-w-0 flex-col gap-4 p-3 sm:p-4">
+        <div data-testid="asset-info-panel" className="surface-panel flex min-w-0 flex-col gap-4 p-3 sm:p-4">
           <div>
             <div className="flex items-start justify-between gap-3">
               <h1 className="min-w-0 break-words text-xl font-semibold sm:text-2xl tracking-tight">{listing.name}</h1>
@@ -106,29 +106,6 @@ export default async function AssetPage({
               <p className="break-all text-xs text-muted">Existing order: {request.orderId}</p>
             </li>)}</ul>
           </section>:null}
-          <section data-testid="asset-market" aria-label="Asset market" className="space-y-4">
-            {listed ? (
-              <div className="flex flex-wrap items-end justify-between gap-3 border-y border-border py-4">
-                <div className="min-w-0 space-y-2" data-testid="asset-listing">
-                  <p className="text-xs font-medium uppercase tracking-wider text-muted">{listing.recoveryOnly ? "Owner recovery" : "Current ask"}</p>
-                  <VenueBadge venue={listing.venue} chain={listing.chain} />
-                  <div data-testid="asset-ask" className="flex flex-wrap items-baseline gap-x-2 tabular text-2xl font-semibold tracking-tight">
-                    {listing.recoveryOnly ? <span className="text-sm">Recover the complete source value</span> : listing.marketOrder || listing.nativePrice || listing.priceAssets?.length ? <ListingNativeConsideration listing={listing} /> : <><span>{formatAda(listing.priceLovelace, listing.chain)}</span><UsdHint lovelace={listing.priceLovelace} size="lg" /></>}
-                  </div>
-                </div>
-                <AssetMarketControls
-                  listing={listing}
-                  listed
-                  buy={buy}
-                  unlist={unlist}
-                  migrate={migrateTx}
-                  preferMigrate={migrate === "1" && listing.venue !== "aggro"}
-                />
-              </div>
-            ) : (
-              <AssetMarketControls listing={listing} listed={false} />
-            )}
-          </section>
           <AssetTraits
             description={listing.description}
             traits={listing.traits}
@@ -137,7 +114,31 @@ export default async function AssetPage({
         </div>
       </div>
 
-      <section aria-label="Offers and activity" className="space-y-4 border-t border-border pt-4">
+      <section data-testid="asset-market" aria-label="Asset market" className="space-y-4 border-t border-border pt-4">
+        {listed ? (
+          <div className="flex flex-wrap items-end justify-between gap-3 py-1">
+            <div className="min-w-0 space-y-2" data-testid="asset-listing">
+              <p className="text-xs font-medium uppercase tracking-wider text-muted">{listing.recoveryOnly ? "Owner recovery" : "Current ask"}</p>
+              <VenueBadge venue={listing.venue} chain={listing.chain} />
+              <div data-testid="asset-ask" className="flex flex-wrap items-baseline gap-x-2 tabular text-2xl font-semibold tracking-tight">
+                {listing.recoveryOnly ? <span className="text-sm">Recover the complete source value</span> : listing.marketOrder || listing.nativePrice || listing.priceAssets?.length ? <ListingNativeConsideration listing={listing} /> : <><span>{formatAda(listing.priceLovelace, listing.chain)}</span><UsdHint lovelace={listing.priceLovelace} size="lg" /></>}
+              </div>
+            </div>
+            <AssetMarketControls
+              listing={listing}
+              listed
+              buy={buy}
+              unlist={unlist}
+              migrate={migrateTx}
+              preferMigrate={migrate === "1" && listing.venue !== "aggro"}
+            />
+          </div>
+        ) : (
+          <AssetMarketControls listing={listing} listed={false} />
+        )}
+      </section>
+
+      <section aria-label="Offers and activity" className="space-y-4">
         <AssetOffers listing={listing} offers={catalog.offers} royalty={royalty} existingOnly={(rawRequests.length>0||rawPeers.length>0||rawHistory.length>0)&&!isCatalogNft(listing.asset)} />
         <MarketActivity events={story.events} headline={story.headline} />
       </section>
