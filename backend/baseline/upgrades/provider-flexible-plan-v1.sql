@@ -95,6 +95,7 @@ CREATE TABLE operations.provider_request_windows (
  CONSTRAINT provider_request_windows_bounds CHECK (cardinality(request_times)<=20 AND cardinality(public_times)<=20 AND cardinality(ingestion_times)<=20 AND cardinality(foreground_times)<=20)
 );
 REVOKE ALL ON operations.provider_request_windows FROM PUBLIC;
+GRANT SELECT ON operations.provider_request_windows TO aggro_render_backup;
 CREATE FUNCTION operations.provider_request_reserve_flexible(p_network text, p_provider text, p_port text, p_class smallint, p_limit integer) RETURNS TABLE(allowed boolean, retry_after_ms integer)
     LANGUAGE plpgsql SECURITY DEFINER
     SET search_path TO 'pg_catalog', 'catalogue', 'application', 'operations', 'authorizer', 'console_auth', 'console_observe', 'pg_temp'

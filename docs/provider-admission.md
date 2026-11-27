@@ -123,7 +123,8 @@ clean release on both plans (#364).
 
 **Kupo and UTxO RPC.** `KUPO_REQUESTS_PER_SECOND` and
 `UTXORPC_REQUESTS_PER_SECOND` accept up to 20 on Flexible; the default stays 5.
-Above 5, `operations.provider_request_reserve_flexible` keeps the sliding
+A client on `PROVIDER_PLAN=flexible` always uses
+`operations.provider_request_reserve_flexible`, at any rate; it keeps the sliding
 one-second windows in `operations.provider_request_windows`, with the same class
 reservations relative to the limit (anonymous and batch work leave two positions,
 ingestion and foreground work leave one each). The port row's shared cooldown and
@@ -132,6 +133,11 @@ sustained 20 per second a day is about 1.73M requests, Demeter's daily figure, s
 the production setting is **15 per second** for both, about 1.3M per day at most,
 with headroom below the per-second limit for the boundary between our sliding
 window and Demeter's own window. UTxO RPC still runs one active stream turn.
+While Free and Flexible clients share a port (during the switch or a rollback)
+each plan keeps its own window, so the port can briefly see up to 5 plus the
+Flexible rate per second: 20 at the production setting, but 25 at a configured
+20, which Demeter answers with 429 and a thirty-second cooldown. Switch every
+broker and API instance in one step.
 
 The routines are the additive `provider-flexible-plan-v1` upgrade
 ([baseline runbook](render-database-baseline.md#flexible-plan-admission-upgrade)).

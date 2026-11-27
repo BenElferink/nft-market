@@ -245,13 +245,13 @@ skipped and runtime logins cannot create them.
 `upgrades/provider-flexible-plan-v1.sql` adds two functions,
 `operations.provider_ogmios_flexible_admit` and
 `operations.provider_request_reserve_flexible`, executable by the broker role
-only, and one table, `operations.provider_request_windows`, with no runtime
-privileges (#365). It changes no existing object. Like the other additive upgrades
+only, and one table, `operations.provider_request_windows`, which only the backup
+login may read, as it reads every operations table (#365). It changes no existing object. Like the other additive upgrades
 it writes **no** `operations.forward_upgrades` receipt, and it leaves every
 admission routine that a released image verifies byte for byte untouched, so an
 older image keeps starting after it. `baseline.VerifyProviderFlexiblePlan` checks
-both exact bodies, attributes, owner and grants, and the table's columns, owner
-and privileges, when an active broker starts with `PROVIDER_PLAN=flexible`; on
+both exact bodies, attributes, owner and grants, and the table's columns,
+defaults, owner, constraints, index and exact privileges, when an active broker starts with `PROVIDER_PLAN=flexible`; on
 Free nothing checks or calls them.
 
 For an existing database, run the exact image command

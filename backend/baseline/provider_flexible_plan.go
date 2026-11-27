@@ -57,12 +57,22 @@ func VerifyProviderFlexiblePlan(ctx context.Context, q Querier) error {
 	var safe bool
 	err := q.QueryRow(ctx, `SELECT coalesce((SELECT c.relkind='r' AND c.relpersistence='p' AND NOT c.relrowsecurity
  AND c.relowner=(SELECT datdba FROM pg_catalog.pg_database WHERE datname=current_database())
- AND (SELECT string_agg(a.attname||' '||pg_catalog.format_type(a.atttypid,a.atttypmod)||CASE WHEN a.attnotnull THEN '' ELSE ' null' END,',' ORDER BY a.attnum)
-  FROM pg_catalog.pg_attribute a WHERE a.attrelid=c.oid AND a.attnum>0 AND NOT a.attisdropped)
-  ='network text,provider text,port_id text,request_times timestamp with time zone[],public_times timestamp with time zone[],ingestion_times timestamp with time zone[],foreground_times timestamp with time zone[]'
- AND NOT EXISTS(SELECT FROM pg_catalog.aclexplode(c.relacl) a WHERE a.grantee<>c.relowner)
+ AND (SELECT string_agg(a.attname||' '||pg_catalog.format_type(a.atttypid,a.atttypmod)||CASE WHEN a.attnotnull THEN '' ELSE ' null' END
+  ||CASE WHEN a.atthasdef THEN ' default '||pg_catalog.pg_get_expr(d.adbin,d.adrelid) ELSE '' END,',' ORDER BY a.attnum)
+  FROM pg_catalog.pg_attribute a LEFT JOIN pg_catalog.pg_attrdef d ON d.adrelid=a.attrelid AND d.adnum=a.attnum
+  WHERE a.attrelid=c.oid AND a.attnum>0 AND NOT a.attisdropped)=$1
+ AND (SELECT string_agg(k.conname||' '||pg_catalog.pg_get_constraintdef(k.oid),';' ORDER BY k.conname COLLATE "C")
+  FROM pg_catalog.pg_constraint k WHERE k.conrelid=c.oid AND k.contype<>'n')=$2
+ AND (SELECT string_agg(pg_catalog.pg_get_indexdef(i.indexrelid)||CASE WHEN i.indisvalid AND i.indisready THEN '' ELSE ' invalid' END,';')
+  FROM pg_catalog.pg_index i WHERE i.indrelid=c.oid)=$3
+ AND (SELECT string_agg(coalesce(r.rolname,'PUBLIC')||' '||a.privilege_type||CASE WHEN a.is_grantable THEN '*' ELSE '' END,',' ORDER BY coalesce(r.rolname,'PUBLIC') COLLATE "C",a.privilege_type COLLATE "C")
+  FROM pg_catalog.aclexplode(c.relacl) a LEFT JOIN pg_catalog.pg_roles r ON r.oid=a.grantee WHERE a.grantee<>c.relowner)=$4
+ AND NOT EXISTS(SELECT FROM pg_catalog.pg_attribute a WHERE a.attrelid=c.oid AND a.attacl IS NOT NULL)
  AND NOT EXISTS(SELECT FROM pg_catalog.pg_trigger t WHERE t.tgrelid=c.oid)
- FROM pg_catalog.pg_class c WHERE c.oid=pg_catalog.to_regclass('operations.provider_request_windows')),false)`).Scan(&safe)
+ AND NOT EXISTS(SELECT FROM pg_catalog.pg_rewrite w WHERE w.ev_class=c.oid)
+ AND NOT EXISTS(SELECT FROM pg_catalog.pg_inherits h WHERE c.oid IN (h.inhparent,h.inhrelid))
+ FROM pg_catalog.pg_class c WHERE c.oid=pg_catalog.to_regclass('operations.provider_request_windows')),false)`,
+		flexibleWindowColumns, flexibleWindowConstraints, flexibleWindowIndex, flexibleWindowPrivileges).Scan(&safe)
 	if err != nil || !safe {
 		return errors.New("required flexible request window table unavailable or differs")
 	}
@@ -141,3 +151,18 @@ func applyProviderFlexiblePlanTx(ctx context.Context, tx pgx.Tx) (bool, error) {
 	}
 	return !present, nil
 }
+
+// The request window table's exact shape. The backup login reads it like every
+// other operations table; only the broker's SECURITY DEFINER routine writes it.
+const (
+	flexibleWindowColumns = "network text,provider text,port_id text," +
+		"request_times timestamp with time zone[] default '{}'::timestamp with time zone[]," +
+		"public_times timestamp with time zone[] default '{}'::timestamp with time zone[]," +
+		"ingestion_times timestamp with time zone[] default '{}'::timestamp with time zone[]," +
+		"foreground_times timestamp with time zone[] default '{}'::timestamp with time zone[]"
+	flexibleWindowConstraints = "provider_request_windows_bounds CHECK (((cardinality(request_times) <= 20) AND " +
+		"(cardinality(public_times) <= 20) AND (cardinality(ingestion_times) <= 20) AND (cardinality(foreground_times) <= 20)));" +
+		"provider_request_windows_pkey PRIMARY KEY (network, provider, port_id)"
+	flexibleWindowIndex      = "CREATE UNIQUE INDEX provider_request_windows_pkey ON operations.provider_request_windows USING btree (network, provider, port_id)"
+	flexibleWindowPrivileges = "aggro_render_backup SELECT"
+)
