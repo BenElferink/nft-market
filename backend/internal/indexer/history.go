@@ -193,19 +193,48 @@ func (e *Engine) historyEnabled() bool {
 	return e.Provider.Config.HistorySource == "ogmios" || e.Provider.Config.HistorySource == "adder"
 }
 func (e *Engine) historyWatchHash() string {
-	return e.historyWatchHashFor(e.gatedActive.Load())
+	return e.historyWatchHashFor(int(e.activeStage.Load()))
 }
 
-// historyWatchHashFor is the fingerprint of the base watch set, or of the base
-// plus gated venues. Retention changes invalidate old coverage: an installed
-// cursor cannot authenticate references, ordinals or body signers acquired
-// after this version. Gated venues are covered only through the venue backfill.
-func (e *Engine) historyWatchHashFor(gated bool) string {
-	keys := []string{e.Provider.Config.Public.Network, "historical-references-and-body-signers-v2"}
-	venues := append([]Venue{}, e.Venues...)
-	if gated {
-		venues = append(venues, e.Gated...)
+// ValidateGated rejects a gated registry entry without a stage, which would
+// otherwise never be watched.
+func ValidateGated(gated []GatedVenue) error {
+	for _, v := range gated {
+		if v.Stage < 1 || v.Venue == "" || v.Address == "" {
+			return fmt.Errorf("gated venue %q needs a venue, address and stage >= 1", v.Address)
+		}
 	}
+	return nil
+}
+
+// gatedThrough returns the gated venues of stages 1..stage.
+func (e *Engine) gatedThrough(stage int) []Venue {
+	out := []Venue{}
+	for _, v := range e.Gated {
+		if v.Stage >= 1 && v.Stage <= stage {
+			out = append(out, Venue{v.Venue, v.Address})
+		}
+	}
+	return out
+}
+
+// gatedStages is the highest configured stage; stages are 1..gatedStages.
+func (e *Engine) gatedStages() int {
+	top := 0
+	for _, v := range e.Gated {
+		top = max(top, v.Stage)
+	}
+	return top
+}
+
+// historyWatchHashFor is the fingerprint of the base watch set plus gated
+// stages 1..stage (0 is the base set). Retention changes invalidate old
+// coverage: an installed cursor cannot authenticate references, ordinals or
+// body signers acquired after this version. Gated venues are covered only
+// through their stage's activation.
+func (e *Engine) historyWatchHashFor(stage int) string {
+	keys := []string{e.Provider.Config.Public.Network, "historical-references-and-body-signers-v2"}
+	venues := append(append([]Venue{}, e.Venues...), e.gatedThrough(stage)...)
 	if r := e.Provider.Config.Public.Release; r != nil {
 		for _, name := range []string{"ask", "bid", "registry"} {
 			venues = append(venues, Venue{"aggro", r.Scripts[name].Address})
@@ -220,16 +249,14 @@ func (e *Engine) historyWatchHashFor(gated bool) string {
 }
 
 // syncWatchActivation adopts the watch set the installed cursor names: the
-// base set, or base plus gated venues once the backfill has activated them.
-// Any other fingerprint is a changed watch set and stays fatal.
+// base set, or base plus the gated stages activated so far. Any other
+// fingerprint is a changed watch set and stays fatal.
 func (e *Engine) syncWatchActivation(watch string) bool {
-	if watch == e.historyWatchHashFor(false) {
-		e.gatedActive.Store(false)
-		return true
-	}
-	if len(e.Gated) > 0 && watch == e.historyWatchHashFor(true) {
-		e.gatedActive.Store(true)
-		return true
+	for stage := 0; stage <= e.gatedStages(); stage++ {
+		if watch == e.historyWatchHashFor(stage) {
+			e.activeStage.Store(int32(stage))
+			return true
+		}
 	}
 	return false
 }

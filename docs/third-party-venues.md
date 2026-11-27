@@ -689,10 +689,15 @@ uses bid-token policy `6bec713b…` and `spacebudz-v1` (from 18 Oct 2021) uses
   engine then indexes the venue from retained history; outside them the cursor
   keeps the base fingerprint and the walk resumes without the venue (a warning
   logs the counts; re-arming re-reads idempotently). Activation also waits
-  while a metadata repair is pending. Changing the gated set after activation is
-  itself a fingerprint change, so every gated address must be present before
-  the owner run, and activation cannot be undone by an image rollback: a binary
-  without these gated venues refuses the extended fingerprint.
+  while a metadata repair is pending. Gated addresses join in ordered stages
+  (`stage` in `venues-gated.json`; the 2021 contracts are stage 1). Stage N arms
+  only from the fingerprint of stages 1..N-1 and activates only its own
+  addresses, so a later stage never changes an earlier stage's fingerprint. A
+  stage whose contracts start after the covered slot arms with an empty range
+  (resume = cursor) and activates in its first commit without a chain read.
+  Never move an address between stages or edit an activated stage. Activation
+  cannot be undone by an image rollback: a binary without that stage refuses
+  its fingerprint.
 
 Migration `026_historical_transaction_value.sql` retains nullable transaction
 mint Values, mint redeemers and validity slots for source-bound CNFT settlement.

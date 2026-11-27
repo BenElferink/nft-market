@@ -163,6 +163,9 @@ func renderEngine(db *store.DB, p *provider.Client) (*indexer.Engine, error) {
 	if err := json.Unmarshal(registry.GatedVenues, &e.Gated); err != nil {
 		return nil, err
 	}
+	if err := indexer.ValidateGated(e.Gated); err != nil {
+		return nil, err
+	}
 	return e, nil
 }
 

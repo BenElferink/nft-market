@@ -1,10 +1,12 @@
 [
   {
     "venue": "spacebudz",
-    "address": "addr1wx468s53gytznzs5dt6hmq2kk9vr7xplcpwq4fywa9d7cug7fd0ed"
+    "address": "addr1wx468s53gytznzs5dt6hmq2kk9vr7xplcpwq4fywa9d7cug7fd0ed",
+    "stage": 1
   },
   {
     "venue": "spacebudz",
-    "address": "addr1wyzynye0nksztrfzpsulsq7whr3vgh7uvp0gm4p0x42ckkqqq6kxq"
+    "address": "addr1wyzynye0nksztrfzpsulsq7whr3vgh7uvp0gm4p0x42ckkqqq6kxq",
+    "stage": 1
   }
 ]

@@ -33,6 +33,14 @@ type Venue struct {
 	Venue   string `json:"venue"`
 	Address string `json:"address"`
 }
+
+// GatedVenue is a watch address that joins the watch set at its stage (>=1).
+type GatedVenue struct {
+	Venue   string `json:"venue"`
+	Address string `json:"address"`
+	Stage   int    `json:"stage"`
+}
+
 type Engine struct {
 	mintStart    *Block
 	historyProof historyProof
@@ -43,10 +51,10 @@ type Engine struct {
 	Evidence     evidence.Reader
 	Queue        queue.Queue
 	Venues       []Venue
-	// Gated venues join Watch() only after the venue backfill activates them
-	// by moving the cursor to the extended watch fingerprint.
-	Gated              []Venue
-	gatedActive        atomic.Bool
+	// Gated venues join Watch() by stage, only after an activation moved the
+	// cursor to the fingerprint of the base set plus stages 1..N.
+	Gated              []GatedVenue
+	activeStage        atomic.Int32
 	ProcessID          string
 	WorkerStatus       *WorkerStatus
 	ArchiveMaintenance func(context.Context) error
@@ -99,9 +107,7 @@ func (e *Engine) ProofAddresses() []string {
 }
 func (e *Engine) Watch() []Venue {
 	out := append([]Venue{}, e.Venues...)
-	if e.gatedActive.Load() {
-		out = append(out, e.Gated...)
-	}
+	out = append(out, e.gatedThrough(int(e.activeStage.Load()))...)
 	if r := e.Provider.Config.Public.Release; r != nil {
 		for _, name := range []string{"ask", "bid", "registry"} {
 			out = append(out, Venue{"aggro", r.Scripts[name].Address})

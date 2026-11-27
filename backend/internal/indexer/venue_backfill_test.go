@@ -47,7 +47,7 @@ func TestGatedVenuesLeaveTheInstalledWatchFingerprintUnchanged(t *testing.T) {
 		t.Fatal("gated SpaceBudz venues", e.Gated)
 	}
 	base := legacyWatchHash("mainnet", e.Venues)
-	if e.historyWatchHash() != base || e.historyWatchHashFor(false) != base {
+	if e.historyWatchHash() != base || e.historyWatchHashFor(0) != base {
 		t.Fatal("merged code must compute the pre-#338 fingerprint")
 	}
 	for _, v := range e.Watch() {
@@ -55,7 +55,7 @@ func TestGatedVenuesLeaveTheInstalledWatchFingerprintUnchanged(t *testing.T) {
 			t.Fatal("gated venue watched before activation")
 		}
 	}
-	extended := e.historyWatchHashFor(true)
+	extended := e.historyWatchHashFor(1)
 	if extended == base || !e.syncWatchActivation(extended) || e.historyWatchHash() != extended || len(e.Watch()) != len(e.Venues)+2 {
 		t.Fatal("activated fingerprint")
 	}
@@ -76,7 +76,7 @@ func TestMergedBrokerKeepsPullingWithTheBaseWatchSet(t *testing.T) {
 	if err != nil || height != 7 || slot != 700 || hash != strings.Repeat("e", 64) {
 		t.Fatal("primary cursor refused with the merged gated registry", height, slot, err)
 	}
-	if err := e.refreshWatchActivation(ctx, e.DB.Pool); err != nil || e.gatedActive.Load() {
+	if err := e.refreshWatchActivation(ctx, e.DB.Pool); err != nil || e.activeStage.Load() > 0 {
 		t.Fatal("gated venues activated without the backfill", err)
 	}
 }
@@ -91,7 +91,7 @@ func TestVenueBackfillReReadsResumesAndActivates(t *testing.T) {
 			e := integrationEngine(t)
 			e.Provider.Config.HistorySource = "ogmios"
 			e.Venues = []Venue{{"jpg-v2", cardano.LegacyJPGAddress}}
-			e.Gated = []Venue{{"spacebudz", cardano.SpaceBudzLaunchAddress}, {"spacebudz", cardano.SpaceBudzV1Address}}
+			e.Gated = []GatedVenue{{"spacebudz", cardano.SpaceBudzLaunchAddress, 1}, {"spacebudz", cardano.SpaceBudzV1Address, 1}}
 			ctx := context.Background()
 			bud := cardano.SpaceBudzUnit("1599")
 			buyerKey := strings.Repeat("aa", 28)
@@ -109,11 +109,11 @@ func TestVenueBackfillReReadsResumesAndActivates(t *testing.T) {
 			start := BackfillPoint{Height: 10, Slot: 1000, Hash: sbBlock(10, 1000).Hash}
 			pages := [][]Block{{sbBlock(11, 1100, list, other)}, {sbBlock(12, 1200), sbBlock(13, 1300, buy)}}
 			target := pages[1][1]
-			base := e.historyWatchHashFor(false)
+			base := e.historyWatchHashFor(0)
 			if _, err := e.DB.Pool.Exec(ctx, `INSERT INTO chain_history_cursor(chain,height,slot,block_hash,watch_hash,covered_slot,updated_at) VALUES('cardano',$1,$2,$3,$4,$2,0)`, target.Height, target.Slot, target.Hash, base); err != nil {
 				t.Fatal(err)
 			}
-			bounds := VenueBackfill{Venue: "spacebudz", Resume: start, MinSales: 1, MaxSales: 2, MinLovelace: "4000000000", MaxLovelace: "5000000000"}
+			bounds := VenueBackfill{Venue: "spacebudz", Stage: 1, Resume: start, MinSales: 1, MaxSales: 2, MinLovelace: "4000000000", MaxLovelace: "5000000000"}
 			if scenario == "hold" {
 				bounds.MinSales, bounds.MaxSales = 900, 1100
 			}
@@ -155,7 +155,7 @@ func TestVenueBackfillReReadsResumesAndActivates(t *testing.T) {
 					}
 					plan.transactions = append(plan.transactions, decoded)
 				}
-				return e.reduceVenueBackfillBlock(ctx, tx, plan, e.gatedAddresses("spacebudz"), &s)
+				return e.reduceVenueBackfillBlock(ctx, tx, plan, e.gatedAddresses("spacebudz", 1), &s)
 			}); err != nil {
 				t.Fatal("re-applied page", err)
 			}
@@ -195,12 +195,12 @@ func TestVenueBackfillReReadsResumesAndActivates(t *testing.T) {
 				t.Fatal("finished backfill still live")
 			}
 			if scenario == "hold" {
-				if watch != base || e.gatedActive.Load() {
+				if watch != base || e.activeStage.Load() > 0 {
 					t.Fatal("out-of-bounds counts must not activate")
 				}
 				return
 			}
-			if watch != e.historyWatchHashFor(true) || !e.gatedActive.Load() {
+			if watch != e.historyWatchHashFor(1) || e.activeStage.Load() != 1 {
 				t.Fatal("activation did not move the watch fingerprint")
 			}
 			if scenario == "primary-spent" {
@@ -232,9 +232,9 @@ func TestVenueBackfillNeverConsumesAParkedPrefetch(t *testing.T) {
 	e := integrationEngine(t)
 	e.Provider.Config.HistorySource = "ogmios"
 	e.Venues = []Venue{{"jpg-v2", cardano.LegacyJPGAddress}}
-	e.Gated = []Venue{{"spacebudz", cardano.SpaceBudzV1Address}}
+	e.Gated = []GatedVenue{{"spacebudz", cardano.SpaceBudzV1Address, 1}}
 	ctx := context.Background()
-	base, extended := e.historyWatchHashFor(false), e.historyWatchHashFor(true)
+	base, extended := e.historyWatchHashFor(0), e.historyWatchHashFor(1)
 	if _, err := e.DB.Pool.Exec(ctx, `INSERT INTO chain_history_cursor(chain,height,slot,block_hash,watch_hash,covered_slot,updated_at) VALUES('cardano',13,1300,$1,$2,1300,0)`, strings.Repeat("d", 64), base); err != nil {
 		t.Fatal(err)
 	}
@@ -255,7 +255,7 @@ func TestVenueBackfillNeverConsumesAParkedPrefetch(t *testing.T) {
 		e.prefetch.mu.Unlock()
 		return &canceled
 	}
-	if _, err := e.ArmVenueBackfill(ctx, VenueBackfill{Venue: "spacebudz", Resume: BackfillPoint{Height: 10, Slot: 1000, Hash: strings.Repeat("a", 64)}, MinSales: 1, MaxSales: 2, MinLovelace: "1", MaxLovelace: "2"}); err != nil {
+	if _, err := e.ArmVenueBackfill(ctx, VenueBackfill{Venue: "spacebudz", Stage: 1, Resume: BackfillPoint{Height: 10, Slot: 1000, Hash: strings.Repeat("a", 64)}, MinSales: 1, MaxSales: 2, MinLovelace: "1", MaxLovelace: "2"}); err != nil {
 		t.Fatal(err)
 	}
 	// Discovery yields to the armed backfill and drops the parked successor.
@@ -288,5 +288,82 @@ func TestVenueBackfillNeverConsumesAParkedPrefetch(t *testing.T) {
 	cp.WatchHash = extended
 	if _, s, reason = e.consumeNativePrefetch(leased, pf, cp, nil, nativeDiscoveryUnits, nil, provider.CheckpointProof{Point: start, Height: 13}, true, &historyPullTrace{}); s != nil || reason != "discarded:checkpoint" || !*canceled {
 		t.Fatal("a prefetch survived activation", reason)
+	}
+}
+
+func TestGatedStagesKeepTheStageOneFingerprint(t *testing.T) {
+	e := registryEngine(t, legacyJPGEngine())
+	spacebudz := []Venue{}
+	for _, v := range e.Gated {
+		if v.Stage != 1 {
+			t.Fatal("2021 SpaceBudz addresses must stay stage 1", v)
+		}
+		spacebudz = append(spacebudz, Venue{v.Venue, v.Address})
+	}
+	// #352 activated base + every gated venue: stage 1 must stay that fingerprint.
+	stageOne := legacyWatchHash("mainnet", append(append([]Venue{}, e.Venues...), spacebudz...))
+	// Pinned for the registry without a release; any edit to stage 1 fails here.
+	if stageOne != "1bcd302b4ae58d21f634434678f7d659258623c8e5927c6fe1c894b795202f1d" {
+		t.Fatal("stage-1 registry changed", stageOne)
+	}
+	if e.historyWatchHashFor(1) != stageOne || ValidateGated(e.Gated) != nil || ValidateGated([]GatedVenue{{"spacebudz", cardano.SpaceBudzV1Address, 0}}) == nil {
+		t.Fatal("stage 1 changed the 2021 activation fingerprint")
+	}
+	e.Gated = append(e.Gated, GatedVenue{"spacebudz", "addr1zx4d0x8ssw4f2pkh5mmwg6wq6zdx7zvz8mzy8mhqmm5rp9qpz8gh3k", 2})
+	if e.historyWatchHashFor(0) != legacyWatchHash("mainnet", e.Venues) || e.historyWatchHashFor(1) != stageOne || e.historyWatchHashFor(2) == stageOne {
+		t.Fatal("a later stage must not change earlier fingerprints")
+	}
+	for stage, watched := range []int{len(e.Venues), len(e.Venues) + 2, len(e.Venues) + 3} {
+		if !e.syncWatchActivation(e.historyWatchHashFor(stage)) || int(e.activeStage.Load()) != stage || len(e.Watch()) != watched {
+			t.Fatal("stage sync", stage, len(e.Watch()))
+		}
+	}
+	if e.syncWatchActivation(strings.Repeat("ab", 32)) {
+		t.Fatal("unknown fingerprint must stay fatal")
+	}
+}
+
+func TestGatedStagesActivateInOrderAndAPostCursorStageNeedsNoReRead(t *testing.T) {
+	e := integrationEngine(t)
+	e.Provider.Config.HistorySource = "ogmios"
+	e.Venues = []Venue{{"jpg-v2", cardano.LegacyJPGAddress}}
+	nebula := "addr1wx4d0x8ssw4f2pkh5mmwg6wq6zdx7zvz8mzy8mhqmm5rp9qhmtg0e"
+	e.Gated = []GatedVenue{{"spacebudz", cardano.SpaceBudzV1Address, 1}, {"spacebudz", nebula, 2}}
+	ctx := context.Background()
+	cursor := BackfillPoint{Height: 13, Slot: 1300, Hash: strings.Repeat("d", 64)}
+	if _, err := e.DB.Pool.Exec(ctx, `INSERT INTO chain_history_cursor(chain,height,slot,block_hash,watch_hash,covered_slot,updated_at) VALUES('cardano',$1,$2,$3,$4,$2,0)`, cursor.Height, cursor.Slot, cursor.Hash, e.historyWatchHashFor(0)); err != nil {
+		t.Fatal(err)
+	}
+	empty := VenueBackfill{Venue: "spacebudz", Stage: 2, Resume: cursor, MinSales: 0, MaxSales: 0, MinLovelace: "0", MaxLovelace: "0"}
+	if _, err := e.ArmVenueBackfill(ctx, empty); err == nil {
+		t.Fatal("stage 2 armed before stage 1")
+	}
+	// Stage 1 activated (as the 2021 backfill does in its final commit).
+	if _, err := e.DB.Pool.Exec(ctx, `UPDATE chain_history_cursor SET watch_hash=$1`, e.historyWatchHashFor(1)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.ArmVenueBackfill(ctx, VenueBackfill{Venue: "spacebudz", Stage: 1, Resume: BackfillPoint{Height: 10, Slot: 1000, Hash: strings.Repeat("a", 64)}, MinSales: 1, MaxSales: 2, MinLovelace: "1", MaxLovelace: "2"}); err == nil {
+		t.Fatal("an activated stage was armed again")
+	}
+	// A contract whose first transaction is after the covered slot: the range
+	// to re-read is empty (resume = target), so the first page activates it.
+	armed, err := e.ArmVenueBackfill(ctx, empty)
+	if err != nil || armed.Target != cursor || armed.Watch != e.historyWatchHashFor(1) {
+		t.Fatal("arm stage 2", armed, err)
+	}
+	j, err := e.Queue.Claim(ctx, "chain-indexer-discover")
+	if err != nil || j == nil {
+		t.Fatal("no stage-2 page", err)
+	}
+	var w Work
+	if err = json.Unmarshal(j.Payload, &w); err != nil {
+		t.Fatal(err)
+	}
+	if err = e.venueBackfill(ctx, j, w); err != nil {
+		t.Fatal("empty re-read must activate without a chain read", err)
+	}
+	var watch string
+	if err = e.DB.Pool.QueryRow(ctx, `SELECT watch_hash FROM chain_history_cursor`).Scan(&watch); err != nil || watch != e.historyWatchHashFor(2) || e.activeStage.Load() != 2 || len(e.Watch()) != 3 {
+		t.Fatal("stage 2 activation", watch, e.activeStage.Load(), err)
 	}
 }
