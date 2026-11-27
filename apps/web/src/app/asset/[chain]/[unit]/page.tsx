@@ -92,9 +92,19 @@ export default async function AssetPage({
             <AssetOwner chain={chain} unit={listing.asset.unit} fallback={owner} />
             <div className="badge-row mt-3 gap-1.5" data-testid="asset-identity-badges">
               <ChainBadge chain={listing.chain} />
-              {listing.marketOrder ? <Badge data-testid="raw-source-order-label" size="s">Raw source order</Badge> : rawPeers.length ? <Badge data-testid="raw-peer-offering-label" size="s">Raw bound exchange</Badge> : rawRequests.length ? <Badge data-testid="raw-offer-target-label" size="s">Raw offer target</Badge> : rawHistory.length ? <Badge data-testid="recorded-raw-order-label" size="s">Recorded raw order</Badge> : <AssetKindBadge quantity={listing.asset.quantity} decimals={listing.asset.decimals} />}
+              {!(listing.marketOrder||rawPeers.length||rawRequests.length||rawHistory.length) ? <AssetKindBadge quantity={listing.asset.quantity} decimals={listing.asset.decimals} /> : null}
             </div>
           </div>
+          <AssetTraits
+            description={listing.description}
+            traits={listing.traits}
+            policyId={listing.asset.policyId}
+          />
+        </div>
+      </div>
+
+      <section data-testid="asset-market" aria-label="Asset market" className="space-y-4 border-t border-border pt-4">
+            {(listing.marketOrder||rawPeers.length||rawRequests.length||rawHistory.length) ? <div className="badge-row gap-1.5" data-testid="asset-market-state"><Badge data-testid="raw-source-order-label" size="s">Raw source order</Badge> : rawPeers.length ? <Badge data-testid="raw-peer-offering-label" size="s">Raw bound exchange</Badge> : rawRequests.length ? <Badge data-testid="raw-offer-target-label" size="s">Raw offer target</Badge> : rawHistory.length ? <Badge data-testid="recorded-raw-order-label" size="s">Recorded raw order</Badge></div> : null}
           {rawHistory.length&&!rawPeers.length&&!rawRequests.length?<section className="min-w-0 space-y-2 border-t border-border pt-3" aria-label="Recorded raw order"><p className="text-xs text-muted">{listing.asset.quantity===undefined?"Global supply unavailable.":`Global supply: ${listing.asset.quantity} raw units.`} No current offer is available. The original recorded order is read-only.</p><p className="break-all text-xs text-muted">Unit: {listing.asset.unit}</p></section>:null}
           {rawPeers.length?<section className="min-w-0 space-y-2 border-t border-border pt-3" aria-label="Existing raw bound exchanges"><p className="text-xs text-muted">{listing.asset.quantity===undefined?"Global supply unavailable.":`Global supply: ${listing.asset.quantity} raw units.`} This native unit belongs to an existing complete Offering. Its counterpart is an ADA-only protocol source.</p><p className="break-all text-xs text-muted">Unit: {listing.asset.unit}</p></section>:null}
           {rawRequests.length?<section aria-label="Raw offer target quantities" data-testid="raw-offer-target-details" className="min-w-0 space-y-3 border-t border-border pt-3">
@@ -106,15 +116,6 @@ export default async function AssetPage({
               <p className="break-all text-xs text-muted">Existing order: {request.orderId}</p>
             </li>)}</ul>
           </section>:null}
-          <AssetTraits
-            description={listing.description}
-            traits={listing.traits}
-            policyId={listing.asset.policyId}
-          />
-        </div>
-      </div>
-
-      <section data-testid="asset-market" aria-label="Asset market" className="space-y-4 border-t border-border pt-4">
         {listed ? (
           <div className="flex flex-wrap items-end justify-between gap-3 py-1">
             <div className="min-w-0 space-y-2" data-testid="asset-listing">
