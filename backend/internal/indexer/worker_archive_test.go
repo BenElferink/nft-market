@@ -1,10 +1,13 @@
 package indexer
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -115,5 +118,96 @@ func TestWorkerFatalSQLWalksJoinedErrors(t *testing.T) {
 		if fatalSQL(c.err) != c.want {
 			t.Fatal(name)
 		}
+	}
+}
+
+// failMetricWrites makes every worker_processes write for processID raise the
+// given SQLSTATE, as a database that is slow, down or misconfigured would.
+func failMetricWrites(t *testing.T, e *Engine, processID, sqlstate string) {
+	t.Helper()
+	ctx := context.Background()
+	for _, q := range []string{
+		fmt.Sprintf(`CREATE OR REPLACE FUNCTION fail_metric_write_279() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'fixture' USING ERRCODE='%s'; END $$`, sqlstate),
+		fmt.Sprintf(`CREATE TRIGGER fail_metric_write_279 BEFORE INSERT OR UPDATE ON worker_processes FOR EACH ROW WHEN (NEW.process_id='%s') EXECUTE FUNCTION fail_metric_write_279()`, processID),
+	} {
+		if _, err := e.DB.Pool.Exec(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(func() {
+		_, _ = e.DB.Pool.Exec(context.Background(), `DROP TRIGGER IF EXISTS fail_metric_write_279 ON worker_processes`)
+		_, _ = e.DB.Pool.Exec(context.Background(), `DROP FUNCTION IF EXISTS fail_metric_write_279()`)
+	})
+}
+
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+// A transient error recording the archive failure metric (statement timeout)
+// must log and keep retrying the archive; it must not stop the broker (#279).
+func TestWorkerArchiveTransientMetricWriteFailureKeepsRetrying(t *testing.T) {
+	e := integrationEngine(t)
+	e.ProcessID = "archive-record-transient-fixture"
+	failMetricWrites(t, e, e.ProcessID, "57014")
+	logs := &syncBuffer{}
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(old) })
+	var calls atomic.Int32
+	e.ArchiveMaintenance = func(context.Context) error {
+		if calls.Add(1) <= 2 {
+			return errors.New("object outage")
+		}
+		return nil
+	}
+	state := &WorkerStatus{archiveEnabled: true}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- maintainWorkerArchive(ctx, e, state) }()
+	for !state.archiveHealthy.Load() {
+		select {
+		case err := <-done:
+			t.Fatal("transient metric write failure stopped archive maintenance: ", err)
+		default:
+		}
+		if !pause(ctx, 10*time.Millisecond) {
+			t.Fatal("archive did not keep retrying")
+		}
+	}
+	if calls.Load() != 3 || !strings.Contains(logs.String(), "archive-maintenance-record-failed") {
+		t.Fatalf("calls=%d logs=%s", calls.Load(), logs.String())
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A non-retryable SQL error on the failure metric write is a broken
+// persistence boundary and still stops the worker.
+func TestWorkerArchiveFatalMetricWriteFailureStops(t *testing.T) {
+	e := integrationEngine(t)
+	e.ProcessID = "archive-record-fatal-fixture"
+	failMetricWrites(t, e, e.ProcessID, "42501")
+	e.ArchiveMaintenance = func(context.Context) error { return errors.New("object outage") }
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	err := maintainWorkerArchive(ctx, e, &WorkerStatus{archiveEnabled: true})
+	if err == nil || !strings.Contains(err.Error(), "could not be recorded") {
+		t.Fatal(err)
 	}
 }
