@@ -39,6 +39,7 @@ type BackfillPoint struct {
 
 type VenueBackfill struct {
 	Venue  string        `json:"venue"`
+	Stage  int           `json:"stage"`  // the gated stage this run retains and activates
 	Watch  string        `json:"watch"`  // base fingerprint at arming
 	Target BackfillPoint `json:"target"` // primary cursor at arming; fixed while live
 	Resume BackfillPoint `json:"resume"` // last committed block
@@ -89,16 +90,17 @@ func (b *VenueBackfill) validate() error {
 			return errors.New("invalid venue backfill amount")
 		}
 	}
-	if b.Venue != "spacebudz" || !cardano.Hash.MatchString(b.Watch) || b.Resume.Height > b.Target.Height || b.Resume.Slot > b.Target.Slot || b.MinSales < 0 || b.MaxSales < b.MinSales {
+	if b.Venue != "spacebudz" || b.Stage < 1 || !cardano.Hash.MatchString(b.Watch) || b.Resume.Height > b.Target.Height || b.Resume.Slot > b.Target.Slot || b.MinSales < 0 || b.MaxSales < b.MinSales {
 		return errors.New("invalid venue backfill")
 	}
 	return nil
 }
 
-func (e *Engine) gatedAddresses(venue string) []string {
+// gatedAddresses are the venue's gated addresses in exactly that stage.
+func (e *Engine) gatedAddresses(venue string, stage int) []string {
 	out := []string{}
 	for _, v := range e.Gated {
-		if v.Venue == venue {
+		if v.Venue == venue && v.Stage == stage {
 			out = append(out, v.Address)
 		}
 	}
@@ -109,8 +111,8 @@ func (e *Engine) gatedAddresses(venue string) []string {
 // ArmVenueBackfill validates the installed cursor and enqueues the first page.
 // The target is the current primary cursor; the primary yields from now on.
 func (e *Engine) ArmVenueBackfill(ctx context.Context, b VenueBackfill) (VenueBackfill, error) {
-	if !e.historyEnabled() || len(e.gatedAddresses(b.Venue)) == 0 {
-		return b, errors.New("venue backfill requires retained history and a gated venue")
+	if !e.historyEnabled() || b.Stage < 1 || len(e.gatedAddresses(b.Venue, b.Stage)) == 0 {
+		return b, errors.New("venue backfill requires retained history and a gated venue stage")
 	}
 	err := e.DB.WithTx(ctx, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(714903519)"); err != nil {
@@ -120,8 +122,9 @@ func (e *Engine) ArmVenueBackfill(ctx context.Context, b VenueBackfill) (VenueBa
 		if err := tx.QueryRow(ctx, `SELECT height,slot,block_hash,watch_hash FROM chain_history_cursor WHERE chain='cardano' FOR UPDATE`).Scan(&b.Target.Height, &b.Target.Slot, &b.Target.Hash, &watch); err != nil {
 			return err
 		}
-		if watch != e.historyWatchHashFor(false) {
-			return errors.New("venue backfill requires the base watch set")
+		// Stages activate in order: stage N arms only from stages 1..N-1.
+		if watch != e.historyWatchHashFor(b.Stage-1) {
+			return errors.New("venue backfill requires the watch set of the previous stage")
 		}
 		if pending, err := e.metadataRepairPending(ctx, tx); err != nil || pending {
 			return errors.Join(err, errors.New("finish the metadata repair before a venue backfill"))
@@ -152,7 +155,7 @@ func (e *Engine) validateVenueBackfillCursor(ctx context.Context, q store.Querie
 	if err := q.QueryRow(ctx, `SELECT height,slot,block_hash,watch_hash FROM chain_history_cursor WHERE chain='cardano'`).Scan(&height, &slot, &hash, &watch); err != nil {
 		return err
 	}
-	if height != b.Target.Height || slot != b.Target.Slot || hash != b.Target.Hash || watch != b.Watch || watch != e.historyWatchHashFor(false) {
+	if height != b.Target.Height || slot != b.Target.Slot || hash != b.Target.Hash || watch != b.Watch || watch != e.historyWatchHashFor(b.Stage-1) {
 		return errors.New("history cursor moved during the venue backfill; operator review required")
 	}
 	return nil
@@ -169,7 +172,7 @@ func (e *Engine) venueBackfill(ctx context.Context, j *queue.Job, w Work) error 
 	if err := e.validateVenueBackfillCursor(ctx, e.DB.Pool, &saved); err != nil {
 		return err
 	}
-	addresses := e.gatedAddresses(saved.Venue)
+	addresses := e.gatedAddresses(saved.Venue, saved.Stage)
 	if len(addresses) == 0 {
 		return errors.New("venue backfill has no gated addresses")
 	}
@@ -222,7 +225,7 @@ func (e *Engine) venueBackfill(ctx context.Context, j *queue.Job, w Work) error 
 }
 
 func (e *Engine) commitVenueBackfill(ctx context.Context, j *queue.Job, saved VenueBackfill, blocks []Block, reached bool, native provider.ChainStream, checkpoint provider.Checkpoint) error {
-	addresses := e.gatedAddresses(saved.Venue)
+	addresses := e.gatedAddresses(saved.Venue, saved.Stage)
 	network := e.Provider.Config.Public.Network
 	// Codec work happens before the global discovery fence, as in the primary.
 	plans := make([]decodedHistoryBlock, 0, len(blocks))
@@ -281,7 +284,7 @@ func (e *Engine) commitVenueBackfill(ctx context.Context, j *queue.Job, saved Ve
 		}
 		// A pending repair is bound to the base fingerprint; activating would strand it.
 		if next.withinBounds() && !repair {
-			tag, err := tx.Exec(ctx, `UPDATE chain_history_cursor SET watch_hash=$1 WHERE chain='cardano' AND watch_hash=$2 AND height=$3 AND slot=$4 AND block_hash=$5`, e.historyWatchHashFor(true), next.Watch, next.Target.Height, next.Target.Slot, next.Target.Hash)
+			tag, err := tx.Exec(ctx, `UPDATE chain_history_cursor SET watch_hash=$1 WHERE chain='cardano' AND watch_hash=$2 AND height=$3 AND slot=$4 AND block_hash=$5`, e.historyWatchHashFor(next.Stage), next.Watch, next.Target.Height, next.Target.Slot, next.Target.Hash)
 			if err != nil {
 				return err
 			}
@@ -300,9 +303,9 @@ func (e *Engine) commitVenueBackfill(ctx context.Context, j *queue.Job, saved Ve
 		// Counts outside the armed bounds: the venue stays inactive (#338).
 		level = slog.LevelWarn
 	}
-	slog.Log(ctx, level, "venue backfill", "venue", next.Venue, "state", next.State, "slot", next.Resume.Slot, "height", next.Resume.Height, "target_slot", next.Target.Slot, "outputs", next.Outputs, "spends", next.Spends, "transactions", next.Transactions, "datums", next.Datums, "sales", next.Sales, "sales_lovelace", next.SalesLovelace)
+	slog.Log(ctx, level, "venue backfill", "venue", next.Venue, "stage", next.Stage, "state", next.State, "slot", next.Resume.Slot, "height", next.Resume.Height, "target_slot", next.Target.Slot, "outputs", next.Outputs, "spends", next.Spends, "transactions", next.Transactions, "datums", next.Datums, "sales", next.Sales, "sales_lovelace", next.SalesLovelace)
 	if activated {
-		e.gatedActive.Store(true)
+		e.activeStage.Store(int32(next.Stage))
 	}
 	if native != nil && len(blocks) > 0 {
 		checkpoint.Height, checkpoint.CoveredSlot = next.Resume.Height, next.Resume.Slot

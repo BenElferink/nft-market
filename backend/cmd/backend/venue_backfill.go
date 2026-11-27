@@ -62,9 +62,9 @@ func venueBackfillOperator(ctx context.Context, c config.Config, db *store.DB, a
 	if err := json.Unmarshal(registry.GatedVenues, &e.Gated); err != nil {
 		return nil, err
 	}
-	armed, err := e.ArmVenueBackfill(ctx, indexer.VenueBackfill{Venue: opt.Venue, Resume: indexer.SpaceBudzBackfillStart, MinSales: opt.MinSales, MaxSales: opt.MaxSales, MinLovelace: opt.MinLovelace, MaxLovelace: opt.MaxLovelace})
+	armed, err := e.ArmVenueBackfill(ctx, indexer.VenueBackfill{Venue: opt.Venue, Stage: 1, Resume: indexer.SpaceBudzBackfillStart, MinSales: opt.MinSales, MaxSales: opt.MaxSales, MinLovelace: opt.MinLovelace, MaxLovelace: opt.MaxLovelace})
 	if err != nil {
 		return nil, err
 	}
-	return store.Document{"armed": true, "venue": armed.Venue, "fromSlot": armed.Resume.Slot, "fromHeight": armed.Resume.Height, "toSlot": armed.Target.Slot, "toHeight": armed.Target.Height, "blocks": strconv.FormatInt(armed.Target.Height-armed.Resume.Height, 10), "salesBounds": []int64{armed.MinSales, armed.MaxSales}, "lovelaceBounds": []string{armed.MinLovelace, armed.MaxLovelace}, "tradingEnabled": false}, nil
+	return store.Document{"armed": true, "venue": armed.Venue, "stage": armed.Stage, "fromSlot": armed.Resume.Slot, "fromHeight": armed.Resume.Height, "toSlot": armed.Target.Slot, "toHeight": armed.Target.Height, "blocks": strconv.FormatInt(armed.Target.Height-armed.Resume.Height, 10), "salesBounds": []int64{armed.MinSales, armed.MaxSales}, "lovelaceBounds": []string{armed.MinLovelace, armed.MaxLovelace}, "tradingEnabled": false}, nil
 }
