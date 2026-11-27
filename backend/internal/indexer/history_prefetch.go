@@ -179,6 +179,12 @@ func (e *Engine) startNativePrefetch(ctx context.Context, cp provider.Checkpoint
 	if !poolHasIdleConnection(e.DB) {
 		return "skipped:pool_busy"
 	}
+	// A queue wait no longer than the reconnect grace could never be granted
+	// right after the producing pull's release.
+	sessionWait := e.prefetchSessionWait()
+	if sessionWait <= e.Provider.Config.ProviderAdmission.Defaults().ReconnectGrace {
+		return "skipped:grace"
+	}
 	releaseTurn, ok := e.tryTakeSourceTurn()
 	if !ok {
 		return "skipped:turn_busy"
@@ -186,7 +192,6 @@ func (e *Engine) startNativePrefetch(ctx context.Context, cp provider.Checkpoint
 	succ := provider.Checkpoint{Network: cp.Network, WatchHash: cp.WatchHash, SchemaVersion: cp.SchemaVersion, Height: last.Height,
 		Point: &provider.Point{Slot: last.Slot, Hash: last.Hash}, CoveredSlot: last.Slot, Fence: cp.Fence}
 	pctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
-	sessionWait := e.prefetchSessionWait()
 	// The budget bounds a consumer's wait for an in-flight prefetch: the
 	// session wait, then the child's process budget.
 	budget := sessionWait + prefetchProcessBudget

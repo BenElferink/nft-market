@@ -160,6 +160,9 @@ func TestNativePrefetchFeedsNextDiscoveryPull(t *testing.T) {
 		r.wantOpens("proved", "reused")
 		snapshots["ordinary"] = r.commitSnapshot(second.acks)
 	})
+	if snapshots["prefetch"] == "" && snapshots["ordinary"] == "" {
+		t.Skip("database fixtures skipped")
+	}
 	if snapshots["prefetch"] == "" || snapshots["prefetch"] != snapshots["ordinary"] {
 		t.Fatalf("prefetch changed SQL or ack:\n prefetched: %s\n ordinary:   %s", snapshots["prefetch"], snapshots["ordinary"])
 	}
@@ -300,6 +303,12 @@ func TestNativePrefetchStartSkips(t *testing.T) {
 	near := &Engine{DB: r.e.DB, ChainSource: r.e.ChainSource}
 	near.observeIndependentTip(provider.Point{Slot: r.decoded[0].Slot + provider.ImmutableSlots - 1})
 	if got := near.startNativePrefetch(r.ctx, cp, pull, prev); got != "skipped:not_immutable" {
+		t.Fatal(got)
+	}
+	tight := &Engine{DB: r.e.DB, ChainSource: r.e.ChainSource, Provider: &provider.Client{}}
+	tight.Provider.Config.ProviderAdmission.QueueWait = 2 * time.Second
+	tight.observeIndependentTip(provider.Point{Slot: r.decoded[0].Slot + 4*provider.ImmutableSlots})
+	if got := tight.startNativePrefetch(r.ctx, cp, pull, prev); got != "skipped:grace" {
 		t.Fatal(got)
 	}
 	plain := &Engine{DB: r.e.DB, ChainSource: &proofTrackingSource{}}
