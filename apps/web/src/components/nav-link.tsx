@@ -13,6 +13,13 @@ function NavLinkLabel({ children }: { children: ReactNode }) {
   );
 }
 
+/** One class recipe for every nav item (header tab, drawer row, external drawer row). */
+export function navItemClassName(active: boolean, className = "") {
+  return `nav-link nav-tab inline-flex min-h-11 items-center rounded-[var(--radius-control)] px-3 py-2 ${
+    active ? "text-foreground" : "text-muted hover:text-foreground"
+  } ${className}`;
+}
+
 export function NavLink({
   href,
   active,
@@ -32,11 +39,7 @@ export function NavLink({
       prefetch
       aria-current={active ? "page" : undefined}
       onClick={onClick}
-      className={`nav-link nav-tab inline-flex min-h-11 items-center rounded-[var(--radius-control)] px-3 py-2 ${
-        active
-          ? "text-foreground"
-          : "text-muted hover:text-foreground"
-      } ${className}`}
+      className={navItemClassName(active, className)}
     >
       <NavLinkLabel>{children}</NavLinkLabel>
     </Link>
@@ -57,4 +60,23 @@ export function NavDrawerLink({
   onClick?: () => void;
 }) {
   return <NavLink href={href} active={active} onClick={onClick} className={`text-sm ${className}`}>{children}</NavLink>;
+}
+
+/** External destination in a drawer list: same row as NavDrawerLink, opening a new tab. */
+export function NavDrawerExternalLink({
+  href,
+  label,
+  title,
+  children,
+}: {
+  href: string;
+  label: string;
+  title?: string;
+  children: ReactNode;
+}) {
+  return (
+    <a href={href} aria-label={label} title={title} target="_blank" rel="noopener noreferrer" className={navItemClassName(false, "text-sm")}>
+      <span className="inline-flex items-center gap-2">{children}</span>
+    </a>
+  );
 }

@@ -9,14 +9,14 @@ import {
   Search,
   SlidersHorizontal,
 } from "lucide-react";
-import { NavDrawerLink, NavLink } from "@/components/nav-link";
+import { NavDrawerExternalLink, NavDrawerLink, NavLink } from "@/components/nav-link";
 import { Drawer } from "@/components/drawer";
 import { Wordmark } from "@/components/wordmark";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { WalletButton } from "@/components/wallet-button";
 import { CartLink } from "@/lib/cart";
-import { ABOUT_LINKS, HEADER_NAV, MENU_NAV_AFTER_ACTIVITY, MENU_NAV_BEFORE_ACTIVITY } from "@/lib/nav";
-import { ChainCoverage, XLink } from "@/components/site-about";
+import { ABOUT_LINKS, HEADER_NAV, SOCIAL_X, MENU_NAV_AFTER_ACTIVITY, MENU_NAV_BEFORE_ACTIVITY } from "@/lib/nav";
+import { ChainCoverage } from "@/components/site-about";
 import { GlobalSearch } from "@/components/global-search";
 import { ActivityToggle } from "@/components/activity-drawer";
 import { useClientReady } from "@/lib/use-client-ready";
@@ -148,17 +148,17 @@ export function SiteHeader() {
               <Info className="size-3.5" aria-hidden="true" />
               About
             </h2>
-            <nav aria-label="Social links" className="flex flex-col gap-1"><XLink variant="menu" /></nav>
-            {ABOUT_LINKS.length > 0 ? (
-              <nav aria-label="About links" className="flex flex-col gap-1">
-                {ABOUT_LINKS.map((item) => (
-                  <NavDrawerLink key={item.href} href={item.href} active={navActive(pathname, item.href)} onClick={() => setOpen(false)}>
-                    {item.label}
-                  </NavDrawerLink>
-                ))}
-              </nav>
-            ) : null}
-            <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-xs text-muted">
+            <nav aria-label="About links" className="flex flex-col gap-1">
+              <NavDrawerExternalLink href={SOCIAL_X.href} label={SOCIAL_X.label} title={SOCIAL_X.title}>
+                Aggro on X
+              </NavDrawerExternalLink>
+              {ABOUT_LINKS.map((item) => (
+                <NavDrawerLink key={item.href} href={item.href} active={navActive(pathname, item.href)} onClick={() => setOpen(false)}>
+                  {item.label}
+                </NavDrawerLink>
+              ))}
+            </nav>
+            <div className="flex flex-wrap items-center gap-x-6 gap-y-2 px-3 text-xs text-muted">
               <ChainCoverage />
             </div>
           </section>

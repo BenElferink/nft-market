@@ -108,6 +108,23 @@ describe("SiteHeader", () => {
     expect(within(screen.getByTestId("site-menu")).getByRole("radiogroup", { name: "Color mode" })).toBeInTheDocument();
   });
 
+  it("renders every drawer link row with the same component classes", () => {
+    renderHeader();
+    fireEvent.click(screen.getByRole("button", { name: "Menu" }));
+    const drawer = within(screen.getByTestId("site-menu"));
+    const about = within(drawer.getByRole("navigation", { name: "About links" })).getAllByRole("link");
+    // Aggro on X is listed with the legal links in one list, not in a separate group.
+    expect(about.map((link) => link.textContent)).toEqual(["Aggro on X", "Privacy policy", "Terms of service"]);
+    const classes = (link: HTMLElement) => [...link.classList].sort().join(" ");
+    for (const link of about) expect(classes(link)).toBe(classes(about[0]!));
+    // Rows of the main menu list share that recipe apart from the active-state colour.
+    const strip = (value: string) => value.split(" ").filter((name) => name !== "text-foreground" && name !== "text-muted" && !name.startsWith("hover:text")).join(" ");
+    const main = within(drawer.getByRole("navigation", { name: "Menu navigation" })).getAllByRole("link");
+    for (const link of main) expect(strip(classes(link))).toBe(strip(classes(about[0]!)));
+    // Text rows carry no glyph that would shift the text column.
+    for (const link of about) expect(link.querySelector("svg")).toBeNull();
+  });
+
   it("marks the active Market destination", () => {
     renderHeader();
     expect(screen.getByRole("link", { name: "Market" })).toHaveAttribute("aria-current", "page");
