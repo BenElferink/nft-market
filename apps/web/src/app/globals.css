@@ -225,6 +225,14 @@ body {
   mask-size: contain;
 }
 
+/* One-colour venue marks: the mask takes the theme's foreground, the gaps show the tile. */
+.venue-mark {
+  display: block;
+  background-color: var(--foreground);
+  -webkit-mask: var(--venue-mark-src) center / contain no-repeat content-box;
+  mask: var(--venue-mark-src) center / contain no-repeat content-box;
+}
+
 .chain-mark[data-chain="cardano"] {
   --chain-mark-src: url("/brands/chains/cardano.svg");
 }

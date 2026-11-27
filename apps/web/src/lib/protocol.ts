@@ -100,6 +100,8 @@ export interface VenueLogo {
   src: string;
   /** Logos drawn for light backgrounds need a light tile in dark mode too. */
   tile: "any" | "light";
+  /** One-colour marks render as a mask in the foreground colour, so they follow the light and dark theme. */
+  mono?: boolean;
 }
 /** Venue row key (JPG v2/v3 merge under "jpg") to its logo. Venues without an entry keep the initials tile. */
 export const VENUE_LOGO: Record<string, VenueLogo> = {
@@ -115,6 +117,7 @@ export const VENUE_LOGO: Record<string, VenueLogo> = {
   jamonbread: { src: "/brands/venues/jamonbread.png", tile: "any" },
   crashr: { src: "/brands/venues/crashr.png", tile: "light" },
   cnftio: { src: "/brands/venues/cnftio.png", tile: "any" },
+  spacebudz: { src: "/brands/venues/spacebudz.svg", tile: "any", mono: true },
 };
 
 /** Why a venue is disabled; mirrors docs/third-party-venues.md. */

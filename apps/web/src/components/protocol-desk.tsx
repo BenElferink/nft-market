@@ -1,3 +1,4 @@
+import type { CSSProperties } from "react";
 import Link from "next/link";
 import { Check, ExternalLink, X } from "lucide-react";
 import type { ContractRelease } from "@aggro/api";
@@ -96,7 +97,13 @@ function VenueLogoTile({ row }: { row: VenueRow }) {
       data-testid="venue-logo"
       data-tile={light ? "light" : "default"}
     >
-      {row.logo ? (
+      {row.logo?.mono ? (
+        <span
+          className="venue-mark size-full p-1"
+          data-mono="true"
+          style={{ "--venue-mark-src": `url("${row.logo.src}")` } as CSSProperties}
+        />
+      ) : row.logo ? (
         // eslint-disable-next-line @next/next/no-img-element -- small static brand marks; decorative, the name sits beside them
         <img src={row.logo.src} alt="" className="size-full object-contain p-1" />
       ) : (
