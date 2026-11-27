@@ -217,7 +217,7 @@ describe("cart breakdown", () => {
     fireEvent.click(screen.getByRole("button", { name: /^cart/i }));
     await waitFor(() => expect(screen.getByTestId("cart-drawer")).toBeInTheDocument());
     expect(screen.getAllByTestId("tx-breakdown-total")[0]).toHaveTextContent("₳95");
-    expect(screen.getAllByTestId("add-to-cart").every((button) => button.textContent?.includes("Remove from cart"))).toBe(
+    expect(screen.getAllByTestId("add-to-cart").every((button) => `${button.textContent}${button.getAttribute("aria-label")}`.includes("Remove from cart"))).toBe(
       true,
     );
   });

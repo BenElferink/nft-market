@@ -121,6 +121,20 @@ export function ToolSelect({
     if (typeof target?.scrollIntoView === "function") target.scrollIntoView({ block: "nearest" });
   }, [open]);
 
+  // The menu is portalled to <body>, outside any open Radix dialog, whose scroll lock cancels wheel and touch
+  // scrolling that starts outside the dialog. Keep those events from reaching its document listener.
+  useEffect(() => {
+    const menu = menuRef.current;
+    if (!open || !place || !menu) return;
+    const keep = (event: Event) => event.stopPropagation();
+    menu.addEventListener("wheel", keep, { passive: true });
+    menu.addEventListener("touchmove", keep, { passive: true });
+    return () => {
+      menu.removeEventListener("wheel", keep);
+      menu.removeEventListener("touchmove", keep);
+    };
+  }, [open, place]);
+
   function onMenuKeyDown(event: ReactKeyboardEvent<HTMLUListElement>) {
     const items = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="option"]')];
     const index = items.indexOf(document.activeElement as HTMLButtonElement);

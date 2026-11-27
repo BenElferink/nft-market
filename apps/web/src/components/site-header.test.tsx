@@ -10,6 +10,7 @@ import { THEME_STORAGE_KEY } from "@aggro/types";
 
 vi.mock("next/navigation", () => ({
   usePathname: () => "/",
+  useRouter: () => ({ push: vi.fn() }),
 }));
 
 afterEach(() => {
@@ -98,6 +99,13 @@ describe("SiteHeader", () => {
     const nav = drawer.getByRole("navigation", { name: "Menu navigation" });
     expect(nav.compareDocumentPosition(about) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(within(nav).queryByRole("link", { name: /Aggro on X/ })).not.toBeInTheDocument();
+  });
+
+  it("keeps the theme toggle in the menu drawer only", () => {
+    renderHeader();
+    expect(screen.queryByRole("radiogroup", { name: "Color mode" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Menu" }));
+    expect(within(screen.getByTestId("site-menu")).getByRole("radiogroup", { name: "Color mode" })).toBeInTheDocument();
   });
 
   it("marks the active Market destination", () => {

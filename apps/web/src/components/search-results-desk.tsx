@@ -85,7 +85,7 @@ function Section({ title, kind, query }: { title: string; kind: Kind; query: str
       ) : null}
       {state === "loading" ? <p role="status" className="text-sm text-muted">Searching…</p> : null}
       {state === "failed" ? (
-        <div className="flex items-center gap-3 text-sm"><p className="text-danger">Search failed.</p><Button className="inline-flex items-center gap-1.5 px-3 py-2" onClick={more}><RotateCw className="h-4 w-4" aria-hidden="true" />Retry</Button></div>
+        <div className="flex items-center gap-3 text-sm"><p className="text-danger">Search failed.</p><Button size="small" className="inline-flex items-center gap-1.5" onClick={more}><RotateCw className="h-4 w-4" aria-hidden="true" />Retry</Button></div>
       ) : null}
       {state === "idle" && slow ? <p role="status" data-testid="search-slow" className="text-sm text-muted">Asset search took too long; try a more specific name.</p> : null}
       {state === "idle" && !hits.length && !slow ? <p className="text-sm text-muted">No {kind === "collection" ? "collections" : "assets"} match.</p> : null}

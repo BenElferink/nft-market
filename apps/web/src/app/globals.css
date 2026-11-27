@@ -541,7 +541,7 @@ body {
     justify-content: center;
     gap: 0.35rem;
     border-radius: var(--radius-control);
-    border: 1px solid var(--border);
+    border: 1px solid color-mix(in srgb, var(--foreground) 22%, var(--border));
     background: var(--glass);
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
@@ -556,6 +556,10 @@ body {
   .btn-ghost:hover {
     background: var(--glass-strong);
   }
+
+  /* Default padding for Button; utilities (and .btn-card / .btn-sm) override it. */
+  .btn-md { padding: 0.55rem 1.1rem; font-size: 0.875rem; font-weight: 500; }
+  .btn-sm { font-weight: 500; }
 
   .btn-ghost:active {
     transform: scale(0.97);
@@ -1567,6 +1571,20 @@ body:has(.nav-progress) #main-content {
 }
 .btn-primary, .btn-ghost, .btn-up, .btn-down, .tool-select { min-height: 2.75rem; }
 .btn-ghost.btn-inline { min-height: 2rem; min-width: 2rem; padding-block: .25rem; }
+/* Sized variants (unlayered so they beat the 44px floor above). Card actions stay compact; the touch target
+   below is restored by the pointer query, so dense cards do not carry oversized padding on desktop. */
+:is(.btn-primary, .btn-ghost, .btn-up, .btn-down).btn-card { min-height: 2.25rem; padding: .3rem .75rem; font-size: .75rem; }
+:is(.btn-primary, .btn-ghost, .btn-up, .btn-down).btn-sm { min-height: 2.25rem; padding: .4rem .9rem; font-size: .8125rem; }
+@media (pointer: coarse) {
+  :is(.btn-primary, .btn-ghost, .btn-up, .btn-down).btn-card, :is(.btn-primary, .btn-ghost, .btn-up, .btn-down).btn-sm { min-height: 2.75rem; }
+}
+/* Cart icon on cards: exactly the action row's height, so listed and unlisted cards match. */
+.btn-ghost.btn-card-icon, .btn-ghost-invert.btn-card-icon { box-sizing: border-box; flex-shrink: 0; padding: 0; width: var(--card-actions-height); height: var(--card-actions-height); min-width: var(--card-actions-height); min-height: var(--card-actions-height); }
+/* Small round icon button; the hit area extends past the visible circle. */
+.btn-ghost.btn-icon-sm { position: absolute; min-height: 2rem; min-width: 2rem; border-color: transparent; background: transparent; }
+.btn-ghost.btn-icon-sm::after { content: ""; position: absolute; inset: -6px; }
+:root { --card-actions-height: 2.25rem; }
+@media (pointer: coarse) { :root { --card-actions-height: 2.75rem; } }
 @media (pointer: coarse) {
   .btn-ghost.btn-inline { min-height: 2.75rem; min-width: 2.75rem; }
 }

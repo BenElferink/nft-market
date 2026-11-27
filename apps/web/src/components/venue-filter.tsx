@@ -31,7 +31,9 @@ export function VenueFilter({
   const options = useMemo(
     () => [
       { value: ALL_VENUES, label: "All" },
-      ...venues.map((venue) => ({ value: venue, label: VENUE_LABEL[venue] })),
+      ...venues
+        .map((venue) => ({ value: venue, label: VENUE_LABEL[venue] }))
+        .sort((a, b) => a.label.localeCompare(b.label, "en", { sensitivity: "base" })),
     ],
     [venues],
   );
