@@ -263,7 +263,7 @@ export function AddToCart({
       type="button"
       data-testid="add-to-cart"
       data-ready={ready ? "true" : "false"}
-      className={`${inCart ? "btn-ghost-invert" : ""} ${iconOnly ? "size-11 shrink-0 p-0" : desk ? "px-4 py-2.5 text-sm" : "px-2.5 py-1 text-xs"}`}
+      className={`${inCart ? "btn-ghost-invert" : ""} ${iconOnly ? "size-11 shrink-0 p-0" : desk ? "px-4 py-2.5 text-sm" : "btn-card"}`}
       aria-label={iconOnly ? label : undefined}
       aria-pressed={inCart}
       title={iconOnly ? label : undefined}

@@ -117,7 +117,7 @@ export function GlobalSearch({
           aria-controls={show ? listId : undefined}
           aria-activedescendant={show && active >= 0 && active < optionCount ? `${listId}-${active}` : undefined}
           data-testid="global-search"
-          className="search-field pl-10 pr-12"
+          className="search-field pl-10 pr-11"
           placeholder="Search collections and assets"
           value={query}
           onChange={(event) => {
@@ -146,21 +146,21 @@ export function GlobalSearch({
           aria-label="Search collections and assets"
           autoComplete="off"
         />
-        {query ? <IconButton label="Clear search" className="absolute right-0 top-1/2 z-10 -translate-y-1/2 text-muted hover:text-foreground" onClick={() => {
+        {query ? <IconButton label="Clear search" size="small" className="absolute right-2 top-1/2 z-10 -translate-y-1/2 text-muted hover:text-foreground" onClick={() => {
           setQuery(""); setOpen(false); setActive(-1); inputRef.current?.focus();
-        }}><X className="h-4 w-4" aria-hidden="true" /></IconButton> : null}
+        }}><X className="h-3.5 w-3.5" aria-hidden="true" /></IconButton> : null}
       </div>
       <span role="status" aria-live="polite" className="sr-only">{show ? waiting ? "Searching…" : failed ? "Search failed. Retry available." : `${hits.length} search results available. Use up and down arrows to explore, or press Enter to see all results.` : ""}</span>
       {show ? (
         <div
           data-testid="global-search-results"
-          className="animate-pop absolute z-[70] mt-2 max-h-[min(28rem,60dvh)] w-full overflow-y-auto glass-strong rounded-[20px] border border-border py-1 shadow-lg"
+          className="animate-pop absolute z-[70] mt-2 max-h-[min(28rem,60dvh)] w-full overflow-y-auto glass-popover rounded-[20px] py-1 shadow-lg"
         >
           {waiting ? (
             <p className="px-4 py-3 text-sm text-muted">Searching…</p>
           ) : null}
           {failed && !waiting ? (
-            <div className="flex items-center justify-between gap-3 px-4 py-3 text-sm"><p className="text-danger">Search failed.</p><Button className="inline-flex items-center gap-1.5 px-3 py-2" onClick={() => { setPending(true); setRetry((value) => value + 1); }}><RotateCw className="h-4 w-4" aria-hidden="true" />Retry</Button></div>
+            <div className="flex items-center justify-between gap-3 px-4 py-3 text-sm"><p className="text-danger">Search failed.</p><Button size="small" className="inline-flex items-center gap-1.5" onClick={() => { setPending(true); setRetry((value) => value + 1); }}><RotateCw className="h-4 w-4" aria-hidden="true" />Retry</Button></div>
           ) : null}
           {!waiting && !failed && hits.length === 0 ? <p className="px-4 py-3 text-sm text-muted">No matches. Try a collection name or asset ID.</p> : null}
           <ul id={listId} role="listbox" aria-label="Search results">

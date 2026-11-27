@@ -53,8 +53,10 @@ export function ListingCard({
 }
 
 /** The same eligibility and navigation actions serve cards and compact feeds. */
-export function ListingCardActions({ listing, showMigrate = false, onBuy, compact = false }: {
-  listing: Listing; showMigrate?: boolean; onBuy?: (listing: Listing) => void; compact?: boolean;
+export function ListingCardActions({ listing, showMigrate = false, onBuy }: {
+  listing: Listing; showMigrate?: boolean; onBuy?: (listing: Listing) => void;
+  /** Accepted for existing callers; cards always use the single compact row. */
+  compact?: boolean;
 }) {
   const session = useWalletSession();
   const access = listingAccessForSession(listing, session);
@@ -63,13 +65,13 @@ export function ListingCardActions({ listing, showMigrate = false, onBuy, compac
   const migrateHref = assetPath(listing.asset.unit, listing.chain, { migrate: true });
   const showBuy = listed && access.reason !== "seller" && access.reason !== "soon" && access.reason !== "wrong-chain";
   return (
-        <div className={`relative z-[1] mt-auto flex ${compact ? "flex-nowrap" : "flex-wrap"} gap-1.5 text-sm`}>
+        <div data-testid="listing-card-actions" className="relative z-[1] mt-auto flex min-h-[var(--card-actions-height)] flex-nowrap items-center gap-1.5 text-sm">
           {showBuy ? (
             <>
               {onBuy ? (
                 <button
                   type="button"
-                  className="btn-primary px-2.5 py-1 text-xs"
+                  className="btn-primary btn-card"
                   onClick={() => onBuy(listing)}
                   disabled={!access.canBuy}
                   title={access.buyDisabledReason}
@@ -77,44 +79,44 @@ export function ListingCardActions({ listing, showMigrate = false, onBuy, compac
                   Buy
                 </button>
               ) : access.canBuy ? (
-                <Link href={href} className="btn-primary px-2.5 py-1 text-xs">
+                <Link href={href} className="btn-primary btn-card">
                   Buy
                 </Link>
               ) : (
                 <button
                   type="button"
-                  className="btn-primary px-2.5 py-1 text-xs"
+                  className="btn-primary btn-card"
                   disabled
                   title={access.buyDisabledReason}
                 >
                   Buy
                 </button>
               )}
-              <AddToCart listing={listing} disabled={!access.canCart} iconOnly={compact} />
+              <AddToCart listing={listing} disabled={!access.canCart} iconOnly />
             </>
           ) : null}
           {access.reason === "soon" ? (
-            <button type="button" className="btn-ghost px-2.5 py-1 text-xs" disabled>
+            <button type="button" className="btn-ghost btn-card" disabled>
               Soon
             </button>
           ) : null}
           {access.canList ? (
-            <Link href={href} className="btn-primary px-2.5 py-1 text-xs" title="This wallet holds this asset">
+            <Link href={href} className="btn-primary btn-card" title="This wallet holds this asset">
               List
             </Link>
           ) : null}
           {listed && access.canUnlist ? (
-            <Link href={href} className="btn-primary px-2.5 py-1 text-xs">
+            <Link href={href} className="btn-primary btn-card">
               {listing.recoveryOnly ? "Recover assets" : "Unlist"}
             </Link>
           ) : null}
           {access.reason === "wrong-chain" ? (
-            <Link href={href} className="btn-ghost px-2.5 py-1 text-xs">
+            <Link href={href} className="btn-ghost btn-card">
               View
             </Link>
           ) : null}
           {listed && showMigrate && (access.canMigrate || access.canStagedMigrate) ? (
-            <Link href={migrateHref} className="btn-ghost px-2.5 py-1 text-xs" title={migrateHint(listing.venue, access.canStagedMigrate)}>
+            <Link href={migrateHref} className="btn-ghost btn-card" title={migrateHint(listing.venue, access.canStagedMigrate)}>
               Migrate
             </Link>
           ) : null}

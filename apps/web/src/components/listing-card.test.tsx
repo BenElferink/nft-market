@@ -27,6 +27,26 @@ const listing: Listing = {
   listedAt: new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString(),
 };
 
+describe("ListingCard action row height", () => {
+  // jsdom has no layout, so the guarantee is asserted on the classes that fix the row's height: one
+  // non-wrapping row with a reserved minimum, whatever the wallet session or listing state renders in it.
+  const states: [string, Listing, string | null][] = [
+    ["listed, no wallet", listing, null],
+    ["unlisted, no wallet", { ...listing, priceLovelace: undefined } as Listing, null],
+    ["listed, other wallet", listing, "addr_test_other"],
+  ];
+  it.each(states)("reserves one fixed row (%s)", (_name, item, address) => {
+    const actions = <ListingCardActions listing={item} />;
+    render(<ToastProvider><CartProvider>{address
+      ? <MockWalletSession address={address} chain="cardano" networkId={1}>{actions}</MockWalletSession>
+      : actions}</CartProvider></ToastProvider>);
+    const row = screen.getByTestId("listing-card-actions");
+    expect(row).toHaveClass("min-h-[var(--card-actions-height)]", "flex-nowrap");
+    expect(row).not.toHaveClass("flex-wrap");
+    for (const control of within(row).queryAllByRole("button")) expect(control).not.toHaveClass("py-2", "py-2.5");
+  });
+});
+
 describe("ListingCard", () => {
   it.each([false, true])("links owned staged recovery to the asset flow with truthful terms (compact=%s)", (compact) => {
     const owner = addressFromPaymentStake("33".repeat(28), null, "mainnet");

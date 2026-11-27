@@ -82,9 +82,6 @@ export function SiteHeader() {
             <Search className="size-[18px]" aria-hidden="true" />
           </IconButton>
           <CartLink />
-          <div className="hidden xl:block">
-            <ThemeToggle />
-          </div>
           <WalletButton compact />
           <IconButton
             ref={menuRef}
@@ -160,8 +157,8 @@ export function SiteHeader() {
                 ))}
               </nav>
             ) : null}
+            <nav aria-label="Social links" className="flex flex-col gap-1"><XLink variant="menu" /></nav>
             <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-xs text-muted">
-              <XLink />
               <ChainCoverage />
             </div>
           </section>

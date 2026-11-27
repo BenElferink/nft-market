@@ -63,7 +63,7 @@ export function AssetOwner({
       )}
       {status && <p role={current?.failed ? "alert" : "status"} className="text-xs text-muted">{status}</p>}
       {current?.failed && (
-        <Button className="min-h-11 text-xs" onClick={() => setAttempt((value) => value + 1)}>
+        <Button size="small" onClick={() => setAttempt((value) => value + 1)}>
           Retry owner lookup
         </Button>
       )}
