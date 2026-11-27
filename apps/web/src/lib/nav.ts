@@ -1,5 +1,5 @@
 import { LEGAL_LINKS } from "@/lib/legal";
-import { Compass, Grid2X2, Heart, BadgePercent, Blocks } from "lucide-react";
+import { Compass, Grid2X2, Heart, BadgePercent, Blocks, FileText, ShieldCheck } from "lucide-react";
 
 /** Canonical destinations and glyphs shared by every navigation surface. */
 export const NAV = [
@@ -38,4 +38,4 @@ export const CHAIN_COVERAGE = [
 ] as const;
 
 /** The menu's About block renders this list; the footer shows the same legal links beside the chain coverage. */
-export const ABOUT_LINKS: readonly { href: string; label: string }[] = LEGAL_LINKS;
+export const ABOUT_LINKS = LEGAL_LINKS.map((link) => ({ ...link, icon: link.href === "/privacy" ? ShieldCheck : FileText }));

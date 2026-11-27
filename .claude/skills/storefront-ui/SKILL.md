@@ -8,7 +8,7 @@ description: Use for any change to apps/web UI (components, pages, globals.css, 
 Read the "Consistency rules" section of `docs/storefront-design.md` first; it is the source of truth. In short:
 
 - Use shared primitives only: `ui/button.tsx` (`Button` default/`small`, `IconButton`, `IconLink`, card `btn-card` / `btn-card-icon`), `nav-link.tsx` rows (`NavLink`, `NavDrawerLink`, `NavDrawerExternalLink`), `glass-*` surfaces, `Badge`. No one-off padding, height or colour classes on interactive elements; add the missing variant to the primitive.
-- A new element in a group matches its siblings: same component, list, gap, height, alignment, icon treatment. Never add a separate container with its own spacing for one more item.
+- A new element in a group matches its siblings: same component, list, gap, height, alignment, icon treatment. A row group either has icons on every row (shared `icon` slot) or on none; never drop an icon to make a row fit; give the row one. Never add a separate container with its own spacing for one more item.
 - Reuse the shared glass recipe; do not invent a new fill or blur. Move the element out of a backdrop-filter ancestor if the blur is not visible.
 - Reserve the height of anything that appears after first paint.
 
