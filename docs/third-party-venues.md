@@ -647,7 +647,9 @@ idempotency. Deployment, replay/cutover and operator activation are separate gat
 
 The SpaceBudz.io V1 market trades only SpaceBudz (policy `d5e6bf05…13d4cc`).
 Aggro records its listings, bids and sales but exposes no trading action: both
-profiles keep every action gate closed. Two instances share one validator source
+profiles keep every action gate closed. The protocol overview API therefore
+reports the venue `disabled`; the storefront's protocol page shows it as
+"Coming soon", with its listings and sales, because trading is planned (#344). Two instances share one validator source
 and differ only in compiled parameters. `spacebudz-v1-launch` (10–18 Oct 2021)
 uses bid-token policy `6bec713b…` and `spacebudz-v1` (from 18 Oct 2021) uses
 `800df05a…`.

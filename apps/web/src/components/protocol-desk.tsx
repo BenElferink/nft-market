@@ -27,10 +27,10 @@ import {
   type ProtocolChain,
   type ProtocolOverview,
   type VenueRow,
-  type VenueStatus,
+  type VenueDisplayStatus,
 } from "@/lib/protocol";
 
-const VENUE_VARIANT: Record<VenueStatus, BadgeVariant> = { active: "up", pending: "accent", disabled: "default" };
+const VENUE_VARIANT: Record<VenueDisplayStatus, BadgeVariant> = { active: "up", pending: "accent", comingSoon: "accent", disabled: "default" };
 const FEE_BENEFITS = PERSONAL_NAV.find(item => item.href === "/discounts")!;
 
 function chainName(chain: string): string {
@@ -113,7 +113,7 @@ function VenueLogoTile({ row }: { row: VenueRow }) {
   );
 }
 
-function ActionMatrix({ actions, status }: { actions: string[]; status: VenueStatus }) {
+function ActionMatrix({ actions, status }: { actions: string[]; status: VenueDisplayStatus }) {
   // Success green means usable now; pending venues show the same marks in neutral foreground.
   const live = status === "active";
   const supported = new Set(actions);
