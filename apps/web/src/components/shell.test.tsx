@@ -47,4 +47,5 @@ it("links the privacy policy and terms from the footer", () => {
   const legal = within(within(screen.getByRole("contentinfo")).getByRole("navigation", { name: "Legal" }));
   expect(legal.getByRole("link", { name: "Privacy policy" })).toHaveAttribute("href", "/privacy");
   expect(legal.getByRole("link", { name: "Terms of service" })).toHaveAttribute("href", "/terms");
+  for (const link of legal.getAllByRole("link")) expect(link.querySelectorAll("svg")).toHaveLength(1);
 });

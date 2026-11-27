@@ -44,7 +44,8 @@ export function Shell({ children }: { children: React.ReactNode }) {
             <ChainCoverage />
             <nav aria-label="Legal" className="flex flex-wrap items-center gap-x-4 sm:ml-auto">
               {ABOUT_LINKS.map((item) => (
-                <Link key={item.href} href={item.href} className="nav-link inline-flex min-h-11 items-center hover:text-foreground">
+                <Link key={item.href} href={item.href} className="nav-link inline-flex min-h-11 items-center gap-2 hover:text-foreground">
+                  <item.icon className="size-4 shrink-0" aria-hidden="true" />
                   {item.label}
                 </Link>
               ))}
