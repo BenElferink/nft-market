@@ -17,6 +17,7 @@ type cnftValueHistoryOptions struct {
 	Payouts     []any
 	CloseAction string
 	CloseInfo   any
+	Single      bool // one NFT in the source, as on mainnet
 }
 
 func TestCNFTValueHistoricalSelectiveBasketAndMultiTargetTotal(t *testing.T) {

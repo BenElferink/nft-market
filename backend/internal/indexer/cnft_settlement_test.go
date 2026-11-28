@@ -5,9 +5,11 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"github.com/blinklabs-io/gouroboros/ledger/common"
 	"math/big"
 	"net/url"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -93,6 +95,9 @@ func cnftHistoryFixture(t *testing.T, e *Engine, scenario string, alter func(sto
 		profile = "cnft-v2"
 	}
 	sourceValue := cnftHistoryValue(2_000_000, cardano.Asset{Unit: cnftHistoryNFT, Quantity: "1"}, cardano.Asset{Unit: cnftHistoryOther, Quantity: "3"})
+	if len(options) > 0 && options[0].Single {
+		sourceValue = cnftHistoryValue(2_000_000, cardano.Asset{Unit: cnftHistoryNFT, Quantity: "1"})
+	}
 	action := "buy"
 	if scenario == "recovery" {
 		action = "cancel"
@@ -540,5 +545,48 @@ func TestCNFTHistoricalRecoveryNeverCountsAsSale(t *testing.T) {
 	var count int
 	if err = e.DB.Pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM sales)+(SELECT count(*) FROM activity WHERE kind IN ('sale','accept'))+(SELECT count(*) FROM market_volume_totals WHERE volume_lovelace>0)`).Scan(&count); err != nil || count != 0 {
 		t.Fatal("CNFT owner recovery polluted sales/volume", count, err)
+	}
+}
+
+// Mainnet legacy buys carry no required signer, pay base addresses in their own
+// order and spend buyer outputs that history never retained.
+func TestCNFTLegacyBuyAsSubmittedOnMainnet(t *testing.T) {
+	for _, scenario := range []string{"v1-false", "v1-true", "v2-false", "v2-true"} {
+		for _, short := range []bool{false, true} {
+			t.Run(scenario+map[bool]string{true: "-unpaid"}[short], func(t *testing.T) {
+				e := integrationEngine(t)
+				source, outputs, order, _ := cnftHistoryFixture(t, e, scenario, func(consumed store.Document) {
+					consumed["requiredExtraSignatories"] = []any{}
+					consumed["inputs"] = append(consumed["inputs"].([]any), trHistoryRef(cardano.Ref{TxHash: strings.Repeat("f", 64), Index: 0}))
+					produced := consumed["outputs"].([]any)
+					slices.Reverse(produced)
+					for _, row := range produced {
+						out := row.(store.Document)
+						key, err := hex.DecodeString(cnftKey(out["address"].(string)))
+						if err != nil || len(key) != 28 {
+							continue
+						}
+						address, err := common.NewAddressFromParts(common.AddressTypeKeyKey, common.AddressNetworkMainnet, key, key)
+						if err != nil {
+							t.Fatal(err)
+						}
+						out["address"] = address.String()
+					}
+					if short { // the seller payout is first in the plan, so last once reversed among payouts
+						for _, row := range produced {
+							value := mapOf(mapOf(row.(store.Document)["value"])["ada"])
+							value["lovelace"] = json.Number("1000000")
+						}
+					}
+				}, cnftValueHistoryOptions{Single: true})
+				proof, err := e.spendEvidence(context.Background(), source, "cnftio", outputs)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if short && proof.Action != "" || !short && (proof.Action != "buy" || proof.Unit != cnftHistoryNFT || proof.PriceLovelace != order.Price.String()) {
+					t.Fatal("legacy buy recognition", proof)
+				}
+			})
+		}
 	}
 }
