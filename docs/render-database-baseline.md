@@ -433,6 +433,13 @@ already written stay in `operations.provider_session_recoveries` as history.
 
 Login caps are API 4, broker 10, authorizer 4 and backup 2. These
 include two deployment revisions (broker main pool 4 plus 1 reserved source-lease connection per revision, so 10 with no headroom).
+The API login may instead carry 32 (#373): eight pool connections per instance
+for two instances and two overlapping revisions. Provisioning still creates it
+with 4; `backend operator raise-api-login-capacity-v1` raises it and runtime
+verification accepts either. An API pool above two (`DATABASE_MAX_CONNECTIONS`,
+at most 8) refuses to start unless the login cap is at least four times the
+pool. While the cap is 32, re-provisioning the API login refuses (the
+provisioning routine expects 4); lower the cap to 4 first.
 The backup runs one snapshot SQL session plus one pg_dump connection. Provisioning
 requires at least 26 usable server connections: 20 runtime slots plus 6 operator
 slots, after PostgreSQL's reserved slots.

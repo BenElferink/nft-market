@@ -413,6 +413,30 @@ broker moves forward again, repeat step 4 with a new T. Do not drop the
 tables while a current API or active broker is deployed, because neither starts
 without them.
 
+## API login capacity (#373)
+
+`backend operator raise-api-login-capacity-v1` raises the API login's
+connection cap from 4 to 32, so the API can run eight pool connections on each
+of two instances through an overlapping deploy. It takes no arguments and needs
+the temporary owner connection string in `DATABASE_URL` (same workload
+configuration as the index installs, `MARKET_IS_LIVE=false`). It changes only
+that role's `CONNECTION LIMIT`. The output is `login`, `connectionLimit`,
+`applied`, `baseIdentity` and `tradingEnabled:false`. A rerun reports
+`applied:false`. Any cap other than 4 or 32 is refused for inspection.
+
+Order:
+1. Deploy an API image that accepts either cap, still with the default pool
+   of two. An older image verifies the cap exactly, so running the command
+   first would refuse that image's new connections.
+2. Run the command and confirm `applied:true`, then rerun it and confirm
+   `applied:false`.
+3. Set `DATABASE_MAX_CONNECTIONS=8` on the API service and raise it to two
+   instances. A pool above two refuses to start while the cap is still 4.
+
+Rollback: set `DATABASE_MAX_CONNECTIONS` back to 2 (or unset it) first, then
+the cap can return to 4 with `ALTER ROLE aggro_render_api_login CONNECTION LIMIT 4`
+as the owner.
+
 ## Collection desk keyset index (#267)
 
 `backend operator install-assets-desk-name-index-v1` builds the

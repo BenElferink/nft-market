@@ -22,6 +22,20 @@ type LoginSpec struct {
 // LoginForGroup is the fixed native role allocation. Limits admit two revisions:
 // two connections per request service, broker four plus one reserved source-lease renewal connection,
 // and one backup connection. The combined limit is 20, not a capacity claim.
+// APILoginRaisedLimit is the API login's raised connection cap (#373): eight
+// pool connections per instance, two instances, two overlapping revisions.
+// Provisioning still creates the API login with 4; the fixed owner command
+// raise-api-login-capacity-v1 raises it, and Verify accepts either.
+const APILoginRaisedLimit = 32
+
+// AcceptedConnectionLimits are the connection caps Verify admits for a login.
+func (s LoginSpec) AcceptedConnectionLimits() []int {
+	if s.Group == "aggro_render_api" {
+		return []int{s.ConnectionLimit, APILoginRaisedLimit}
+	}
+	return []int{s.ConnectionLimit}
+}
+
 func LoginForGroup(group string) (LoginSpec, error) {
 	limits := map[string]int{"aggro_render_api": 4, "aggro_render_broker": 10, "aggro_render_authorizer": 4, "aggro_render_backup": 2}
 	limit, ok := limits[group]

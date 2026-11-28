@@ -290,7 +290,9 @@ func TestRenderStandbyOwnerLookupPreservesUnavailable(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/assets/cardano/"+strings.Repeat("a", 56)+"01/owner", nil).WithContext(ctx)
 	response := httptest.NewRecorder()
 	public.ServeHTTP(response, req)
-	if response.Code != http.StatusServiceUnavailable || response.Body.String() != "{\"error\":\"Service temporarily unavailable.\"}\n" || response.Header().Get("Cache-Control") != "no-store" {
-		t.Fatalf("owner must remain unavailable, never a fabricated/null successful holder: status=%d body=%q", response.Code, response.Body.String())
+	// #373: the owner read answers a typed unknown, never a 5xx, and never a
+	// fabricated holder or an untyped null one.
+	if response.Code != http.StatusOK || response.Body.String() != "{\"address\":null,\"reason\":\"unavailable\",\"stakeAddress\":null}\n" || response.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("owner must remain typed unavailable, never a fabricated/null successful holder: status=%d body=%q", response.Code, response.Body.String())
 	}
 }
