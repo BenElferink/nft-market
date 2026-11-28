@@ -573,7 +573,8 @@ func TestCNFTLegacyBuyAsSubmittedOnMainnet(t *testing.T) {
 						}
 						out["address"] = address.String()
 					}
-					if cancel { // a real unlist spends with constructor zero
+					consumed["redeemers"] = []any{historyBatchRedeemer(1, "d87a80")} // as mainnet wallets encode a buy
+					if cancel {                                                      // a real unlist spends with constructor zero
 						consumed["redeemers"] = []any{historyBatchRedeemer(1, cnftHistoryRaw(t, cnftHistoryConstr(0)))}
 					}
 					if short {
