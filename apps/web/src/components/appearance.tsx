@@ -55,7 +55,7 @@ export function AppearanceSwitch() {
         <Sparkles className="size-4 text-accent" aria-hidden="true" />
         Interactive ambience
       </span>
-      <span className="text-xs text-muted">{enabled ? "On" : "Off"}</span>
+      <span className={`text-xs ${enabled ? "text-up" : "text-down"}`}>{enabled ? "On" : "Off"}</span>
     </Button>
   );
 }

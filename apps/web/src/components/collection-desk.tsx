@@ -30,6 +30,7 @@ import { NftMedia } from "@/components/nft-media";
 import { collectionArt } from "@/lib/collection-art";
 import { AssetExplorer } from "@/components/catalog-desks";
 import { ActivityFeed } from "@/components/activity-feed";
+import { ActivityRowsSkeleton } from "@/components/activity-drawer";
 import { Drawer } from "@/components/drawer";
 import { TxConfirmDrawer } from "@/components/tx-confirm-drawer";
 import { WindowFeed } from "@/components/window-feed";
@@ -81,6 +82,7 @@ function PanelStatus({ state, what }: { state: PanelState; what: string }) {
       </div>
     );
   }
+  if (what === "activity") return <ActivityRowsSkeleton testId="activity-loading" />;
   return (
     <div role="status" aria-busy="true" aria-label={`Loading ${what}`} data-testid={`${what}-loading`} className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
       {Array.from({ length: 8 }, (_, index) => <div key={index} className="media-skeleton aspect-square rounded-[20px]" />)}
