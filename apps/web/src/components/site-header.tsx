@@ -4,7 +4,6 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useRef, useState } from "react";
 import {
-  Info,
   Menu,
   Search,
   SlidersHorizontal,
@@ -16,7 +15,6 @@ import { ThemeToggle } from "@/components/theme-toggle";
 import { WalletButton } from "@/components/wallet-button";
 import { CartLink } from "@/lib/cart";
 import { ABOUT_LINKS, HEADER_NAV, SOCIAL_X, MENU_NAV_AFTER_ACTIVITY, MENU_NAV_BEFORE_ACTIVITY } from "@/lib/nav";
-import { ChainCoverage } from "@/components/site-about";
 import { XGlyph } from "@/components/brand-marks";
 import { GlobalSearch } from "@/components/global-search";
 import { ActivityToggle } from "@/components/activity-drawer";
@@ -144,11 +142,7 @@ export function SiteHeader() {
               {item.label}
             </NavDrawerLink>)}
           </nav>
-          <section aria-labelledby="about-heading" data-testid="menu-about" className="space-y-3 border-t border-border pt-4">
-            <h2 id="about-heading" className="flex items-center gap-2 text-xs font-semibold uppercase tracking-widest text-muted">
-              <Info className="size-3.5" aria-hidden="true" />
-              About
-            </h2>
+          <section aria-label="About" data-testid="menu-about" className="space-y-3 border-t border-border pt-4">
             <nav aria-label="About links" className="flex flex-col gap-1">
               <NavDrawerExternalLink href={SOCIAL_X.href} label={SOCIAL_X.label} title={SOCIAL_X.title} icon={XGlyph}>
                 Aggro on X
@@ -159,9 +153,6 @@ export function SiteHeader() {
                 </NavDrawerLink>
               ))}
             </nav>
-            <div className="flex flex-wrap items-center gap-x-6 gap-y-2 px-3 text-xs text-muted">
-              <ChainCoverage />
-            </div>
           </section>
         </div>
       </Drawer>

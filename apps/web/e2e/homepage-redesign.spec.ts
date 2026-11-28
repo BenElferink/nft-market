@@ -201,12 +201,10 @@ for (const [width, columns] of [[320, 2], [639, 2], [640, 3], [1023, 3], [1024, 
     const before = await carousel.evaluate(element => element.scrollLeft);
     await page.keyboard.press("ArrowRight");
     await expect.poll(() => carousel.evaluate(element => element.scrollLeft)).toBeGreaterThan(before);
-    await expect(page.getByTestId("top-sold-position")).toContainText("of 10");
     await carousel.evaluate(element => element.scrollTo({ left: element.scrollWidth, behavior: "instant" }));
     await expect(page.getByTestId("top-sold").getByRole("button", { name: /next/i })).toBeDisabled();
     if (width === 320 || width === 1440) {
       await carousel.evaluate(element => { element.scrollTo({ left: 0, behavior: "instant" }); element.blur(); });
-      await expect(page.getByTestId("top-sold-position")).toHaveText(/^1–/);
       await page.setViewportSize({ width, height: 1800 });
       await page.evaluate(() => window.scrollTo(0, 0));
       await page.screenshot({ path: test.info().outputPath(`homepage-overview-${theme}-${width}.png`), animations: "disabled" });

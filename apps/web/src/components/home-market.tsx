@@ -13,11 +13,12 @@ import styles from "./home-market.module.css";
 type Stats = { volume24hLovelace: string | null; offerTvlLovelace: string | null; listingCount: number | null; collectionCount: number | null; lastSaleAt?: number | null };
 
 /** Preserve the compact hero while presenting price and volume rankings below it. */
-export function HomeMarket({ windows, salesWindows, mintImages, stats }: {
+export function HomeMarket({ windows, salesWindows, mintImages, stats, collectionTitles }: {
   windows: FeedWindows<RankedCollection>;
   salesWindows: FeedWindows<Sale>;
   mintImages: Record<string, LatestMint>;
   stats: Stats;
+  collectionTitles?: Record<string, string>;
 }) {
   const through = formatSaleDate(stats.lastSaleAt);
   return (
@@ -34,8 +35,8 @@ export function HomeMarket({ windows, salesWindows, mintImages, stats }: {
         </div>
       </div>
       <div className="space-y-8">
-        <TopSoldDesk windows={salesWindows} homepage dataThrough={through} />
-        <TopCollectionsDesk windows={windows} mintImages={mintImages} homepage dataThrough={through} showAllLink testId="collection-discovery" filterTestIdPrefix="home-collections" listTestId="home-collections-list" />
+        <TopSoldDesk windows={salesWindows} collectionTitles={collectionTitles} homepage dataThrough={through} />
+        <TopCollectionsDesk windows={windows} mintImages={mintImages} homepage dataThrough={through} testId="collection-discovery" filterTestIdPrefix="home-collections" listTestId="home-collections-list" />
       </div>
     </section>
   );

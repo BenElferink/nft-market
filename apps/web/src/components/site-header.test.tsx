@@ -89,9 +89,6 @@ describe("SiteHeader", () => {
     expect(x).toHaveAttribute("href", "https://x.com/aggro_pro");
     expect(x).toHaveAttribute("target", "_blank");
     expect(x).toHaveAttribute("rel", "noopener noreferrer");
-    expect(about).toHaveTextContent("Cardano");
-    expect(about).toHaveTextContent("Midnight");
-    expect(about).toHaveTextContent("Coming soon");
     const legal = within(within(about).getByRole("navigation", { name: "About links" }));
     expect(legal.getByRole("link", { name: "Privacy policy" })).toHaveAttribute("href", "/privacy");
     expect(legal.getByRole("link", { name: "Terms of service" })).toHaveAttribute("href", "/terms");

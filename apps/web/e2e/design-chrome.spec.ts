@@ -237,7 +237,7 @@ test.describe("chrome geometry", () => {
     await openDesign(page, "/");
     await waitForHomeDesks(page);
     const market = page.getByTestId("home-market");
-    await expect(market.getByTestId("collection-discovery").getByRole("link", { name: "All", exact: true })).toHaveAttribute("href", "/collections");
+    await expect(market.getByTestId("collection-discovery").getByRole("link", { name: "All", exact: true })).toHaveCount(0);
     await expect(page.locator("main").getByTestId("activity-toggle")).toHaveCount(0);
     await expect(page.locator("header").getByTestId("activity-toggle")).toBeVisible();
   });

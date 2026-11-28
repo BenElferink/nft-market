@@ -24,10 +24,10 @@ import {
 } from "@/components/ranked-desk";
 import type { FeedWindows } from "@/components/home-feed-filters";
 
-export function SaleTile({ sale, rank }: { sale: Sale; rank?: number }) {
+export function SaleTile({ sale, rank, collectionTitle }: { sale: Sale; rank?: number; collectionTitle?: string }) {
   const at = Date.parse(sale.soldAt);
   const policy = sale.collectionPolicyId || sale.asset.policyId;
-  const collection = policy ? defaultCollectionTitle(policy) : "Unknown collection";
+  const collection = policy ? collectionTitle || defaultCollectionTitle(policy) : "Unknown collection";
   return <AssetCard
     href={assetPath(sale.asset.unit, sale.chain)}
     linkWholeCard
@@ -100,11 +100,13 @@ export function TopSoldDesk({
   defaultView = "carousel",
   homepage = false,
   dataThrough,
+  collectionTitles,
 }: {
   windows: FeedWindows<Sale>;
   dataThrough?: string;
   defaultView?: RankedViewMode;
   homepage?: boolean;
+  collectionTitles?: Record<string, string>;
 }) {
   return (
     <RankedDesk
@@ -124,7 +126,7 @@ export function TopSoldDesk({
       filterTestIdPrefix="top-sold"
       carouselStepLabels={{ prev: "Previous sales", next: "Next sales" }}
       renderCarousel={(sale, index) => (
-        <SaleTile sale={sale} rank={index + 1} />
+        <SaleTile sale={sale} rank={index + 1} collectionTitle={collectionTitles?.[sale.collectionPolicyId || sale.asset.policyId]} />
       )}
       renderListRow={(sale, index, { showChain }) => (
         <SaleListRow sale={sale} rank={index + 1} showChain={showChain} />
