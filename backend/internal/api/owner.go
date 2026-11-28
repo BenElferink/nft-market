@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net/http"
 	"sync"
@@ -82,14 +83,21 @@ func (s *Server) owner(r *http.Request) (any, error) {
 	}
 	// One lookup per unit at a time, detached from any one caller so a client
 	// leaving does not fail the others waiting on it.
-	result := s.ownerFlight.DoChan(u, func() (any, error) {
+	result := s.ownerFlight.DoChan(u, func() (doc any, err error) {
+		// DoChan re-panics on a goroutine nothing recovers, which would stop the
+		// API; a decoder panic on attacker-placed venue data becomes an error.
+		defer func() {
+			if recover() != nil {
+				doc, err = nil, errors.New("owner lookup panicked")
+			}
+		}()
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), ownerLookupTimeout)
 		defer cancel()
-		doc, err := s.lookupOwner(ctx, u)
+		found, err := s.lookupOwner(ctx, u)
 		if err == nil {
-			s.owners.put(u, doc)
+			s.owners.put(u, found)
 		}
-		return doc, err
+		return found, err
 	})
 	select {
 	case res := <-result:
