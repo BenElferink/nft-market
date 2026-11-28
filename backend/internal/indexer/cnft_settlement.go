@@ -506,7 +506,9 @@ func (e *Engine) cnftLegacyBuyEvidence(ctx context.Context, m provider.Match, pr
 		return none, false, nil
 	}
 	plan, err := cardano.PlanCNFTLegacySpend(h.Source, profile.ID, "mainnet", actor, "buy", unit)
-	if err != nil || !cnftSameData(raw, plan.Redeemer) || !cnftPaidPlan(h, order, plan) {
+	// The redeemer is already known to be constructor one without fields, and
+	// mainnet encodes that more than one way, so it is not compared as bytes.
+	if err != nil || !cnftPaidPlan(h, order, plan) {
 		return none, false, nil
 	}
 	manifest, err := cardano.CNFTValueManifest(h.Source, order, nil, "")
