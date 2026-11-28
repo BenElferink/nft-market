@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -224,5 +225,131 @@ func TestHistoryDatumMetadataWaitsForOwnerCollectionUpdate(t *testing.T) {
 	a, err := e.DB.Asset(ctx, user)
 	if err != nil || a["name"] != "Automatic 1" {
 		t.Fatal("metadata not projected", a, err)
+	}
+}
+
+// datumRevealFixture stores one output holding a CIP-68 reference unit under a
+// datum hash, optionally spends it, then reveals the datum, which enqueues one
+// metadata repair job. It returns the user token the repair would project.
+func datumRevealFixture(t *testing.T, e *Engine, spend bool) string {
+	t.Helper()
+	p := fmt.Sprintf("%056x", 21)
+	ref, user := p+"000643b051", p+"000de14051"
+	created := fmt.Sprintf("%064x", 22)
+	datum := cborHex(t, store.Document{"name": "Late reveal", "image": "ipfs://late"})
+	probe, err := decodeHistoryTransaction(historyRawTx(created, []any{}, []any{historyRawOutput(historyAddress(t, "1"), "2000000", ref, "1", datum)}, nil), Block{}, "mainnet")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var datumHash string
+	for h := range probe.Datums {
+		datumHash = h
+	}
+	output := historyRawOutput(historyAddress(t, "1"), "2000000", ref, "1", "")
+	output["datumHash"] = datumHash
+	persistHistoryFixture(t, e, Block{Slot: 100, Transactions: []store.Document{historyRawTx(created, []any{}, []any{output}, store.Document{p: store.Document{ref[56:]: "1", user[56:]: "1"}})}})
+	if spend {
+		// The reference token moves to an output with no datum hash.
+		moved := historyRawOutput(historyAddress(t, "2"), "2000000", ref, "1", "")
+		persistHistoryFixture(t, e, Block{Slot: 101, Transactions: []store.Document{historyRawTx(fmt.Sprintf("%064x", 23), []any{store.Document{"transaction": store.Document{"id": created}, "index": 0}}, []any{moved}, nil)}})
+	}
+	witness := historyRawTx(fmt.Sprintf("%064x", 24), []any{}, []any{}, nil)
+	witness["datums"] = store.Document{datumHash: datum}
+	persistHistoryFixture(t, e, Block{Slot: 102, Transactions: []store.Document{witness}})
+	return user
+}
+
+// A revealed datum whose outputs hold no live reference unit projects nothing,
+// so its repair finishes without the global history lock that every discover
+// commit waits on, and leaves no continuation behind (#335). A qualifying one
+// still waits for the lock and projects.
+func TestHistoryDatumMetadataSkipsHistoryLockWithoutLiveReference(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		spend bool
+	}{{"spent-reference", true}, {"live-reference", false}} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := integrationEngine(t)
+			installMetadataIndexFixture(t, e)
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			user := datumRevealFixture(t, e, tc.spend)
+			holder, err := e.DB.Pool.Begin(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer holder.Rollback(context.Background())
+			if _, err = holder.Exec(ctx, "SELECT pg_advisory_xact_lock(714903519)"); err != nil {
+				t.Fatal(err)
+			}
+			j, err := e.Queue.Claim(ctx, "chain-indexer-asset")
+			if err != nil || j == nil {
+				t.Fatal(j, err)
+			}
+			finished := make(chan error, 1)
+			go func() { finished <- e.Process(ctx, j) }()
+			if tc.spend {
+				select {
+				case err = <-finished:
+					if err != nil {
+						t.Fatal(err)
+					}
+				case <-time.After(5 * time.Second):
+					t.Fatal("repair with nothing to project waited for the history lock")
+				}
+				var open int
+				if err = e.DB.Pool.QueryRow(ctx, `SELECT count(*) FROM indexer_jobs WHERE queue='chain-indexer-asset' AND finished_at IS NULL`).Scan(&open); err != nil || open != 0 {
+					t.Fatal("continuation left behind", open, err)
+				}
+				if a, err := e.DB.Asset(ctx, user); err != nil || a["name"] == "Late reveal" {
+					t.Fatal("spent reference projected", a, err)
+				}
+				return
+			}
+			for {
+				var waiting bool
+				if err = e.DB.Pool.QueryRow(ctx, `SELECT EXISTS(SELECT FROM pg_locks WHERE locktype='advisory' AND classid=0 AND objid=714903519::oid AND NOT granted)`).Scan(&waiting); err != nil {
+					t.Fatal(err)
+				}
+				if waiting {
+					break
+				}
+				select {
+				case err := <-finished:
+					t.Fatal("qualifying repair bypassed the history lock", err)
+				case <-ctx.Done():
+					t.Fatal(ctx.Err())
+				case <-time.After(5 * time.Millisecond):
+				}
+			}
+			if err = holder.Rollback(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if err = <-finished; err != nil {
+				t.Fatal(err)
+			}
+			if a, err := e.DB.Asset(ctx, user); err != nil || a["name"] != "Late reveal" {
+				t.Fatal("metadata not projected", a, err)
+			}
+		})
+	}
+}
+
+// The pre-lock check agrees with referenceUnit on every unit shape.
+func TestDatumMetadataPendingMatchesReferenceUnit(t *testing.T) {
+	e := integrationEngine(t)
+	ctx := context.Background()
+	p := fmt.Sprintf("%056x", 31)
+	for _, unit := range []string{p + "000643b0", p + "000643b001", p + "000de14001", p + "000643b", p, p + "100643b001", p + "00064" + "3b001"} {
+		var got bool
+		if err := e.DB.Pool.QueryRow(ctx, `SELECT EXISTS(SELECT FROM unnest(ARRAY[$1]::text[]) u WHERE length(u)>=64 AND substr(u,57,8)='000643b0')`, unit).Scan(&got); err != nil {
+			t.Fatal(err)
+		}
+		if got != referenceUnit(unit) {
+			t.Fatal("pending predicate differs from referenceUnit", unit, got)
+		}
+	}
+	if !strings.Contains(datumMetadataPendingSQL, "length(u)>=64 AND substr(u,57,8)='000643b0'") {
+		t.Fatal("pending SQL no longer uses the checked predicate")
 	}
 }
