@@ -38,6 +38,7 @@ type WorkerStatus struct {
 	archiveHealthy     atomic.Bool
 	archiveFailures    atomic.Uint64
 	archiveLastSuccess atomic.Int64
+	sampler            workerSampler
 }
 
 // Retain the independently authenticated node head, never a native replay

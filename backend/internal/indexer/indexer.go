@@ -15,6 +15,7 @@ import (
 	"github.com/benelferink/nft-market/backend/internal/queue"
 	"github.com/benelferink/nft-market/backend/internal/store"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"log/slog"
 	"math/big"
 	"sort"
@@ -214,8 +215,9 @@ func (e *Engine) Run(ctx context.Context, pipeline string) error {
 		e.WorkerStatus.setReady(pipeline, true)
 		defer e.WorkerStatus.setReady(pipeline, false)
 	}
-	// Preserve the standalone deployment profile. Only the combined allocation
-	// uses one worker per queue to bound in-flight payloads and shared resources.
+	// Preserve the standalone deployment profile. The combined allocation uses
+	// one worker per queue to bound in-flight payloads and shared resources,
+	// except market items (continuousItemWorkers).
 	counts := map[string]int{}
 	if pipeline == "chain" {
 		counts = map[string]int{"chain-indexer-discover": 1, "chain-indexer-policy": 2, "chain-indexer-asset": 4}
@@ -226,9 +228,18 @@ func (e *Engine) Run(ctx context.Context, pipeline string) error {
 		for name := range counts {
 			counts[name] = 1
 		}
+		if _, ok := counts["market-indexer-item"]; ok {
+			counts["market-indexer-item"] = continuousItemWorkers(e.DB.Pool.Config().MaxConns)
+		}
+	}
+	total := 0
+	for _, n := range counts {
+		total += n
 	}
 	var wg sync.WaitGroup
-	results := make(chan error, 7)
+	// One slot per worker: each sends exactly once, and a blocked send would
+	// keep the deferred wg.Wait from returning.
+	results := make(chan error, total)
 	for name, n := range counts {
 		for i := 0; i < n; i++ {
 			wg.Add(1)
@@ -262,6 +273,31 @@ func (e *Engine) Run(ctx context.Context, pipeline string) error {
 		}
 	}
 }
+
+// sqlContention reports a job transaction aborted only because it lost to a
+// concurrent one: deadlock_detected (40P01) or serialization_failure (40001).
+// The whole transaction rolled back, so the job is returned to its queue
+// without spending a bad-data attempt and retried at once. Concurrent market
+// items can deadlock on collection and volume rows they lock in event order.
+func sqlContention(err error) bool {
+	var pe *pgconn.PgError
+	return errors.As(err, &pe) && (pe.Code == "40P01" || pe.Code == "40001")
+}
+
+// continuousItemWorkers sizes the combined broker's market item workers from
+// its shared SQL pool: half the pool, at least one. Item jobs are mostly
+// provider-bound (datum, liveness and history reads around one short commit),
+// and each holds at most one shared connection at a time plus its claim
+// renewal, so a second worker overlaps provider latency and keeps a slow
+// settlement item from blocking the cheap ones behind it. The other half stays
+// free for discovery, policy, asset and dispatch, which run one worker each
+// and must not queue behind item work (#335). Queue claims, per-item window
+// completion and receipts already admit concurrent item workers: the
+// standalone profile runs four.
+func continuousItemWorkers(poolMax int32) int {
+	return max(1, int(poolMax)/2)
+}
+
 func (e *Engine) worker(ctx context.Context, name string) error {
 	nextRecovery := time.Time{}
 	idle := idleBackoff{}
@@ -298,6 +334,7 @@ func (e *Engine) worker(ctx context.Context, name string) error {
 			continue
 		}
 		idle.reset()
+		started := time.Now()
 		jobCtx, cancel := context.WithCancel(ctx)
 		done := make(chan struct{})
 		renewErrors := make(chan error, 1)
@@ -325,12 +362,17 @@ func (e *Engine) worker(ctx context.Context, name string) error {
 			}
 		default:
 		}
+		if err == nil {
+			e.WorkerStatus.recordJob(name, j.Payload, jobDone, time.Since(started))
+		}
 		if err != nil {
 			failureCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), e.dispositionTimeout())
 			yielded := errors.Is(err, provider.ErrAdmissionLeaseLost) || errors.Is(err, provider.ErrChainSourceYield)
-			if ctx.Err() != nil || yielded || errors.Is(err, store.ErrWorkerLeaseLost) || errors.Is(err, queue.ErrLostClaim) {
+			contended := sqlContention(err)
+			if ctx.Err() != nil || yielded || contended || errors.Is(err, store.ErrWorkerLeaseLost) || errors.Is(err, queue.ErrLostClaim) {
 				abandonErr := e.Queue.Abandon(failureCtx, j)
 				stop()
+				e.WorkerStatus.recordJob(name, j.Payload, jobAbandoned, time.Since(started))
 				if stopErr := dispositionFailed(name, j, "abandon", abandonErr, err); stopErr != nil {
 					return stopErr
 				}
@@ -343,11 +385,16 @@ func (e *Engine) worker(ctx context.Context, name string) error {
 				if yielded && !pause(ctx, 100*time.Millisecond) {
 					return nil
 				}
+				// Let the transaction that won the deadlock commit first.
+				if contended && !pause(ctx, 250*time.Millisecond) {
+					return nil
+				}
 				continue
 			}
 			if delay, retryable := jobRetryDelay(err); retryable {
 				deferred := e.Queue.DeferProvider(failureCtx, j, delay)
 				stop()
+				e.WorkerStatus.recordJob(name, j.Payload, jobDeferred, time.Since(started))
 				if stopErr := dispositionFailed(name, j, "defer", deferred, err); stopErr != nil {
 					return fmt.Errorf("%s provider deferral: %w", name, stopErr)
 				}
@@ -368,10 +415,12 @@ func (e *Engine) worker(ctx context.Context, name string) error {
 				}
 				if rescheduleErr == nil {
 					stop()
+					e.WorkerStatus.recordJob(name, j.Payload, jobRescheduled, time.Since(started))
 					continue
 				}
 				if transientDispositionError(rescheduleErr) {
 					stop()
+					e.WorkerStatus.recordJob(name, j.Payload, jobFailed, time.Since(started))
 					dispositionFailed(name, j, "reschedule", rescheduleErr, err)
 					continue
 				}
@@ -380,6 +429,7 @@ func (e *Engine) worker(ctx context.Context, name string) error {
 			e.recordFailure(failureCtx, j, err)
 			failure := e.Queue.Fail(failureCtx, j, err)
 			stop()
+			e.WorkerStatus.recordJob(name, j.Payload, jobFailed, time.Since(started))
 			slog.Error("indexer job failed", "queue", name, "job", j.ID, "error", err, "recordError", failure)
 			if stopErr := dispositionFailed(name, j, "fail", failure, err); stopErr != nil {
 				return fmt.Errorf("%s record failure: %w", name, stopErr)

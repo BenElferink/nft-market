@@ -38,8 +38,20 @@ Runtime memory/process limits and native capacity acceptance are defined in
 [Render operations](render-runtime.md).
 A Go soft memory limit is not a container memory limit.
 
-Each queue has one worker: chain discovery, policy, asset, market dispatch and
-market item. The second process can increase projection capacity without opening
+Chain discovery, policy, asset and market dispatch have one worker each. Market
+items get half the shared pool, at least one (two of four connections,
+`continuousItemWorkers`, #388): item jobs are mostly provider-bound and hold at
+most one shared connection at a time plus their claim renewal, so a second
+worker overlaps provider latency and keeps one slow settlement item from
+blocking the cheap ones behind it, while the other half stays free for the
+single-worker chain and dispatch queues. The overlap is partial in history
+mode: item reads pass the per-engine history proof gate one at a time, and
+busier item SQL makes the history prefetch skip more often (`pool_busy`), so
+watch `history_behind_tip` and `sqlPool.waits` after a scale change. Two item
+transactions can deadlock on collection or volume rows they lock in event
+order; PostgreSQL aborts one (40P01, or 40001 for a serialization failure), and
+the worker returns that job to its queue without spending an attempt and
+retries it after 250 ms. The second process can increase projection capacity without opening
 a second authoritative chain stream. Request services and workers share the
 provider quotas described in [chain provider evidence](chain-provider-evidence.md).
 Replica count never increases the selected Free allowances.
@@ -164,6 +176,30 @@ process identity and contain:
   pull seen by this process, cached in memory, so only the source-lease owner
   reports it and it resets on restart. Both are additive; the schema version
   stays 1.
+- `sqlPool` (`acquired`, `waits`, `waitMs`): connections checked out at the
+  snapshot, and acquires since the previous snapshot that found no idle
+  connection (waiting for a release or for a new connection to be dialed),
+  with their total wait. `sqlConnections` counts open connections, idle
+  included, so it cannot show saturation; sustained `waits` with `acquired` at
+  the maximum can. A snapshot that is not written keeps its job counts for the
+  next one.
+- `jobs`: one row per queue and work kind with the attempts since the previous
+  snapshot by outcome (`done`, `failed`, `deferred`, `abandoned`,
+  `rescheduled`) and their `totalMs`/`maxMs`, measured from claim to
+  disposition. `totalMs` divided by attempts is the per-job cost that bounds a
+  worker's throughput. Unknown kinds are reported as `other`.
+- `marketFreshness`: `coveredSlot`/`coveredAt` (the history covered slot),
+  `newestActivityAt`, `newestSaleAt`, `historyLagSeconds` (tip slot minus
+  covered slot) and `activityLagSeconds` (tip time minus the newest activity).
+  With history ingestion the market reads only retained history, so
+  `historyLagSeconds` bounds how stale every sale, listing and offer is.
+  Unknown values are null.
+
+When a snapshot misses a freshness target, the process also logs
+`market freshness behind` (warn, at most every five minutes) with `missed`
+naming each one: `history_behind_tip` (history lag over an hour) and
+`market_items_behind` (oldest runnable `market-indexer-item` job over an
+hour), plus the lag, oldest age and runnable count. Alert on that line.
 
 Stopped processes clear readiness when SQL is available. A hard crash can leave
 a snapshot behind, so consumers must verify freshness and compare source fence
