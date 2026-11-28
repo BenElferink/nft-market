@@ -242,7 +242,10 @@ func (s *Server) searchTurn(ctx context.Context, busy string) (func(), error) {
 }
 
 // searchesInUse reports admitted search and feed reads.
-func (s *Server) searchesInUse() int { return len(s.searchSlots) }
+func (s *Server) searchesInUse() int {
+	s.searchOnce.Do(func() { s.searchSlots = make(chan struct{}, concurrentSearches) })
+	return len(s.searchSlots)
+}
 
 func (s *Server) search(r *http.Request) (any, error) {
 	// The read cache coalesces identical queries before this admission.
