@@ -38,6 +38,9 @@ const assetsDeskIndexInstall = "install-assets-desk-name-index-v1"
 // way and for the same reason.
 const assetImageIndexInstall = "install-asset-latest-image-index-v1"
 
+// apiLoginCapacityRaise raises the API login's connection cap (#373).
+const apiLoginCapacityRaise = "raise-api-login-capacity-v1"
+
 // concurrentIndexInstalls are the owner commands that build one optional index
 // with CREATE INDEX CONCURRENTLY under the long bound.
 var concurrentIndexInstalls = map[string]struct {
@@ -125,7 +128,7 @@ func runOperator(ctx context.Context, c config.Config, args []string) (result er
 		if _, err := parseVenueBackfillArguments(args[1:]); err != nil {
 			return err
 		}
-	case assetsDeskIndexInstall, assetImageIndexInstall:
+	case assetsDeskIndexInstall, assetImageIndexInstall, apiLoginCapacityRaise:
 		if len(args) != 1 {
 			return errors.New(args[0] + " accepts no arguments")
 		}
@@ -198,6 +201,18 @@ func runOperator(ctx context.Context, c config.Config, args []string) (result er
 			return err
 		}
 		return write(store.Document{"index": build.index, "applied": applied, "baseIdentity": baseline.Identity, "tradingEnabled": false})
+	}
+	if args[0] == apiLoginCapacityRaise {
+		conn, err := db.Pool.Acquire(operation)
+		if err != nil {
+			return err
+		}
+		defer conn.Release()
+		applied, err := baseline.RaiseAPILoginCapacity(operation, conn.Conn())
+		if err != nil {
+			return err
+		}
+		return write(store.Document{"login": "aggro_render_api_login", "connectionLimit": baseline.APILoginRaisedLimit, "applied": applied, "baseIdentity": baseline.Identity, "tradingEnabled": false})
 	}
 	if args[0] == "maintenance-status" {
 		fence, err := maintenance.ReadFence(operation, db.Pool)

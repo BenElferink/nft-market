@@ -23,12 +23,23 @@ func WorkerDatabasePoolLimit() (int32, error) {
 	return int32(n), nil
 }
 
+// The API pool defaults to two connections. DATABASE_MAX_CONNECTIONS may raise
+// it to eight only once the API login's cap admits it (#373): the API refuses
+// to start a pool larger than its login cap allows (store.Open).
+const (
+	APIDatabaseDefaultConnections = 2
+	APIDatabaseMaxConnections     = 8
+)
+
 func (c Config) DatabasePoolLimit() (int32, error) {
-	maximum := map[string]int32{"api": 2, "authorizer": 2, "worker": 4, "migration": 1, "operator": 1, "backup": 1}[c.Runtime.Workload]
+	maximum := map[string]int32{"api": APIDatabaseMaxConnections, "authorizer": 2, "worker": 4, "migration": 1, "operator": 1, "backup": 1}[c.Runtime.Workload]
 	if maximum == 0 {
 		return 0, errors.New("explicit database workload is required")
 	}
 	if c.DatabaseMaxConnections == 0 {
+		if c.Runtime.Workload == "api" {
+			return APIDatabaseDefaultConnections, nil
+		}
 		return maximum, nil
 	}
 	if c.DatabaseMaxConnections < 1 || c.DatabaseMaxConnections > maximum {

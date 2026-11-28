@@ -94,7 +94,7 @@ func databasePoolConfig(c config.Config) (*pgxpool.Config, error) {
 	if err != nil {
 		return nil, err
 	}
-	max := map[string]int32{"api": 2, "worker": 4, "authorizer": 2, "backup": 1, "migration": 1, "operator": 1}[c.Runtime.Workload]
+	max := map[string]int32{"api": config.APIDatabaseMaxConnections, "worker": 4, "authorizer": 2, "backup": 1, "migration": 1, "operator": 1}[c.Runtime.Workload]
 	if max == 0 || pc.MaxConns > max {
 		return nil, errors.New("database pool exceeds workload allocation")
 	}
@@ -206,6 +206,14 @@ func startPool(ctx context.Context, c config.Config, pc *pgxpool.Config, verify 
 	if err = pool.Ping(ctx); err != nil {
 		db.Close()
 		return nil, admissionFailure(err)
+	}
+	if c.Runtime.Workload == "api" && pc.MaxConns > config.APIDatabaseDefaultConnections {
+		// Two instances and two overlapping revisions share the API login's cap.
+		var limit int32
+		if err = pool.QueryRow(ctx, `SELECT rolconnlimit FROM pg_catalog.pg_roles WHERE rolname=current_user`).Scan(&limit); err != nil || limit < 4*pc.MaxConns {
+			db.Close()
+			return nil, errors.New("API database pool exceeds its login cap; run raise-api-login-capacity-v1 first")
+		}
 	}
 	if c.Runtime.Workload == "worker" {
 		// One extra connection, outside the shared pool, for lease renewal. The

@@ -281,7 +281,7 @@ func Verify(ctx context.Context, q Querier, expectedGroup string) error {
 		return stepError(StepLoginCapability, err.Error(), nil)
 	}
 	var safe bool
-	err = q.QueryRow(ctx, `SELECT current_user=session_user AND r.rolcanlogin AND r.rolinherit AND r.rolname=$2 AND r.rolconnlimit=$3 AND NOT (r.rolsuper OR r.rolcreatedb OR r.rolcreaterole OR r.rolreplication OR r.rolbypassrls)
+	err = q.QueryRow(ctx, `SELECT current_user=session_user AND r.rolcanlogin AND r.rolinherit AND r.rolname=$2 AND r.rolconnlimit=ANY($3::int[]) AND NOT (r.rolsuper OR r.rolcreatedb OR r.rolcreaterole OR r.rolreplication OR r.rolbypassrls)
   AND r.oid<>(SELECT relowner FROM pg_catalog.pg_class WHERE oid='operations.database_identity'::regclass)
   AND NOT pg_catalog.has_database_privilege(r.oid,current_database(),'CREATE')
   AND NOT pg_catalog.has_database_privilege(r.oid,current_database(),'TEMP')
@@ -291,7 +291,7 @@ func Verify(ctx context.Context, q Querier, expectedGroup string) error {
   AND NOT EXISTS(SELECT FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname IN ('public','catalogue','application','operations','authorizer','console_auth','console_observe') AND (p.proowner=r.oid OR EXISTS(SELECT FROM pg_catalog.aclexplode(p.proacl) a WHERE a.grantee=r.oid)))
   AND NOT EXISTS(SELECT FROM pg_catalog.pg_auth_members m JOIN pg_catalog.pg_roles g ON g.oid=m.roleid WHERE m.member=r.oid AND (g.rolname<>$1 OR m.admin_option OR m.set_option OR NOT m.inherit_option))
   AND NOT EXISTS(SELECT FROM pg_catalog.pg_namespace n WHERE n.nspname IN ('public','catalogue','application','operations','authorizer','console_auth','console_observe') AND pg_catalog.has_schema_privilege(r.oid,n.oid,'CREATE'))
-  FROM pg_catalog.pg_roles r WHERE rolname=current_user`, expectedGroup, spec.Name, spec.ConnectionLimit).Scan(&safe)
+  FROM pg_catalog.pg_roles r WHERE rolname=current_user`, expectedGroup, spec.Name, spec.AcceptedConnectionLimits()).Scan(&safe)
 	if err != nil || !safe {
 		return stepError(StepLoginCapability, "database login exceeds or differs from workload capability", err)
 	}

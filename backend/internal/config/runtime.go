@@ -56,8 +56,11 @@ func (c *Config) ConfigureRuntime(command string, poolOverride ...int32) error {
 			*v.target = time.Duration(n) * time.Second
 		}
 	}
-	maximum := map[string]int32{"api": 2, "authorizer": 2, "worker": 4, "migration": 1, "backup": 1, "operator": 1}[r.Workload]
+	maximum := map[string]int32{"api": APIDatabaseMaxConnections, "authorizer": 2, "worker": 4, "migration": 1, "backup": 1, "operator": 1}[r.Workload]
 	limit := maximum
+	if r.Workload == "api" {
+		limit = APIDatabaseDefaultConnections
+	}
 	if r.Workload == "worker" {
 		var err error
 		limit, err = WorkerDatabasePoolLimit()
