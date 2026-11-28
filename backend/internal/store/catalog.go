@@ -472,6 +472,21 @@ func (db *DB) BackfillCollectionArt(ctx context.Context, limit int) (int, error)
 	}
 	return settled, errors.Join(failed...)
 }
+
+// deskUnitsSQL pages a collection's NFT units in unit order. Each arm reads
+// only the first offset+limit+1 units in that order, which is all the union's
+// page can contain, so a page costs O(offset+limit), not O(collection) (#373).
+// The asset arm walks assets_unit_prefix over the policy's unit range; every
+// asset row stores policy_id=left(unit,56) (UpsertAsset), so the range holds
+// exactly the policy's rows, and policy_id=$1 keeps the filter exact anyway.
+// A policy's listings are few; their arm keeps its collection_policy_id match
+// and counts distinct units, since one unit can have several listing rows.
+const deskUnitsSQL = `SELECT jsonb_build_object('unit',unit) FROM(
+ (SELECT unit FROM assets WHERE chain='cardano' AND unit>=$1 AND unit<$1||'g' AND policy_id=$1 AND ` + nftSQL + ` ORDER BY unit LIMIT $4)
+ UNION
+ (SELECT DISTINCT l.unit FROM listings l WHERE l.chain='cardano' AND l.collection_policy_id=$1 AND NOT(l.body ? 'marketOrder') AND l.body->'asset'->>'quantity'='1' AND substring(lower(l.unit) from 57 for 8) NOT IN ('000643b0','0014df10','001bc280') AND NOT EXISTS(SELECT 1 FROM assets a WHERE a.chain=l.chain AND a.unit=l.unit) ORDER BY l.unit LIMIT $4)
+) u ORDER BY unit LIMIT $2 OFFSET $3`
+
 func (db *DB) Desk(ctx context.Context, policy string, limit, offset int) (Document, error) {
 	collection, e := db.Collection(ctx, policy)
 	if e != nil {
@@ -480,7 +495,7 @@ func (db *DB) Desk(ctx context.Context, policy string, limit, offset int) (Docum
 	if collection == nil {
 		return Document{"collection": nil, "listings": []Document{}, "offers": []Document{}, "sales": []Document{}, "latestMintImage": "", "hasMore": false}, nil
 	}
-	unitsDocs, e := db.Documents(ctx, `SELECT jsonb_build_object('unit',unit) FROM(SELECT unit FROM assets WHERE chain='cardano' AND policy_id=$1 AND `+nftSQL+` UNION SELECT l.unit FROM listings l WHERE l.chain='cardano' AND l.collection_policy_id=$1 AND NOT(l.body ? 'marketOrder') AND l.body->'asset'->>'quantity'='1' AND substring(lower(l.unit) from 57 for 8) NOT IN ('000643b0','0014df10','001bc280') AND NOT EXISTS(SELECT 1 FROM assets a WHERE a.chain=l.chain AND a.unit=l.unit)) u ORDER BY unit LIMIT $2 OFFSET $3`, policy, limit+1, offset)
+	unitsDocs, e := db.Documents(ctx, deskUnitsSQL, policy, limit+1, offset, offset+limit+1)
 	if e != nil {
 		return nil, e
 	}
