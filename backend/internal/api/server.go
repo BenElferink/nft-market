@@ -34,6 +34,7 @@ type Server struct {
 	readCache    publicReadCache
 	protocolMemo protocolMemo
 	admission    admission
+	readiness    databaseReadiness
 	rateMu       sync.Mutex
 	rateValue    float64
 	rateUpdated  time.Time
@@ -91,7 +92,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /ipfs/asset/{unit}/files/{k}/{path...}", s.assetFile(assets))
 	mux.HandleFunc("GET /health/live", func(w http.ResponseWriter, r *http.Request) { respond(w, 200, store.Document{"ok": true}) })
 	mux.HandleFunc("GET /health/ready", s.wrap(func(r *http.Request) (any, error) {
-		if err := s.DB.Pool.Ping(r.Context()); err != nil {
+		if err := s.databaseReady(r.Context()); err != nil {
 			return nil, unavailable("Database unavailable.")
 		}
 		return store.Document{"ok": true}, nil
