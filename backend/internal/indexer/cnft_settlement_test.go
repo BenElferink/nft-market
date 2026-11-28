@@ -552,8 +552,9 @@ func TestCNFTHistoricalRecoveryNeverCountsAsSale(t *testing.T) {
 // order and spend buyer outputs that history never retained.
 func TestCNFTLegacyBuyAsSubmittedOnMainnet(t *testing.T) {
 	for _, scenario := range []string{"v1-false", "v1-true", "v2-false", "v2-true"} {
-		for _, short := range []bool{false, true} {
-			t.Run(scenario+map[bool]string{true: "-unpaid"}[short], func(t *testing.T) {
+		for _, variant := range []string{"", "-unpaid", "-cancel"} {
+			short, cancel := variant == "-unpaid", variant == "-cancel"
+			t.Run(scenario+variant, func(t *testing.T) {
 				e := integrationEngine(t)
 				source, outputs, order, _ := cnftHistoryFixture(t, e, scenario, func(consumed store.Document) {
 					consumed["requiredExtraSignatories"] = []any{}
@@ -572,7 +573,10 @@ func TestCNFTLegacyBuyAsSubmittedOnMainnet(t *testing.T) {
 						}
 						out["address"] = address.String()
 					}
-					if short { // the seller payout is first in the plan, so last once reversed among payouts
+					if cancel { // a real unlist spends with constructor zero
+						consumed["redeemers"] = []any{historyBatchRedeemer(1, cnftHistoryRaw(t, cnftHistoryConstr(0)))}
+					}
+					if short {
 						for _, row := range produced {
 							value := mapOf(mapOf(row.(store.Document)["value"])["ada"])
 							value["lovelace"] = json.Number("1000000")
@@ -583,7 +587,7 @@ func TestCNFTLegacyBuyAsSubmittedOnMainnet(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if short && proof.Action != "" || !short && (proof.Action != "buy" || proof.Unit != cnftHistoryNFT || proof.PriceLovelace != order.Price.String()) {
+				if (short || cancel) && proof.Action != "" || !short && !cancel && (proof.Action != "buy" || proof.Unit != cnftHistoryNFT || proof.PriceLovelace != order.Price.String()) {
 					t.Fatal("legacy buy recognition", proof)
 				}
 				if short {
@@ -608,13 +612,17 @@ func TestCNFTLegacyBuyAsSubmittedOnMainnet(t *testing.T) {
 						t.Fatal(err)
 					}
 				}
-				for _, want := range []int{1, 0} {
+				wanted, unlisted := []int{1, 0}, 0
+				if cancel {
+					wanted, unlisted = []int{0, 0}, 1
+				}
+				for _, want := range wanted {
 					n, err := e.RepairCNFTSales(ctx)
 					var sales, unlists int
 					if err == nil {
 						err = e.DB.Pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM sales),(SELECT count(*) FROM activity WHERE kind='unlist')`).Scan(&sales, &unlists)
 					}
-					if err != nil || n != want || sales != 1 || unlists != 0 {
+					if err != nil || n != want || sales != 1-unlisted || unlists != unlisted {
 						t.Fatal("repair", n, want, sales, unlists, err)
 					}
 				}

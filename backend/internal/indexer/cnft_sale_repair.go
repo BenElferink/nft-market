@@ -76,8 +76,10 @@ func (e *Engine) RepairCNFTSales(ctx context.Context) (int, error) {
 
 func (e *Engine) repairCNFTSpend(ctx context.Context, venue Venue, txHash string, slot int64) (int, error) {
 	var unlisted bool
-	// ';' follows ':' so this is the primary-key range of one spend's unlists.
-	if err := e.DB.Pool.QueryRow(ctx, `SELECT EXISTS(SELECT FROM activity WHERE chain='cardano' AND id>=$1 AND id<$2 AND kind='unlist')`, "unlist:"+txHash+":", "unlist:"+txHash+";").Scan(&unlisted); err != nil || !unlisted {
+	at := SlotTime(slot, e.Provider.Config.Public.Network)
+	// An event carries its block time, which is indexed. Event-id ranges would
+	// depend on the database collation.
+	if err := e.DB.Pool.QueryRow(ctx, `SELECT EXISTS(SELECT FROM activity WHERE chain='cardano' AND at_ms=$1 AND kind='unlist' AND body->>'txHash'=$2)`, at.UnixMilli(), txHash).Scan(&unlisted); err != nil || !unlisted {
 		return 0, err
 	}
 	spent, err := e.spentMatches(ctx, venue.Address, slot, txHash)
@@ -125,7 +127,6 @@ func (e *Engine) repairCNFTSpend(ctx context.Context, venue Venue, txHash string
 		}
 		outputs = append(outputs, TxOutput{u.Address, coins, units})
 	}
-	at := SlotTime(slot, e.Provider.Config.Public.Network)
 	events := EventsFromSpend(txHash, at, listings, nil, nil, nil, outputs, e.Watch(), proofs)
 	repaired := 0
 	err = e.DB.WithTx(ctx, func(tx pgx.Tx) error {
