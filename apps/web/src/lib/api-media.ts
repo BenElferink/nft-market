@@ -27,6 +27,12 @@ export function apiFileUrl(unit: string, index: number, directory = false): stri
 }
 
 /** True for a hex Cardano unit the API route can serve. */
+/** A metadata `ipfs://` reference through the API's gateway. */
+export function apiIpfsUrl(path: string): string {
+  const origin = new URL(process.env.NEXT_PUBLIC_API_URL ?? "https://api.aggro.pro").origin;
+  return `${origin}/ipfs/${path.split("/").map(encodeURIComponent).join("/")}`;
+}
+
 export function isAssetUnit(unit: string | undefined): unit is string {
   return typeof unit === "string" && UNIT.test(unit.toLowerCase()) && unit.length >= 56 && unit.length <= 120;
 }

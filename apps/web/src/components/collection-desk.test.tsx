@@ -389,8 +389,7 @@ describe("CollectionDesk", () => {
       "surface-panel",
       "collection-profile",
     );
-    const idNode = screen.getByTitle(policy);
-    expect(idNode.tagName).toBe("CODE");
+    const idNode = screen.getByText(policy, { selector: "[data-value]" });
     expect(idNode).toHaveClass("truncate", "font-mono");
     expect(screen.getByRole("tab", { name: "Assets" })).toHaveAttribute("aria-selected", "true");
     expect(screen.getByRole("tab", { name: "Assets" }).parentElement).toHaveClass("seg-accent");

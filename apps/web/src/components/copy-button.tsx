@@ -21,7 +21,7 @@ function copyTextSync(text: string): boolean {
   }
 }
 
-async function writeClipboard(text: string): Promise<boolean> {
+export async function writeClipboard(text: string): Promise<boolean> {
   if (copyTextSync(text)) return true;
   try {
     await navigator.clipboard.writeText(text);
@@ -37,12 +37,14 @@ export function CopyButton({
   copiedLabel = "Copied",
   ariaLabel,
   testId,
+  iconOnly = false,
 }: {
   value: string;
   label?: string;
   copiedLabel?: string;
   ariaLabel?: string;
   testId?: string;
+  iconOnly?: boolean;
 }) {
   const [copied, setCopied] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -72,6 +74,9 @@ export function CopyButton({
     }
   }
 
+  const copy = () => {
+    void handleCopy();
+  };
   return (
     <Button
       type="button"
@@ -79,12 +84,13 @@ export function CopyButton({
       className="btn-inline shrink-0 px-2 py-0.5 text-[11px] disabled:opacity-40"
       aria-label={copied ? copiedLabel : (ariaLabel ?? label)}
       disabled={busy}
-      onClick={() => {
-        void handleCopy();
+      onClick={(event) => {
+        event.stopPropagation();
+        copy();
       }}
     >
       {copied ? <Check className="size-3 shrink-0" aria-hidden="true" /> : <Copy className="size-3 shrink-0" aria-hidden="true" />}
-      {copied ? copiedLabel : label}
+      {iconOnly ? null : copied ? copiedLabel : label}
     </Button>
   );
 }

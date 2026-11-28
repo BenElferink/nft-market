@@ -1,6 +1,6 @@
 "use client";
 
-import Link from "next/link";
+import { FullValue } from "@/components/full-value";
 import { shortAddr, walletPath } from "@/lib/address";
 
 export function TruncatedAddress({
@@ -14,15 +14,14 @@ export function TruncatedAddress({
 }) {
   const label = shortAddr(address);
   return (
-    <Link
+    <FullValue
+      value={address}
+      display={label}
+      copyLabel={`Copy address ${label}`}
       href={walletPath(address)}
-      data-testid={testId}
-      title={address}
-      aria-label={`Wallet ${label}`}
-      className={`font-mono text-xs text-muted hover:text-foreground ${className}`}
-      onClick={(event) => event.stopPropagation()}
-    >
-      {label}
-    </Link>
+      linkLabel={`Wallet ${label}`}
+      testId={testId}
+      className={`font-mono text-xs text-muted ${className}`}
+    />
   );
 }

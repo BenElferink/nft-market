@@ -187,7 +187,7 @@ describe("TruncatedAddress", () => {
   it("exposes the full address on hover and to assistive tech", () => {
     const address = "stake1u9abcde";
     render(<TruncatedAddress address={address} testId="stake" />);
-    expect(screen.getByTestId("stake")).toHaveAttribute("title", address);
+    expect(screen.getByRole("tooltip", { hidden: true })).toHaveTextContent(address);
     expect(screen.getByTestId("stake")).toHaveAttribute(
       "aria-label",
       "Wallet stake1u9abcde",

@@ -22,7 +22,7 @@ import {
 } from "@aggro/types";
 import { CollectionQuotes } from "@/components/collection-quotes";
 import { CollectionSettingsButton } from "@/components/collection-settings-form";
-import { CopyButton } from "@/components/copy-button";
+import { FullValue } from "@/components/full-value";
 import { OfferForm } from "@/components/offer-form";
 import { NativeAssets } from "@/components/native-assets";
 import { OfferDepthChart } from "@/components/offer-depth-chart";
@@ -249,18 +249,7 @@ export function CollectionDesk({
                 <span className="shrink-0 text-[11px] font-semibold uppercase tracking-[0.12em] text-muted">
                   Policy ID
                 </span>
-                <code
-                  className="min-w-0 truncate font-mono text-[11px] text-muted"
-                  title={collection.policyId}
-                >
-                  {collection.policyId}
-                </code>
-                <CopyButton
-                  value={collection.policyId}
-                  label="Copy"
-                  ariaLabel="Copy policy ID"
-                  testId="copy-policy-id"
-                />
+                <FullValue value={collection.policyId} copyLabel="Copy policy ID" copyTestId="copy-policy-id" className="font-mono text-[11px] text-muted" />
               </div>
             </div>
           </div>

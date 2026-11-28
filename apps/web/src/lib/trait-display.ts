@@ -1,4 +1,5 @@
 import type { AssetTrait } from "@aggro/types";
+import { apiIpfsUrl } from "@/lib/api-media";
 
 /** Values that carry no information for a collector. */
 const EMPTY_VALUES = new Set(["", "none", "null", "undefined"]);
@@ -27,7 +28,15 @@ export function traitLabel(key: string): string {
   return words.join(" ") || raw;
 }
 
-export type TraitRow = { key: string; label: string; value: string };
+export type TraitRow = { key: string; label: string; value: string; display?: string };
+
+/** Only web and IPFS values become links; every other scheme stays plain text. */
+export function metadataHref(value: string): string | undefined {
+  if (/\s/.test(value)) return undefined;
+  const ipfs = /^ipfs:\/\/(?:ipfs\/)?([A-Za-z0-9][^?#]*)/i.exec(value);
+  if (ipfs) return apiIpfsUrl(ipfs[1]!);
+  return /^https?:\/\/[^/]/i.test(value) ? value : undefined;
+}
 
 /** Display rows: path prefixes stripped, empty values dropped, repeats collapsed. */
 export function traitRows(traits: readonly AssetTrait[] | undefined): TraitRow[] {
@@ -36,10 +45,11 @@ export function traitRows(traits: readonly AssetTrait[] | undefined): TraitRow[]
   for (const trait of traits ?? []) {
     if (isEmptyTraitValue(trait.value)) continue;
     const label = traitLabel(trait.trait);
-    const id = JSON.stringify([label, trait.value]);
+    const value = trait.value.trim();
+    const id = JSON.stringify([label, value]);
     if (seen.has(id)) continue;
     seen.add(id);
-    rows.push({ key: trait.trait, label, value: trait.value });
+    rows.push({ key: trait.trait.trim(), label, value });
   }
   return rows;
 }
