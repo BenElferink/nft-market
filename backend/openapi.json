@@ -7003,6 +7003,13 @@
               "string",
               "null"
             ]
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "unavailable"
+            ],
+            "description": "Present only when the live owner could not be read right now; address and stakeAddress are then null. Retry later."
           }
         },
         "required": [

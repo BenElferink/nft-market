@@ -58,6 +58,8 @@ type Server struct {
 	assetFiles     assetGateCache
 	// assetFlight coalesces cold lookups; assetSem allows one database lookup at a time.
 	assetFlight  singleflight.Group
+	ownerFlight  singleflight.Group
+	owners       ownerCache
 	assetSem     chan struct{}
 	assetSemOnce sync.Once
 	Config       config.Config

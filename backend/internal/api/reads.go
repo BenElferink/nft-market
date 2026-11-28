@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"math/big"
 	"net/http"
@@ -234,14 +235,12 @@ func (s *Server) search(r *http.Request) (any, error) {
 	// timed-out asset search from one with no matches.
 	return headed{value: rows, header: http.Header{"X-Search-Partial": {"assets"}}}, nil
 }
-func (s *Server) owner(r *http.Request) (any, error) {
-	u, err := assetUnit(r)
-	if err != nil {
-		return nil, err
-	}
+
+// lookupOwner reads the asset's current holder at one fresh ledger point.
+func (s *Server) lookupOwner(ctx context.Context, u string) (store.Document, error) {
 	// Kupo supplies only exact outref candidates; the broker authenticates their
 	// current unit/address/datum at one fresh acquired Ogmios ledger point.
-	rows, err := s.Provider.OwnerSnapshot(r.Context(), u)
+	rows, err := s.Provider.OwnerSnapshot(ctx, u)
 	if err != nil {
 		return nil, err
 	}
@@ -251,7 +250,7 @@ func (s *Server) owner(r *http.Request) (any, error) {
 	json.Unmarshal(registry.Venues, &venues)
 	if s.Engine != nil {
 		// A stale gated flag only omits gated venues; never fail the read on it.
-		_ = s.Engine.RefreshWatchActivation(r.Context())
+		_ = s.Engine.RefreshWatchActivation(ctx)
 		venues = s.Engine.Watch()
 	}
 	for _, row := range rows {
@@ -265,15 +264,9 @@ func (s *Server) owner(r *http.Request) (any, error) {
 		} else {
 			for _, v := range venues {
 				if v.Address == row.Address {
-					if row.Datum == nil && row.DatumHash != "" {
-						row.Datum, err = s.Provider.Datum(r.Context(), row.DatumHash)
-						if err != nil {
-							return nil, err
-						}
-					}
-					l, _, e := cardano.DecodeMarket(v.Venue, row, s.Config.Public.Network, s.Config.Public.Release)
-					if e == nil {
-						holder = store.String(l, "seller")
+					holder, err = s.venueSeller(ctx, v, row, u)
+					if err != nil {
+						return nil, err
 					}
 					break
 				}
@@ -293,6 +286,37 @@ func (s *Server) owner(r *http.Request) (any, error) {
 	}
 	return store.Document{"address": address, "stakeAddress": stake}, nil
 }
+
+// venueSeller is the seller of an asset held at a venue script output. When
+// the output's datum is a hash whose preimage no provider serves yet, the
+// seller our indexer recorded for that exact outref answers instead (#373).
+func (s *Server) venueSeller(ctx context.Context, v indexer.Venue, row cardano.UTxO, u string) (string, error) {
+	if row.Datum == nil && row.DatumHash != "" {
+		datum, err := s.Provider.Datum(ctx, row.DatumHash)
+		if err != nil {
+			seller, indexed := s.indexedSeller(ctx, u, row.Ref)
+			if indexed {
+				return seller, nil
+			}
+			return "", err
+		}
+		row.Datum = datum
+	}
+	l, _, e := cardano.DecodeMarket(v.Venue, row, s.Config.Public.Network, s.Config.Public.Release)
+	if e != nil {
+		return "", nil
+	}
+	return store.String(l, "seller"), nil
+}
+
+func (s *Server) indexedSeller(ctx context.Context, u string, ref cardano.Ref) (string, bool) {
+	if s.DB == nil {
+		return "", false
+	}
+	seller, err := s.DB.ListingSellerAt(ctx, u, ref.TxHash, ref.Index)
+	return seller, err == nil && seller != ""
+}
+
 func (s *Server) holdings(r *http.Request) (any, error) {
 	if err := chain(r); err != nil {
 		return nil, err

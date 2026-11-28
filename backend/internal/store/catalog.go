@@ -926,3 +926,15 @@ func assetFetchedAt(d Document) int64 {
 	}
 	return time.Now().UnixMilli()
 }
+
+// ListingSellerAt is the seller the indexer recorded for the listing of unit at
+// the exact outref, or "" when no such listing is indexed. The owner lookup
+// uses it when the live venue output's datum has no served preimage yet.
+func (db *DB) ListingSellerAt(ctx context.Context, unit, txHash string, index uint32) (string, error) {
+	var seller string
+	err := db.Pool.QueryRow(ctx, `SELECT seller FROM listings WHERE chain='cardano' AND unit=$1 AND body->'utxo'->>'txHash'=$2 AND body->'utxo'->>'index'=$3 AND seller<>'' ORDER BY listed_at_ms DESC LIMIT 1`, unit, txHash, strconv.FormatUint(uint64(index), 10)).Scan(&seller)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	return seller, err
+}
