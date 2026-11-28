@@ -8,6 +8,7 @@ import { formatAgo } from "@aggro/tx";
 import { ResyncGlyph } from "@/components/brand-marks";
 import { useLiveText } from "@/lib/live-clock";
 import { useWalletSession } from "@/components/wallet-session";
+import { useToast } from "@/components/toast";
 import { collectionResyncMessage } from "@/lib/collection-messages";
 
 function syncBusy(collection: Pick<CollectionRecord, "syncStatus">): boolean {
@@ -78,7 +79,7 @@ export function CollectionSyncStatus({
   const router = useRouter();
   const session = useWalletSession();
   const [pending, setPending] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const toast = useToast();
   const busy = syncBusy({ syncStatus }) || pending;
   const canResync = assetsComplete === true && !busy;
   const lastSyncMs = lastSyncedAt ? Date.parse(lastSyncedAt) : NaN;
@@ -89,14 +90,13 @@ export function CollectionSyncStatus({
   async function resync(): Promise<void> {
     if (!canResync) return;
     setPending(true);
-    setError(null);
     try {
       const timestamp = Date.now();
       const proof = await session.signPayload(collectionResyncMessage(chain, policyId, timestamp));
       await publicAPI.resync({ path: { chain, policy: policyId }, body: { ...proof, timestamp } });
       router.refresh();
     } catch (signError) {
-      setError(signError instanceof Error ? signError.message : "Re-sync failed");
+      toast.error(signError instanceof Error ? signError.message : "Re-sync failed");
     } finally {
       setPending(false);
     }
@@ -114,7 +114,6 @@ export function CollectionSyncStatus({
         title={tooltip}
       >
         {status}
-        {error ? <span className="sr-only">{error}</span> : null}
       </span>
       <button
         type="button"
