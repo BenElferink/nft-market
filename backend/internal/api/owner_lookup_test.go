@@ -119,6 +119,7 @@ func TestOwnerReadSkipsUnneededDatumAndReferenceScriptRequests(t *testing.T) {
 	r := httptest.NewRequest(http.MethodGet, "/assets/cardano/"+unit+"/owner", nil).WithContext(ctx)
 	r.SetPathValue("chain", "cardano")
 	r.SetPathValue("unit", unit)
+	s.owners = ownerCache{} // each case is a fresh ledger read
 	value, err := s.owner(r)
 	if err != nil {
 		t.Fatal(err)
@@ -146,6 +147,7 @@ func TestOwnerReadSkipsUnneededDatumAndReferenceScriptRequests(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			returnedAddress.Store(tc.address)
+			s.owners = ownerCache{} // each case is a fresh ledger read
 			value, err := s.owner(r)
 			if err != nil {
 				t.Fatal(err)
@@ -159,6 +161,7 @@ func TestOwnerReadSkipsUnneededDatumAndReferenceScriptRequests(t *testing.T) {
 	// Acquired ledger reads retain a known venue's seller datum and never
 	// present the locking script as the owner.
 	venueOutput.Store(true)
+	s.owners = ownerCache{} // each case is a fresh ledger read
 	value, err = s.owner(r)
 	if err != nil {
 		t.Fatal(err)
@@ -168,6 +171,7 @@ func TestOwnerReadSkipsUnneededDatumAndReferenceScriptRequests(t *testing.T) {
 		t.Fatalf("venue owner was lost or replaced by its script: %v", owner)
 	}
 	opaqueVenueDatum.Store(true)
+	s.owners = ownerCache{} // each case is a fresh ledger read
 	value, err = s.owner(r)
 	if err != nil {
 		t.Fatal(err)

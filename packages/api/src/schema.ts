@@ -1415,6 +1415,11 @@ export interface components {
         Owner: {
             address: string | null;
             stakeAddress: string | null;
+            /**
+             * @description Present only when the live owner could not be read right now; address and stakeAddress are then null. Retry later.
+             * @enum {string}
+             */
+            reason?: "unavailable";
         };
         WalletHoldings: {
             assets: components["schemas"]["WalletHolding"][];
