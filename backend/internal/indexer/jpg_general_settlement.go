@@ -186,7 +186,7 @@ func (e *Engine) jpgGeneralSaleEvidence(source cardano.UTxO, branch uint64, fiel
 	sort.Slice(assets, func(i, j int) bool { return assets[i].Unit < assets[j].Unit })
 	recipients[manifest.MakerAuthority] = true
 	if inputs == nil {
-		if len(assets) > 0 || order.Price.Sign() <= 0 || !deliveredToNewKey(manifest.Offered, outputs, recipients) {
+		if len(assets) > 0 || order.Price.Sign() <= 0 || !deliveredToNewKey(e.Provider.Config.Public.Network, manifest.Offered, outputs, recipients) {
 			return none
 		}
 	} else if _, valid := marketOrderNetBuyer(source, inputs, outputs, manifest.Offered, assets, recipients); !valid {
@@ -201,7 +201,7 @@ func (e *Engine) jpgGeneralSaleEvidence(source cardano.UTxO, branch uint64, fiel
 // deliveredToNewKey proves delivery without the buyer's inputs: the source holds
 // the only copy of one NFT, which must reach a key that is neither the maker nor
 // a payee.
-func deliveredToNewKey(offered []cardano.Asset, outputs map[uint32]cardano.UTxO, excluded map[string]bool) bool {
+func deliveredToNewKey(network string, offered []cardano.Asset, outputs map[uint32]cardano.UTxO, excluded map[string]bool) bool {
 	if len(offered) != 1 || offered[0].Quantity != "1" {
 		return false
 	}
@@ -211,7 +211,7 @@ func deliveredToNewKey(offered []cardano.Asset, outputs map[uint32]cardano.UTxO,
 		if q.Sign() == 0 {
 			continue
 		}
-		a, err := cardano.Address(out.Address, "mainnet", true)
+		a, err := cardano.Address(out.Address, network, true)
 		if err != nil || q.Cmp(big.NewInt(1)) != 0 || excluded[a.PaymentKeyHash().String()] {
 			return false
 		}
