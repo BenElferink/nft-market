@@ -189,6 +189,14 @@ turns a proven buy recorded as `unlist` into its sale. It reads no chain
 provider, skips what it cannot prove and is safe to rerun. The pass ends with the
 log line `cnft sale repair finished`.
 
+### JPG V2 ordinary buys
+
+When the complete-Value proof cannot be made, a V2 ask still records a sale for
+one NFT sold for ADA: Accept redeemer, one script input in the canonical spending
+map, empty mint, every datum payout paid, and the NFT delivered to a key that is
+neither the maker nor a payee. It needs no buyer inputs and does not require the
+listing's own ADA to return to the seller; mainnet buys send it to the buyer.
+
 ### Legacy JPG BuySell settlement
 
 The pinned Plutus V1 BuySell script

@@ -9,7 +9,44 @@ import (
 	"github.com/benelferink/nft-market/backend/internal/provider"
 )
 
+// jpgGeneralHistoricalEvidence tries the complete-Value proof, then the ordinary
+// buy proof. Buyer wallet outputs are not retained history, and the contract
+// does not require the listing's own ADA to return to the seller, so real buys
+// rarely satisfy the first.
 func (e *Engine) jpgGeneralHistoricalEvidence(ctx context.Context, match provider.Match, branch uint64, fields int, produced []provider.Match) (SpendEvidence, error) {
+	proof, err := e.jpgStrictGeneralEvidence(ctx, match, branch, fields, produced)
+	if err != nil || proof.Action != "" {
+		return proof, err
+	}
+	// Without funding the canonical spending map still names every script input.
+	_, inputs, _, complete, err := e.jpgV2HistoricalInputs(ctx, match)
+	if err != nil || !complete {
+		return SpendEvidence{}, err
+	}
+	var source *cardano.UTxO
+	scripts := 0
+	for i, input := range inputs {
+		if _, err := cardano.Address(input.Address, e.Provider.Config.Public.Network, true); err == nil {
+			continue
+		}
+		scripts++
+		if input.Ref == match.UTxO().Ref {
+			source = &inputs[i]
+		}
+	}
+	var empty bool
+	err = e.DB.Pool.QueryRow(ctx, `SELECT COALESCE(transaction_mint::jsonb='{}'::jsonb,false) FROM chain_history_transactions WHERE transaction_id=$1`, match.Spent.TxHash).Scan(&empty)
+	if err != nil || !empty || scripts != 1 || source == nil {
+		return SpendEvidence{}, err
+	}
+	outputs, valid := externalOutputMap(match, produced)
+	if !valid {
+		return SpendEvidence{}, nil
+	}
+	return e.jpgGeneralSaleEvidence(*source, branch, fields, outputs, nil), nil
+}
+
+func (e *Engine) jpgStrictGeneralEvidence(ctx context.Context, match provider.Match, branch uint64, fields int, produced []provider.Match) (SpendEvidence, error) {
 	_, inputs, _, complete, err := e.jpgV2HistoricalInputs(ctx, match, true)
 	if err != nil || !complete {
 		return SpendEvidence{}, err
@@ -81,8 +118,12 @@ func (e *Engine) jpgGeneralSaleEvidence(source cardano.UTxO, branch uint64, fiel
 			add(wildcards, payout.Address, policy.PolicyID, q)
 		}
 	}
-	coins, _ := new(big.Int).SetString(source.Lovelace, 10)
-	add(wanted, manifest.RefundAddress, "", coins)
+	// Nil inputs select the ordinary buy proof: datum payouts only, for one NFT
+	// sold for ADA.
+	if inputs != nil {
+		coins, _ := new(big.Int).SetString(source.Lovelace, 10)
+		add(wanted, manifest.RefundAddress, "", coins)
+	}
 	for _, out := range outputs {
 		if !fliprNativeValidOutputValue(out) {
 			return none
@@ -144,11 +185,37 @@ func (e *Engine) jpgGeneralSaleEvidence(source cardano.UTxO, branch uint64, fiel
 	}
 	sort.Slice(assets, func(i, j int) bool { return assets[i].Unit < assets[j].Unit })
 	recipients[manifest.MakerAuthority] = true
-	if _, valid := marketOrderNetBuyer(source, inputs, outputs, manifest.Offered, assets, recipients); !valid {
+	if inputs == nil {
+		if len(assets) > 0 || order.Price.Sign() <= 0 || !deliveredToNewKey(manifest.Offered, outputs, recipients) {
+			return none
+		}
+	} else if _, valid := marketOrderNetBuyer(source, inputs, outputs, manifest.Offered, assets, recipients); !valid {
 		return none
 	}
 	if order.Price.Sign() == 0 && !validNativeConsideration(assets) {
 		return none
 	}
 	return SpendEvidence{Action: "buy", Unit: manifest.Offered[0].Unit, OrderID: manifest.OrderID, Members: append([]cardano.Asset{}, manifest.Offered...), PriceLovelace: order.Price.String(), PriceAssets: assets}
+}
+
+// deliveredToNewKey proves delivery without the buyer's inputs: the source holds
+// the only copy of one NFT, which must reach a key that is neither the maker nor
+// a payee.
+func deliveredToNewKey(offered []cardano.Asset, outputs map[uint32]cardano.UTxO, excluded map[string]bool) bool {
+	if len(offered) != 1 || offered[0].Quantity != "1" {
+		return false
+	}
+	delivered := 0
+	for _, out := range outputs {
+		q := out.Quantity(offered[0].Unit)
+		if q.Sign() == 0 {
+			continue
+		}
+		a, err := cardano.Address(out.Address, "mainnet", true)
+		if err != nil || q.Cmp(big.NewInt(1)) != 0 || excluded[a.PaymentKeyHash().String()] {
+			return false
+		}
+		delivered++
+	}
+	return delivered == 1
 }
