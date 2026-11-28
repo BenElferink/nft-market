@@ -105,7 +105,7 @@ describe("public API transport", () => {
       .mockResolvedValueOnce(json({ error: "Too many requests." }, 429))
       .mockResolvedValueOnce(new Response("<html>Bad gateway</html>", { status: 502 }))
       .mockResolvedValueOnce(new Response(null, { status: 204 }));
-    const client = createAPIClient("https://api.example", { fetcher });
+    const client = createAPIClient("https://api.example", { fetcher, retries: 0 });
     await expect(client.home()).rejects.toMatchObject({ name: "APIError", status: 429, message: "Too many requests." });
     await expect(client.home()).rejects.toMatchObject({ name: "APIError", status: 503, message: "Public API returned invalid data." });
     await expect(client.home()).rejects.toThrow("Public API returned an empty response.");
@@ -149,5 +149,32 @@ describe("public API transport", () => {
     const failed = vi.fn<typeof fetch>().mockRejectedValue(new Error("offline"));
     await expect(createAPIClient("https://api.example", { fetcher: failed, signal: controller.signal }).home()).rejects.toThrow("offline");
     expect(remove).toHaveBeenCalledTimes(2);
+  });
+
+  // #373: a transient failure never reaches the user when a quick retry works.
+  it("retries a transient GET failure quietly and returns the recovered response", async () => {
+    const fetcher = vi.fn<typeof fetch>()
+      .mockRejectedValueOnce(new TypeError("fetch failed"))
+      .mockResolvedValueOnce(new Response("<html>Bad gateway</html>", { status: 502 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ error: "Public reads are busy; retry shortly." }), { status: 503, headers: { "retry-after": "0" } }))
+      .mockResolvedValueOnce(json({ listings: ["recovered"] }));
+    await expect(createAPIClient("https://api.example", { fetcher }).home()).resolves.toEqual({ listings: ["recovered"] });
+    expect(fetcher).toHaveBeenCalledTimes(4);
+  });
+
+  it("never retries a permanent failure, a write or past its deadline", async () => {
+    const notFound = vi.fn<typeof fetch>().mockResolvedValue(json({ error: "Unknown asset." }, 404));
+    await expect(createAPIClient("https://api.example", { fetcher: notFound }).home()).rejects.toMatchObject({ status: 404 });
+    expect(notFound).toHaveBeenCalledOnce();
+    const busy = vi.fn<typeof fetch>().mockImplementation(async () => json({ error: "busy" }, 503));
+    await expect(createAPIClient("https://api.example", { fetcher: busy }).utxos({ body: { address: "addr_test1sample" } })).rejects.toMatchObject({ status: 503 });
+    expect(busy).toHaveBeenCalledOnce();
+    const slow = vi.fn<typeof fetch>().mockImplementation(async () => new Response(JSON.stringify({ error: "busy" }), { status: 503, headers: { "retry-after": "60" } }));
+    const started = Date.now();
+    await expect(createAPIClient("https://api.example", { fetcher: slow }).home({ deadlineMs: 500 })).rejects.toMatchObject({ status: 503 });
+    expect(Date.now() - started).toBeLessThan(500);
+    const exhausted = vi.fn<typeof fetch>().mockImplementation(async () => new Response(JSON.stringify({ error: "busy" }), { status: 503, headers: { "retry-after": "0" } }));
+    await expect(createAPIClient("https://api.example", { fetcher: exhausted, retries: 2 }).home()).rejects.toMatchObject({ status: 503 });
+    expect(exhausted).toHaveBeenCalledTimes(3);
   });
 });
