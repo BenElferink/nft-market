@@ -1,5 +1,6 @@
 "use client";
 
+import { writeClipboard } from "@/components/copy-button";
 /**
  * CIP-30 connect via Weld. Cardano only.
  *
@@ -417,6 +418,21 @@ export function WalletButton({ compact = false }: { compact?: boolean } = {}) {
                   >
                     Discounts
                   </Link>
+                  {session.address ? (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      tabIndex={-1}
+                      title={session.address}
+                      className="flex min-h-11 w-full items-center px-3 py-2 text-left text-sm hover:bg-background/60"
+                      onClick={() => {
+                        setMenu(false);
+                        void writeClipboard(session.address ?? "");
+                      }}
+                    >
+                      Copy address
+                    </button>
+                  ) : null}
                   <button
                     type="button"
                     role="menuitem"

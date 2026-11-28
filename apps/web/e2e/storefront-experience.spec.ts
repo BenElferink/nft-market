@@ -617,7 +617,7 @@ test("collection filters, tabs, activity and settings remain separate keyboard j
     "aria-selected",
     "true",
   );
-  await expect(page.getByTestId("collection-settings-open")).toHaveCount(0);
+  await expect(page.getByTestId("collection-settings-open")).toBeVisible();
   await fits(page);
 });
 test("collection settings and sync are offered to the owner wallet and open in a drawer", async ({
@@ -1251,8 +1251,8 @@ for (const theme of ["light", "dark"] as const) {
     await expect(filters).toBeVisible();
     await page.keyboard.press("Escape");
     await open(page, collection);
-    // A connected wallet that does not own the collection is not offered its settings.
-    await expect(page.getByTestId("collection-settings-open")).toHaveCount(0);
+    // Settings stay reachable for every wallet; the API authorizes the save.
+    await expect(page.getByTestId("collection-settings-open")).toBeVisible();
     const activityTrigger = page.getByTestId("collection-activity-open");
     await activityTrigger.click();
     const activity = await drawerGlass(page, "collection-activity-drawer", theme);

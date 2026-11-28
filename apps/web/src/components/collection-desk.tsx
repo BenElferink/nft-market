@@ -22,9 +22,7 @@ import {
 } from "@aggro/types";
 import { CollectionQuotes } from "@/components/collection-quotes";
 import { CollectionSettingsButton } from "@/components/collection-settings-form";
-import { OwnerOnly } from "@/components/owner-only";
-import { collectionOwnerKey } from "@/lib/owner";
-import { CopyButton } from "@/components/copy-button";
+import { FullValue } from "@/components/full-value";
 import { OfferForm } from "@/components/offer-form";
 import { NativeAssets } from "@/components/native-assets";
 import { OfferDepthChart } from "@/components/offer-depth-chart";
@@ -32,6 +30,7 @@ import { NftMedia } from "@/components/nft-media";
 import { collectionArt } from "@/lib/collection-art";
 import { AssetExplorer } from "@/components/catalog-desks";
 import { ActivityFeed } from "@/components/activity-feed";
+import { ActivityRowsSkeleton } from "@/components/activity-drawer";
 import { Drawer } from "@/components/drawer";
 import { TxConfirmDrawer } from "@/components/tx-confirm-drawer";
 import { WindowFeed } from "@/components/window-feed";
@@ -83,6 +82,7 @@ function PanelStatus({ state, what }: { state: PanelState; what: string }) {
       </div>
     );
   }
+  if (what === "activity") return <ActivityRowsSkeleton testId="activity-loading" />;
   return (
     <div role="status" aria-busy="true" aria-label={`Loading ${what}`} data-testid={`${what}-loading`} className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
       {Array.from({ length: 8 }, (_, index) => <div key={index} className="media-skeleton aspect-square rounded-[20px]" />)}
@@ -249,18 +249,7 @@ export function CollectionDesk({
                 <span className="shrink-0 text-[11px] font-semibold uppercase tracking-[0.12em] text-muted">
                   Policy ID
                 </span>
-                <code
-                  className="min-w-0 truncate font-mono text-[11px] text-muted"
-                  title={collection.policyId}
-                >
-                  {collection.policyId}
-                </code>
-                <CopyButton
-                  value={collection.policyId}
-                  label="Copy"
-                  ariaLabel="Copy policy ID"
-                  testId="copy-policy-id"
-                />
+                <FullValue value={collection.policyId} copyLabel="Copy policy ID" copyTestId="copy-policy-id" className="font-mono text-[11px] text-muted" />
               </div>
             </div>
           </div>
@@ -277,25 +266,23 @@ export function CollectionDesk({
                 <XGlyph className="h-4 w-4" />
               </a>
             ) : null}
-            <OwnerOnly ownerStakeKey={collectionOwnerKey(collection)}>
-              <CollectionSettingsButton
-                policyId={collection.policyId}
-                chain={collection.chain}
-                initial={{
-                  revision: collection.revision,
-                  title: collection.title,
-                  description: collection.description,
-                  ownerStakeKey: collection.ownerStakeKey ?? stakeAddressFrom(collection.ownerAddress) ?? "",
-                  ownerAddress: collection.ownerAddress,
-                  royaltyBps: collection.royaltyBps ?? 0,
-                  logo: ownerCollectionMedia(collection.logo),
-                  banner: ownerCollectionMedia(collection.banner),
-                  twitter: collection.socials.twitter,
-                  discord: collection.socials.discord,
-                  website: collection.socials.website,
-                }}
-              />
-            </OwnerOnly>
+            <CollectionSettingsButton
+              policyId={collection.policyId}
+              chain={collection.chain}
+              initial={{
+                revision: collection.revision,
+                title: collection.title,
+                description: collection.description,
+                ownerStakeKey: collection.ownerStakeKey ?? stakeAddressFrom(collection.ownerAddress) ?? "",
+                ownerAddress: collection.ownerAddress,
+                royaltyBps: collection.royaltyBps ?? 0,
+                logo: ownerCollectionMedia(collection.logo),
+                banner: ownerCollectionMedia(collection.banner),
+                twitter: collection.socials.twitter,
+                discord: collection.socials.discord,
+                website: collection.socials.website,
+              }}
+            />
           </div>
         </div>
         <div className="border-t border-border p-3 sm:p-4">

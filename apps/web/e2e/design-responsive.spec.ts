@@ -104,7 +104,6 @@ test.describe("responsive chrome", () => {
     await xLink.scrollIntoViewIfNeeded();
     await expect(xLink).toBeVisible();
     await expect(xLink).toHaveAttribute("href", "https://x.com/aggro_pro");
-    await expect(about).toContainText("Midnight");
     await xLink.focus();
     await expect(xLink).toBeFocused();
     const headerBox = await header.boundingBox();

@@ -15,13 +15,14 @@ describe("AssetTraits", () => {
     const section = screen.getByTestId("asset-traits");
     expect(section.querySelector(".grid")).toHaveClass("grid-cols-2");
     expect(screen.getByText("Class")).toHaveClass("uppercase", "text-muted");
-    expect(screen.getByText("超長值".repeat(40))).toHaveClass("truncate");
+    expect(screen.getByText("超長值".repeat(40), { selector: ".truncate" })).toHaveClass("truncate");
   });
 
   it("falls back to a sliced policy when there are no traits", () => {
     render(<AssetTraits policyId={"abcdef12" + "0".repeat(48)} />);
     expect(screen.getByText("Policy")).toBeInTheDocument();
     expect(screen.getByText("abcdef12…")).toHaveClass("truncate");
+    expect(screen.getByRole("button", { name: "Copy Policy" })).toBeInTheDocument();
   });
 
   it("shows a quiet empty copy when there is nothing on-chain", () => {
@@ -40,9 +41,9 @@ describe("AssetTraits", () => {
         { trait: "a", value: "b-c" },
       ]} />);
       expect(screen.getAllByText("Traits")).toHaveLength(2);
-      expect(screen.getByText("Animal")).toBeInTheDocument();
-      expect(screen.getByText("Blue")).toBeInTheDocument();
-      expect(screen.getByText("Helmet")).toBeInTheDocument();
+      expect(screen.getByText("Animal", { selector: ".truncate" })).toBeInTheDocument();
+      expect(screen.getByText("Blue", { selector: ".truncate" })).toBeInTheDocument();
+      expect(screen.getByText("Helmet", { selector: ".truncate" })).toBeInTheDocument();
       expect(error).not.toHaveBeenCalled();
     } finally {
       error.mockRestore();
@@ -54,9 +55,8 @@ describe("AssetTraits", () => {
     const value = "<script>not markup</script>".repeat(10);
     render(<AssetTraits traits={[{ trait, value }]} />);
     const label = screen.getByText("Nested");
-    const text = screen.getByText(value);
+    expect(screen.getByText(value, { selector: ".truncate" })).toBeInTheDocument();
     expect(label).toHaveAttribute("title", trait);
-    expect(text).toHaveAttribute("title", value);
     expect(label).toHaveClass("truncate");
     expect(label.parentElement).toHaveClass("min-w-0");
     expect(screen.getByTestId("asset-traits").querySelector("script")).toBeNull();

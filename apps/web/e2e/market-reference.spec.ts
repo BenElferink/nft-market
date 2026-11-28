@@ -189,7 +189,7 @@ for (const data of ["empty", "error"]) test(`home ${data} state remains actionab
   await open(page, "/");
   if (data === "empty") {
     await expect(page.getByText("No collections sold in this range.")).toBeVisible();
-    await expect(page.getByTestId("collection-discovery").getByRole("link", { name: "All", exact: true })).toBeVisible();
+    await expect(page.getByTestId("collection-discovery").getByRole("link", { name: "All", exact: true })).toHaveCount(0);
     await expect(page.getByTestId("top-sold")).toContainText("No sales in this range.");
   } else await expect(page.getByText("The market could not be loaded", { exact: true })).toBeVisible();
   await fits(page);

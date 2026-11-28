@@ -25,6 +25,7 @@ describe("WalletButton", () => {
       "Inventory",
       "Favorites",
       "Discounts",
+      "Copy address",
       "Disconnect",
     ]);
   });

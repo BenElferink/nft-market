@@ -7,7 +7,7 @@ import HomePage from "./page";
 import { HomeMarket } from "@/components/home-market";
 
 const io = vi.hoisted(() => ({ home: vi.fn(), collections: vi.fn(), mintImages: vi.fn(), activity: vi.fn() }));
-vi.mock("@/lib/catalog-loaders", () => ({ loadShellCatalog: io.home, loadActivityFirstPage: io.activity, loadCollections: io.collections, loadLatestMintImages: io.mintImages }));
+vi.mock("@/lib/catalog-loaders", () => ({ loadShellCatalog: io.home, loadActivityFirstPage: io.activity, loadCollections: io.collections, loadLatestMintImages: io.mintImages, loadCollectionsByPolicyIds: async () => [] }));
 vi.mock("@/components/home-market", () => ({ HomeMarket: vi.fn(() => <div data-testid="market" />) }));
 vi.mock("@/components/home-page-feeds", () => ({ HomePageFeeds: ({ children }: { children: ReactNode }) => <>{children}</> }));
 vi.mock("@/components/home-activity-grid", () => ({ HomeActivityGrid: () => <div data-testid="activity-grid" /> }));

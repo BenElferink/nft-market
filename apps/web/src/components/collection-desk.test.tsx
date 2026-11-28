@@ -196,7 +196,7 @@ describe("CollectionDesk", () => {
     expect(screen.getByTestId("collection-x")).toHaveAttribute("href", "https://x.com/CoolDrop");
   });
 
-  it("offers collection settings to the owner only, never to guests or other wallets", async () => {
+  it("offers collection settings to guests, other wallets and the owner", async () => {
     const desk = (address: string | null) => (
       <ToastProvider>
         <CartProvider>
@@ -208,9 +208,9 @@ describe("CollectionDesk", () => {
     );
     const { rerender } = render(desk(null));
     await settleFeeds();
-    expect(screen.queryByTestId("collection-settings-open")).not.toBeInTheDocument();
+    expect(screen.getByTestId("collection-settings-open")).toBeInTheDocument();
     rerender(desk("addr_visitor"));
-    expect(screen.queryByTestId("collection-settings-open")).not.toBeInTheDocument();
+    expect(screen.getByTestId("collection-settings-open")).toBeInTheDocument();
     rerender(desk("addr"));
     expect(screen.getByTestId("collection-settings-open")).toHaveTextContent("Settings");
   });
@@ -389,8 +389,7 @@ describe("CollectionDesk", () => {
       "surface-panel",
       "collection-profile",
     );
-    const idNode = screen.getByTitle(policy);
-    expect(idNode.tagName).toBe("CODE");
+    const idNode = screen.getByText(policy, { selector: "[data-value]" });
     expect(idNode).toHaveClass("truncate", "font-mono");
     expect(screen.getByRole("tab", { name: "Assets" })).toHaveAttribute("aria-selected", "true");
     expect(screen.getByRole("tab", { name: "Assets" }).parentElement).toHaveClass("seg-accent");

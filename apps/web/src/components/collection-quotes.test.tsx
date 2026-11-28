@@ -117,18 +117,16 @@ describe("CollectionQuotes", () => {
     );
     expect(screen.getByTestId("policy-lock")).toHaveClass("text-down");
     expect(screen.getByTestId("policy-lock").querySelector("svg")).toBeTruthy();
-    // The indexer's sync marker is an owner tool: a guest sees neither the cell nor its re-sync button.
-    expect(quotes.querySelector("[data-quote=sync]")).toBeNull();
-    expect(screen.queryByTestId("collection-sync")).toBeNull();
-    expect(screen.queryByTestId("collection-resync")).toBeNull();
+    expect(quotes.querySelector("[data-quote=sync]")).toBeTruthy();
+    expect(screen.getByTestId("collection-resync")).toBeInTheDocument();
   });
 
-  it("shows the sync cell, in a calm tone, only to the collection owner", () => {
+  it("shows the sync cell, in a calm tone, to guests, other wallets and the owner", () => {
     const record = collection({ assetsComplete: false });
     const { rerender } = render(
       <MockWalletSession address="addr_other" chain="cardano"><CollectionQuotes size="header" collection={record} /></MockWalletSession>,
     );
-    expect(screen.queryByTestId("collection-sync")).toBeNull();
+    expect(screen.getByTestId("collection-resync")).toBeInTheDocument();
     rerender(
       <MockWalletSession address="addr" chain="cardano"><CollectionQuotes size="header" collection={record} /></MockWalletSession>,
     );

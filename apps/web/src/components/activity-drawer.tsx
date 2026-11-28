@@ -19,7 +19,14 @@ function ActivityDrawerBody() {
     );
   }
   return (
-    <div role="status" aria-busy="true" aria-label="Loading activity" data-testid="activity-drawer-loading" className="space-y-2">
+    <ActivityRowsSkeleton testId="activity-drawer-loading" />
+  );
+}
+
+/** The loading rows of every activity drawer. */
+export function ActivityRowsSkeleton({ testId }: { testId: string }) {
+  return (
+    <div role="status" aria-busy="true" aria-label="Loading activity" data-testid={testId} className="space-y-2">
       {Array.from({ length: 8 }, (_, index) => <div key={index} className="media-skeleton h-14 rounded-[var(--radius-control)]" />)}
     </div>
   );

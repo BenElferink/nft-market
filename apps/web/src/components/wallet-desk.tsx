@@ -1,5 +1,6 @@
 "use client";
 
+import { CopyButton } from "@/components/copy-button";
 import { BundleMigrationControl } from "./bundle-migration-control";
 import { JpgBatchCancelActions } from "./jpg-batch-cancel-actions";
 import { walletSessionKey } from "@/lib/wallet-session-key";
@@ -239,9 +240,12 @@ export function WalletDesk({
           ? "Listed and unlisted assets in this wallet."
           : "Public listed and unlisted assets for this wallet."}
       </PageIntro>
-      <p className="break-all font-mono text-xs text-muted" title={address}>
-        {address}
-      </p>
+      <div className="flex min-w-0 items-center gap-1">
+        <p className="min-w-0 break-all font-mono text-xs text-muted" title={address}>
+          {address}
+        </p>
+        <CopyButton iconOnly value={address} ariaLabel="Copy address" />
+      </div>
       {ownPage && deskChain === "cardano" ? <JpgBatchCancelActions listings={mergeWalletListings(listings, freshListings)} offers={ownerOffers} /> : null}
       {ownPage && !networkError && deskChain === "cardano" && discoveryCSV && offerDiscovery?.key !== offerKey ? <p role="status" className="text-sm text-muted">Loading existing owned offers…</p> : null}
       {ownPage && offerDiscovery?.key === offerKey && offerDiscovery.error ? <p role="status" className="break-words text-sm text-danger">{offerDiscovery.error}</p> : null}

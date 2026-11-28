@@ -14,11 +14,6 @@ export function isCollectionOwner(
   return identitySameAccount(identity, ownerStakeKey);
 }
 
-/** The identity the collection page was indexed with; empty when no owner is on record. */
-export function collectionOwnerKey(collection: { ownerStakeKey?: string; ownerAddress?: string }): string {
-  return collection.ownerStakeKey || collection.ownerAddress || "";
-}
-
 export function ownerHint(ownerStakeKey: string = SERVICE_STAKE_KEY): string {
   return `Only ${ownerStakeKey.slice(0, 10)}…${ownerStakeKey.slice(-6)} can submit this form.`;
 }

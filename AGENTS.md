@@ -10,6 +10,8 @@ workspace and links the current technical references.
 - Storefront UI changes (`apps/web`) follow the `storefront-ui` skill
   (`.claude/skills/storefront-ui/SKILL.md`) and the Consistency rules section of
   [storefront design](docs/storefront-design.md).
+- Never remove or hide an existing feature or control unless Ben asked for
+  exactly that; list any removal under Risks in the PR, quoting the request.
 - Verify behavior across affected entry points and states. Run the relevant
   checks, review the final combined diff for bugs and security implications,
   and report checks that failed, skipped or could not run.

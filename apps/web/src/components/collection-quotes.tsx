@@ -4,8 +4,6 @@ import { compactNumber, formatAda } from "@aggro/tx";
 import { UsdHint } from "@/components/ada-usd";
 import { LockGlyph, UnlockGlyph } from "@/components/brand-marks";
 import { CollectionSyncStatus } from "@/components/collection-sync-status";
-import { OwnerOnly } from "@/components/owner-only";
-import { collectionOwnerKey } from "@/lib/owner";
 
 function policyExpiry(value?: string): Date | undefined {
   if (
@@ -241,21 +239,18 @@ export function CollectionQuotes({
               <PolicyLockStatus collection={collection} />
             </QuoteLine>
           </div>
-          {/* The indexer's catalog marker and the owner-signed re-sync mean nothing to a guest. */}
-          <OwnerOnly ownerStakeKey={collectionOwnerKey(collection)}>
-            <div className={box} data-quote="sync">
-              <p className={label}>Sync</p>
-              <QuoteLine title="Collection sync status" className={value}>
-                <CollectionSyncStatus
-                  policyId={collection.policyId}
-                  chain={collection.chain ?? "cardano"}
-                  assetsComplete={collection.assetsComplete}
-                  syncStatus={collection.syncStatus}
-                  lastSyncedAt={collection.lastSyncedAt}
-                />
-              </QuoteLine>
-            </div>
-          </OwnerOnly>
+          <div className={box} data-quote="sync">
+            <p className={label}>Sync</p>
+            <QuoteLine title="Collection sync status" className={value}>
+              <CollectionSyncStatus
+                policyId={collection.policyId}
+                chain={collection.chain ?? "cardano"}
+                assetsComplete={collection.assetsComplete}
+                syncStatus={collection.syncStatus}
+                lastSyncedAt={collection.lastSyncedAt}
+              />
+            </QuoteLine>
+          </div>
         </>
       ) : null}
     </div>

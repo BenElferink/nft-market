@@ -12,6 +12,8 @@ Read the "Consistency rules" section of `docs/storefront-design.md` first; it is
 - Reuse the shared glass recipe; do not invent a new fill or blur. Move the element out of a backdrop-filter ancestor if the blur is not visible.
 - Reserve the height of anything that appears after first paint.
 
+- Never remove or hide an existing feature or control unless Ben asked for exactly that. List any removal under Risks in the PR, quoting his request.
+
 ## Before REVIEW
 
 1. Open the element next to its siblings in a real browser (desktop 1280 and phone 390, light and dark) and compare height, padding, left edge, font and gap by eye and by `getBoundingClientRect`.

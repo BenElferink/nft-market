@@ -466,9 +466,9 @@ test("collection banners show guests no owner controls", async ({ page }) => {
   await expect(
     page.getByRole("heading", { name: "Aggro Heroes", exact: true }),
   ).toBeVisible();
-  await expect(page.getByTestId("collection-settings-open")).toHaveCount(0);
-  await expect(page.getByTestId("collection-sync")).toHaveCount(0);
-  await expect(page.getByTestId("collection-resync")).toHaveCount(0);
+  await expect(page.getByTestId("collection-settings-open")).toBeVisible();
+  await expect(page.getByTestId("collection-sync")).toBeVisible();
+  await expect(page.getByTestId("collection-resync")).toBeVisible();
 });
 
 test("cart opens as a drawer from the header", async ({ page }) => {

@@ -157,7 +157,7 @@ test.describe("overlays", () => {
     expect(Number(z)).toBeGreaterThanOrEqual(90);
     await page.getByRole("button", { name: "Done" }).click();
     await expect(filters).toHaveCount(0);
-    await expect(page.getByTestId("collection-settings-open")).toHaveCount(0);
+    await expect(page.getByTestId("collection-settings-open")).toBeVisible();
   });
 
   test("header search hit titles truncate instead of expanding the menu", async ({

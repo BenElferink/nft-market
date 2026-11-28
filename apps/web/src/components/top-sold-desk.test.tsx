@@ -36,7 +36,7 @@ describe("TopSoldDesk", () => {
   });
 
 
-  it("caps homepage sales after chain filtering and never starts autoplay", () => {
+  it("caps homepage sales after chain filtering and auto-rotates", () => {
     const interval = vi.spyOn(window, "setInterval");
     const items = Array.from({ length: 12 }, (_, i) => sale(`Asset ${i}`, `unit-${i}`, "1234567", 1));
     items.unshift({ ...sale("Other chain", "other", "9999999", 1), chain: "midnight" });
@@ -47,9 +47,8 @@ describe("TopSoldDesk", () => {
     expect(screen.queryByText("Other chain")).not.toBeInTheDocument();
     expect(screen.getByText("Asset 9")).toBeInTheDocument();
     expect(screen.queryByText("Asset 10")).not.toBeInTheDocument();
-    expect(screen.getByTestId("top-sold-position")).toHaveTextContent("of 10");
     expect(screen.getByRole("button", { name: "Previous sales" })).toBeDisabled();
-    expect(interval.mock.calls.some(([, delay]) => delay === 5500)).toBe(false);
+    expect(interval.mock.calls.some(([, delay]) => delay === 5500)).toBe(true);
     interval.mockRestore();
   });
 

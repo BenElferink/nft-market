@@ -44,8 +44,7 @@ for (const width of [320, 768, 1440]) {
     await expect(
       page.getByRole("heading", { name: "Aggro Heroes", exact: true }),
     ).toBeVisible();
-    // Owner controls stay out of a guest's view.
-    await expect(page.getByTestId("collection-settings-open")).toHaveCount(0);
+    await expect(page.getByTestId("collection-settings-open")).toBeVisible();
     await noOverflow(page);
     await open(page, `/asset/cardano/${UNIT_ALPHA}`);
     await expect(

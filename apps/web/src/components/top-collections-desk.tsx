@@ -60,7 +60,6 @@ function CollectionLeaderboardRow({ row, rank, mintImage, topVolume }: {
 export function TopCollectionsDesk({
   windows,
   mintImages = {},
-  showAllLink = false,
   testId = "top-collections",
   filterTestIdPrefix = "top-collections",
   listTestId,
@@ -70,7 +69,6 @@ export function TopCollectionsDesk({
   windows: FeedWindows<RankedCollection>;
   dataThrough?: string;
   mintImages?: Record<string, LatestMint>;
-  showAllLink?: boolean;
   testId?: string;
   filterTestIdPrefix?: string;
   listTestId?: string;
@@ -91,24 +89,6 @@ export function TopCollectionsDesk({
       emptyMessage="No collections sold in this range."
       filterTestIdPrefix={filterTestIdPrefix}
       listTestId={listTestId}
-      headerExtra={
-        showAllLink ? (
-          <>
-            <Link
-              href="/collections"
-              className="text-sm text-muted hover:text-foreground sm:hidden"
-            >
-              All
-            </Link>
-            <Link
-              href="/collections"
-              className="hidden text-sm text-muted hover:text-foreground sm:inline"
-            >
-              All
-            </Link>
-          </>
-        ) : undefined
-      }
       renderListRow={(row, index, { firstItem }) => (
         <CollectionLeaderboardRow row={row} rank={index + 1} mintImage={mintImages[row.collection.policyId]} topVolume={firstItem.volumeLovelace} />
       )}
