@@ -53,7 +53,7 @@ func TestDeskUnitsPageLikeTheUnboundedQuery(t *testing.T) {
 		listing(p+name, p, nil) // listed units without an asset row interleave with assets
 	}
 	dup := Document{"id": p + "03#relist", "utxo": Document{"txHash": zeroHash, "index": 99}}
-	listing(p+"03", p, dup) // a second listing row for the same unit must not use up the arm's limit
+	listing(p+"03", p, dup)                                 // a second listing row for the same unit must not use up the arm's limit
 	listing(p+"06", p, nil)                                 // listed unit that has an asset row: one entry
 	listing(p+"0014df1001", p, nil)                         // CIP-68 user-token label: excluded
 	listing(p+"77", p, Document{"marketOrder": Document{}}) // market order: excluded
