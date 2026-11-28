@@ -21,9 +21,19 @@ memo cannot make a tip look fresher. Tip freshness is the broker's 15 s cadence
 plus the cache TTL; liquidity is at most about ten minutes old plus the TTL. The public
 mint-image and sitemap metadata routes have 60 seconds. Successful anonymous
 responses use `public, max-age=0, s-maxage=N, must-revalidate`; `Date` and `Age`
-preserve the original expiry across warm-origin hits. There is no stale-on-error
-window. Errors, limiter failures, canceled loads and response-contract failures
-are never retained as successful data.
+preserve the original expiry across warm-origin hits. Errors, limiter failures,
+canceled loads and response-contract failures are never retained as successful
+data.
+
+Reads never fail for a transient reason when a recent good copy exists (#373).
+When a reload fails (5xx or 429), when every load slot is busy, or when the
+request's own deadline arrives first, the origin answers with the last
+successful representation for up to two minutes past its expiry (market routes)
+or ten minutes (metadata routes). That copy keeps its original `Date`, `Age` and
+`ETag`, so its `Age` already exceeds `s-maxage` and no shared cache stores it.
+Only with no such copy does the read answer 503 with `Retry-After: 1`. It never
+answers an empty 200. A stale browse row is still never signing authority (see
+below).
 
 Cookie or Authorization header presence bypasses both the origin cache and the
 gateway cache. The collection `ownership` query parameter bypasses caching even
@@ -74,9 +84,11 @@ never signing authority.
 
 ## Bounds, validators and observations
 
-Each origin instance retains at most 256 entries and 16 MiB total, with a 1 MiB
-per-entry bound including a compressed copy. At most 64 distinct loads coalesce;
-excess distinct work returns an uncached 429 with Retry-After. A canceled first
+Each origin instance retains at most 4,096 entries and 64 MiB total, with a 1 MiB
+per-entry bound including a compressed copy. At most 64 distinct loads run at
+once, each bounded to 20 s (inside the API's 25 s request deadline). Excess
+distinct work answers from a stale copy, or waits up to 5 s for a free slot and
+then returns an uncached 503 with Retry-After. A canceled first
 reader does not cancel other waiters. When all waiters leave, the shared bounded
 load is canceled rather than retained to keep a request-billed instance warm.
 All entries expire locally; deployment/instance shutdown discards them safely.
@@ -87,7 +99,8 @@ If-None-Match and Accept-Encoding fields are read as complete lists. Origin and
 Accept-Encoding are represented in Vary. Non-200 responses have no cache ETag.
 
 `Server.PublicReadCacheStats()` exposes aggregate hits, misses, coalesced reads,
-bypasses, saturation rejections, loads/load time, entries, bytes and flights. An
+bypasses, saturation rejections, loads/load time, entries, bytes, flights and
+stale answers. An
 active instance writes at most one aggregate log per minute on a cached request;
 there is no background warmup timer, cache-key logging or custom telemetry
 service. Native ingress request/hit/latency evidence must separately establish
@@ -98,7 +111,8 @@ production hit rate.
 
 Focused Go race tests cover hard expiry/Age, validators and compression, exact
 key separation, credential/live-ownership/critical route exclusions, error/panic
-recovery, canceled waiters, memory/flight limits and exact integer strings.
+recovery, canceled waiters, memory/flight limits, stale-on-error answers and
+their window, deadline answers and exact integer strings.
 PostgreSQL-backed pagination checks compare anonymous and private uncached
 listings/sales bytes through the final cursor. Existing live ownership and spent
 reference tests ensure fresh chain checks remain independent of browse caching.

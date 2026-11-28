@@ -343,6 +343,7 @@ func TestReadCacheMemoryAndInflightBounds(t *testing.T) {
 		t.Fatal("oversize entry retained")
 	}
 	holding := &Server{}
+	holding.readCache.slotWait = 50 * time.Millisecond
 	release := make(chan struct{})
 	var wg sync.WaitGroup
 	blocked := func(*http.Request) (any, error) { <-release; return store.Document{"ok": true}, nil }
@@ -355,9 +356,17 @@ func TestReadCacheMemoryAndInflightBounds(t *testing.T) {
 	}
 	waitCache(t, func() bool { return holding.PublicReadCacheStats().InFlight == maxReadCacheFlights })
 	rejected := cachedTestRead(holding, "https://api.example/hold?key=extra", nil, blocked)
+	// A read that finds every slot busy waits for one instead of failing at once.
+	waited := make(chan *httptest.ResponseRecorder)
+	holding.readCache.slotWait = 5 * time.Second
+	go func() { waited <- cachedTestRead(holding, "https://api.example/hold?key=waiting", nil, blocked) }()
+	time.Sleep(20 * time.Millisecond)
 	close(release)
 	wg.Wait()
-	if rejected.Code != 429 || rejected.Header().Get("Retry-After") != "1" || rejected.Header().Get("Cache-Control") != "no-store" {
+	if w := <-waited; w.Code != 200 {
+		t.Fatalf("read waiting for a load slot = %d, want 200 once a slot freed", w.Code)
+	}
+	if rejected.Code != 503 || rejected.Header().Get("Retry-After") != "1" || rejected.Header().Get("Cache-Control") != "no-store" || rejected.Body.Len() == 0 {
 		t.Fatal("inflight saturation was not bounded and uncached")
 	}
 	if stats := holding.PublicReadCacheStats(); stats.InFlight != 0 || stats.Rejected != 1 {
@@ -405,5 +414,70 @@ func TestReadCacheRepeatedConditionalAndEncodingFields(t *testing.T) {
 	}
 	if calls.Load() != 1 {
 		t.Fatal("conditional/encoding variants changed the semantic cache key", calls.Load())
+	}
+}
+
+// #373: an expired representation answers in place of a failed reload, for a
+// bounded time, and never replaces a successful one.
+func TestReadCacheServesLastGoodCopyWhenReloadFails(t *testing.T) {
+	now := time.Unix(1700000000, 0)
+	s := &Server{}
+	s.readCache.now = func() time.Time { return now }
+	fail := false
+	var calls atomic.Int32
+	fn := func(*http.Request) (any, error) {
+		calls.Add(1)
+		if fail {
+			return nil, unavailable("database stalled")
+		}
+		return store.Document{"generation": calls.Load()}, nil
+	}
+	good := cachedTestRead(s, "https://api.example/feed", nil, fn)
+	if good.Code != 200 {
+		t.Fatal(good.Code)
+	}
+	fail = true
+	now = now.Add(5*time.Second + marketStaleIfError - time.Second)
+	stale := cachedTestRead(s, "https://api.example/feed", nil, fn)
+	if stale.Code != 200 || stale.Body.String() != good.Body.String() || stale.Header().Get("ETag") != good.Header().Get("ETag") || calls.Load() != 2 {
+		t.Fatalf("failed reload: status=%d body=%q calls=%d", stale.Code, stale.Body.String(), calls.Load())
+	}
+	if age, _ := strconv.Atoi(stale.Header().Get("Age")); age <= 5 {
+		t.Fatalf("stale copy must carry its true age so shared caches do not store it: Age=%d", age)
+	}
+	now = now.Add(time.Second)
+	if expired := cachedTestRead(s, "https://api.example/feed", nil, fn); expired.Code != 503 {
+		t.Fatalf("copy past its stale window = %d, want the error", expired.Code)
+	}
+	fail = false
+	if fresh := cachedTestRead(s, "https://api.example/feed", nil, fn); fresh.Code != 200 || fresh.Body.String() == good.Body.String() {
+		t.Fatal("successful reload did not replace the stale copy")
+	}
+	if s.PublicReadCacheStats().Stale != 1 {
+		t.Fatalf("stale answers = %d", s.PublicReadCacheStats().Stale)
+	}
+}
+
+// #373: when the request's own deadline ends before a shared load, the read
+// answers (stale copy or 503) instead of returning an empty 200.
+func TestReadCacheAnswersWhenTheRequestDeadlineEndsFirst(t *testing.T) {
+	s := &Server{}
+	release := make(chan struct{})
+	defer close(release)
+	slow := func(r *http.Request) (any, error) {
+		select {
+		case <-release:
+		case <-r.Context().Done():
+		}
+		return store.Document{"ok": true}, nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
+	defer cancel()
+	r := httptest.NewRequest("GET", "https://api.example/slow", nil).WithContext(ctx)
+	r.Pattern = "GET /cache-test"
+	w := httptest.NewRecorder()
+	s.serveCachedRead(w, r, 5*time.Second, slow)
+	if w.Code != 503 || w.Body.Len() == 0 || w.Header().Get("Retry-After") != "1" {
+		t.Fatalf("deadline answer = %d %q", w.Code, w.Body.String())
 	}
 }

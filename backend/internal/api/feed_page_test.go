@@ -14,26 +14,30 @@ import (
 )
 
 func TestFeedPagesShareSearchBudgetAndValidateBeforeAdmission(t *testing.T) {
-	s := Server{}
-	s.searches.Store(2)
+	s := Server{searchWait: 10 * time.Millisecond}
+	for range concurrentSearches {
+		if _, err := s.searchTurn(context.Background(), ""); err != nil {
+			t.Fatal(err)
+		}
+	}
 	for _, kind := range []string{"listings", "sales"} {
 		_, err := s.feedPage(kind)(httptest.NewRequest("GET", "/"+kind+"/page?q=absent&limit=1", nil))
-		if e, ok := err.(publicError); !ok || e.Status != 429 || s.searches.Load() != 2 {
+		if e, ok := err.(publicError); !ok || e.Status != 503 || s.searchesInUse() != 2 {
 			t.Fatalf("%s bypassed shared budget or leaked admission: %v", kind, err)
 		}
 		_, err = s.feedPage(kind)(httptest.NewRequest("GET", "/"+kind+"/page?limit=0", nil))
-		if e, ok := err.(publicError); !ok || e.Status != 400 || s.searches.Load() != 2 {
+		if e, ok := err.(publicError); !ok || e.Status != 400 || s.searchesInUse() != 2 {
 			t.Fatalf("%s validated after admission: %v", kind, err)
 		}
 	}
-	if _, err := s.search(httptest.NewRequest("GET", "/search?q=absent", nil)); err == nil || s.searches.Load() != 2 {
+	if _, err := s.search(httptest.NewRequest("GET", "/search?q=absent", nil)); err == nil || s.searchesInUse() != 2 {
 		t.Fatal("search does not share the feed budget", err)
 	}
 }
 
 func TestFeedPagesBoundDatabaseWaitAndReleaseAdmission(t *testing.T) {
 	db := integrationDB(t)
-	s := Server{DB: db}
+	s := Server{DB: db, searchWait: 10 * time.Millisecond}
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
 	lock, err := db.Pool.Begin(ctx)
@@ -53,15 +57,15 @@ func TestFeedPagesBoundDatabaseWaitAndReleaseAdmission(t *testing.T) {
 		}()
 	}
 	deadline := time.Now().Add(time.Second)
-	for s.searches.Load() != 2 && time.Now().Before(deadline) {
+	for s.searchesInUse() != 2 && time.Now().Before(deadline) {
 		time.Sleep(time.Millisecond)
 	}
-	if s.searches.Load() != 2 {
+	if s.searchesInUse() != 2 {
 		t.Fatal("fixture did not start both bounded feed reads")
 	}
 	if _, err = s.feedPage("listings")(httptest.NewRequest("GET", "/listings/page", nil)); err == nil {
 		t.Fatal("third feed bypassed admission")
-	} else if e, ok := err.(publicError); !ok || e.Status != 429 {
+	} else if e, ok := err.(publicError); !ok || e.Status != 503 {
 		t.Fatal("unexpected admission error", err)
 	}
 	pingCtx, pingCancel := context.WithTimeout(ctx, time.Second)
@@ -79,13 +83,13 @@ func TestFeedPagesBoundDatabaseWaitAndReleaseAdmission(t *testing.T) {
 			t.Fatal("feed retained database wait beyond its deadline")
 		}
 	}
-	if time.Since(started) > 4*time.Second || s.searches.Load() != 0 {
-		t.Fatal("feed deadline or admission cleanup failed", s.searches.Load())
+	if time.Since(started) > 4*time.Second || s.searchesInUse() != 0 {
+		t.Fatal("feed deadline or admission cleanup failed", s.searchesInUse())
 	}
 	if err = lock.Rollback(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = s.feedPage("sales")(httptest.NewRequest("GET", "/sales/page", nil)); err != nil || s.searches.Load() != 0 {
+	if _, err = s.feedPage("sales")(httptest.NewRequest("GET", "/sales/page", nil)); err != nil || s.searchesInUse() != 0 {
 		t.Fatal("admission did not recover after timed-out reads", err)
 	}
 }
@@ -103,7 +107,7 @@ func TestFeedPagesRejectInvalidQueryBeforeDatabase(t *testing.T) {
 }
 func TestFeedPagesHTTPContractAndScopeBinding(t *testing.T) {
 	db := integrationDB(t)
-	s := Server{DB: db}
+	s := Server{DB: db, searchWait: 10 * time.Millisecond}
 	h := s.Handler()
 	ctx := context.Background()
 	p := strings.Repeat("a", 56)
