@@ -107,7 +107,7 @@ func (e *Engine) cnftHistoricalEvidence(ctx context.Context, m provider.Match, p
 		}
 	}
 	scripts, scriptOK := cnftIndexedRedeemers(redeemersJSON, len(refs), maximumScripts)
-	if len(actorsJSON) > 128 || json.Unmarshal(actorsJSON, &actors) != nil || len(actors) != 1 || !cardano.Policy.MatchString(actors[0]) || actors[0] != strings.ToLower(actors[0]) || json.Unmarshal(referencesJSON, &references) != nil || references == nil || len(references) != 0 || !scriptOK || len(scripts) < 1 || len(scripts) > maximumScripts || scripts[index] != source.Spent.Redeemer {
+	if len(actorsJSON) > 128 || json.Unmarshal(actorsJSON, &actors) != nil || len(actors) > 1 || len(actors) == 0 && len(fullInputs) > 0 && fullInputs[0] || len(actors) == 1 && (!cardano.Policy.MatchString(actors[0]) || actors[0] != strings.ToLower(actors[0])) || json.Unmarshal(referencesJSON, &references) != nil || references == nil || len(references) != 0 || !scriptOK || len(scripts) < 1 || len(scripts) > maximumScripts || scripts[index] != source.Spent.Redeemer {
 		return nil, nil
 	}
 	var minted map[string]string
@@ -204,7 +204,12 @@ func (e *Engine) cnftHistoricalEvidence(ctx context.Context, m provider.Match, p
 			return nil, err
 		}
 	}
-	return &cnftHistoryEvidence{Inputs: inputs, Scripts: scripts, Refs: refs, Source: input, Actor: actors[0], Mints: mints, MintRedeemers: mintRedeemers, Validity: interval, Outputs: actual, Slot: slot}, nil
+	// Legacy buys need no required signer; only that path accepts an empty actor.
+	actor := ""
+	if len(actors) == 1 {
+		actor = actors[0]
+	}
+	return &cnftHistoryEvidence{Inputs: inputs, Scripts: scripts, Refs: refs, Source: input, Actor: actor, Mints: mints, MintRedeemers: mintRedeemers, Validity: interval, Outputs: actual, Slot: slot}, nil
 }
 func cnftSlotMilliseconds(slot *uint64) *big.Int {
 	if slot == nil {
@@ -266,6 +271,9 @@ func cnftPaidPlan(h *cnftHistoryEvidence, order *cardano.CNFTOrder, plan *cardan
 	escrows := map[string]*big.Int{}
 	unit := order.Policy + order.Name
 	moved := false
+	// The legacy validator checks payment keys and amounts, not output positions
+	// or stake credentials, so each fixed payout may be any distinct output.
+	used := map[int]bool{}
 	for index, out := range plan.Outputs {
 		if out.DatumCBOR != "" {
 			d, e := cardano.ParseCNFTExchangerDatum(out.Datum)
@@ -284,11 +292,15 @@ func cnftPaidPlan(h *cnftHistoryEvidence, order *cardano.CNFTOrder, plan *cardan
 		}
 		cnftAddValue(wanted[key], out.Value)
 		if index < plan.ExactPayoutCount {
-			if index >= len(h.Outputs) {
-				return false
+			found := false
+			for position, actual := range h.Outputs {
+				if used[position] || order.Legacy == nil && position != index || cnftKey(actual.Address) != key || actual.DatumHash != "" || actual.Datum != nil || len(actual.Assets) != 0 || actual.Quantity("lovelace").Cmp(out.Value[""]) != 0 {
+					continue
+				}
+				used[position], found = true, true
+				break
 			}
-			actual := h.Outputs[index]
-			if cnftKey(actual.Address) != key || actual.DatumHash != "" || actual.Datum != nil || len(actual.Assets) != 0 || actual.Quantity("lovelace").Cmp(out.Value[""]) != 0 {
+			if !found {
 				return false
 			}
 		}
@@ -384,6 +396,9 @@ func (e *Engine) cnftSaleEvidence(ctx context.Context, m provider.Match, produce
 	if proof, handled, err := e.cnftAuctionHistoricalEvidence(ctx, m, produced); handled || err != nil {
 		return proof, err
 	}
+	if proof, handled, err := e.cnftLegacyBuyEvidence(ctx, m, produced); handled || err != nil {
+		return proof, err
+	}
 	if proof, handled, err := e.cnftValueHistoricalEvidence(ctx, m, produced); handled || err != nil {
 		return proof, err
 	}
@@ -444,6 +459,61 @@ func (e *Engine) cnftSaleEvidence(ctx context.Context, m provider.Match, produce
 		action = "accept"
 	}
 	return SpendEvidence{Action: action, Unit: unit, PriceLovelace: order.Price.String(), PriceAssets: append([]cardano.Asset(nil), order.PriceAssets...)}, nil
+}
+
+// A legacy buy of one NFT is proven by its own source, payouts and delivery.
+// Buyer wallet inputs are not retained history and the validator needs no
+// required signer, so the buyer is the key that receives the NFT. Anything this
+// cannot prove is left to the complete-Value path.
+func (e *Engine) cnftLegacyBuyEvidence(ctx context.Context, m provider.Match, produced []provider.Match) (SpendEvidence, bool, error) {
+	none := SpendEvidence{}
+	profile, err := cardano.MarketProfileForAddress(m.Address, e.Provider.Config.Public.Network)
+	if err != nil || profile.ID != "cnft-v1" && profile.ID != "cnft-v2" || m.Spent == nil {
+		return none, false, nil
+	}
+	raw, err := cardano.Datum(m.Spent.Redeemer)
+	branch, fields, ok := cardano.Constr(raw)
+	if err != nil || !ok || branch != 1 || len(fields) != 0 {
+		return none, false, nil
+	}
+	h, err := e.cnftHistoricalEvidence(ctx, m, produced)
+	if err != nil || h == nil {
+		return none, false, err
+	}
+	if len(h.Source.Assets) != 1 || h.Source.Assets[0].Quantity != "1" {
+		return none, false, nil
+	}
+	unit := h.Source.Assets[0].Unit
+	order, err := cardano.DecodeCNFTOrder(h.Source, profile.ID, e.Provider.Config.Public.Network)
+	if err != nil || order.Legacy == nil || order.RecoveryOnly || order.Policy+order.Name != unit || e.isFeeReceiptPolicy(order.Policy) {
+		return none, false, nil
+	}
+	if q := h.Mints[unit]; q != nil && q.Sign() != 0 {
+		return none, false, nil
+	}
+	buyer := ""
+	for _, out := range h.Outputs {
+		if out.Quantity(unit).Sign() != 0 {
+			buyer = cnftKey(out.Address)
+			break
+		}
+	}
+	if buyer == "" || buyer == order.Owner || h.Actor != "" && h.Actor != buyer {
+		return none, false, nil
+	}
+	actor, err := cardano.FromKeys(buyer, "", "mainnet")
+	if err != nil {
+		return none, false, nil
+	}
+	plan, err := cardano.PlanCNFTLegacySpend(h.Source, profile.ID, "mainnet", actor, "buy", unit)
+	if err != nil || !cnftSameData(raw, plan.Redeemer) || !cnftPaidPlan(h, order, plan) {
+		return none, false, nil
+	}
+	manifest, err := cardano.CNFTValueManifest(h.Source, order, nil, "")
+	if err != nil {
+		return none, false, nil
+	}
+	return SpendEvidence{Action: "buy", OrderID: manifest.OrderID, Members: []cardano.Asset{{Unit: unit, Quantity: "1"}}, Unit: unit, PriceLovelace: order.Price.String()}, true, nil
 }
 
 // The immutable Exchanger outputs reveal the two Activity escrow preimages.

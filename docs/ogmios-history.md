@@ -177,6 +177,18 @@ the stability ceiling also proves empty slots through that ceiling; this coverag
 is recorded separately from the last actual block slot. Neither an empty MiniKupo
 response nor its `/health` response can advance this watermark.
 
+### Legacy CNFT.io buys
+
+A v1/v2 buy of one NFT is proven by its own source, redeemer, payouts and NFT
+delivery. It needs no required signer or retained buyer inputs; the buyer is the
+key receiving the NFT, and exact payouts are matched by payment key in any output
+order. Multi-asset sources keep the complete-Value proof.
+
+After startup the broker makes one pass over retained spent v1/v2 outputs and
+turns a proven buy recorded as `unlist` into its sale. It reads no chain
+provider, skips what it cannot prove and is safe to rerun. The pass ends with the
+log line `cnft sale repair finished`.
+
 ### Legacy JPG BuySell settlement
 
 The pinned Plutus V1 BuySell script

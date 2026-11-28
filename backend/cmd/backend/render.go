@@ -254,6 +254,7 @@ func runRenderBroker(ctx, startup context.Context, db *store.DB, c config.Config
 	if err != nil {
 		return err
 	}
+	go indexer.RunCNFTSaleRepair(ctx, market)
 	return superviseRender(ctx, 35*time.Second,
 		func(ctx context.Context) error {
 			return indexer.RunContinuousWithDrain(ctx, chain, market, 30*time.Second)
