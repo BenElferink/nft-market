@@ -580,7 +580,13 @@ one output and at most32 unit entries (at most128 reference/user projections) pe
 lease-fenced commit, retaining an outref/array-offset cursor in each continuation.
 Projection and continuation either commit together or roll back. Jobs resume after
 restart, read current unspent references, and preserve burns and owner-controlled
-collection fields. This is eventual local repair; the source cursor does not wait
+collection fields. Before taking the global history lock that discovery commits
+wait on, each output step checks whether any output after its cursor is still
+unspent and holds a CIP-68 reference unit; almost every revealed datum belongs to
+market or dependency outputs with none, and that job then finishes without the
+lock and without a continuation (#335). Discovery projects a reference output it
+adds itself; only the venue backfill, which projects no metadata, adds outputs
+the job could otherwise have waited for. This is eventual local repair; the source cursor does not wait
 for the complete dependency cohort. Tests use only disposable local PostgreSQL; production index installation and
 backfill remain separate operator actions.
 

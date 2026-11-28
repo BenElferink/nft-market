@@ -15,6 +15,14 @@ import (
 
 const datumMetadataUnits = 32
 
+// datumMetadataPendingSQL is true when the outref walk from $2 would project
+// anything: an output with datum hash $1 after $2 that is still live and holds
+// a CIP-68 reference unit (referenceUnit: bytes 56..64 are 000643b0). It reads
+// the same chain_history_datum_metadata_page index range as the walk.
+const datumMetadataPendingSQL = `SELECT EXISTS(SELECT FROM chain_history_outputs o
+ WHERE o.body->>'datum_hash'=$1 AND o.outref>$2 AND o.spent_slot IS NULL
+ AND EXISTS(SELECT FROM unnest(o.units) u WHERE length(u)>=64 AND substr(u,57,8)='000643b0'))`
+
 func enqueueDatumMetadata(ctx context.Context, q store.Querier, w Work) error {
 	w.Kind = "chain-datum-metadata"
 	_, err := queue.Enqueue(ctx, q, "chain-indexer-asset", w, "datum-metadata:"+w.TxHash+":"+w.Item+":"+strconv.FormatInt(w.Start, 10), 0)
@@ -28,10 +36,32 @@ func (e *Engine) repairDatumMetadata(ctx context.Context, j *queue.Job, w Work) 
 		return errors.New("invalid metadata datum repair cursor")
 	}
 	return e.Queue.Commit(ctx, j, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(714903519)"); err != nil {
+		if err := baseline.VerifyMetadataDatumIndex(ctx, tx); err != nil {
 			return err
 		}
-		if err := baseline.VerifyMetadataDatumIndex(ctx, tx); err != nil {
+		// Almost every revealed datum belongs to market or dependency outputs
+		// with no live CIP-68 reference token, and the walk below projects
+		// nothing for them. Decide that before the global history lock, which
+		// every discover commit waits on (#335). The datum row committed before
+		// this job. A discover commit that adds a qualifying output later, even
+		// one in flight now, projects it itself from the stored datum; an output
+		// spent later only stops qualifying, and spends are never undone. The
+		// one writer that adds outputs without projecting them, the venue
+		// backfill, could add a qualifying output in flight that the locked walk
+		// would have waited for; its outputs sit at venue addresses and their
+		// metadata is never projected from the backfill otherwise either.
+		// Unit-page continuations (Start > 0) resume a qualifying output and keep
+		// the locked path.
+		if w.Start == 0 {
+			var pending bool
+			if err := tx.QueryRow(ctx, datumMetadataPendingSQL, w.TxHash, w.Item).Scan(&pending); err != nil {
+				return err
+			}
+			if !pending {
+				return nil
+			}
+		}
+		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(714903519)"); err != nil {
 			return err
 		}
 		var outref string
