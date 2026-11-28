@@ -52,6 +52,8 @@ func TestDeskUnitsPageLikeTheUnboundedQuery(t *testing.T) {
 	for _, name := range []string{"03", "05", "61", "fe"} {
 		listing(p+name, p, nil) // listed units without an asset row interleave with assets
 	}
+	dup := Document{"id": p + "03#relist", "utxo": Document{"txHash": zeroHash, "index": 99}}
+	listing(p+"03", p, dup) // a second listing row for the same unit must not use up the arm's limit
 	listing(p+"06", p, nil)                                 // listed unit that has an asset row: one entry
 	listing(p+"0014df1001", p, nil)                         // CIP-68 user-token label: excluded
 	listing(p+"77", p, Document{"marketOrder": Document{}}) // market order: excluded
@@ -69,6 +71,20 @@ func TestDeskUnitsPageLikeTheUnboundedQuery(t *testing.T) {
 		}
 	}
 	refresh(t, db, p)
+	// A policy known only through listings, one unit listed twice.
+	q := "bb" + strings.Repeat("0", 54)
+	for _, name := range []string{"01", "02", "03"} {
+		listing(q+name, q, nil)
+	}
+	listing(q+"01", q, Document{"id": q + "01#relist", "utxo": Document{"txHash": zeroHash, "index": 98}})
+	for _, limit := range []int{1, 2, 3} {
+		for offset := 0; offset <= 3; offset++ {
+			want := deskUnits(t, db, legacyDeskUnitsSQL, q, limit, offset)
+			if got := deskUnits(t, db, deskUnitsSQL, q, limit, offset); !slices.Equal(got, want) {
+				t.Fatalf("listings-only policy limit=%d offset=%d: got %v, want %v", limit, offset, got, want)
+			}
+		}
+	}
 	desk, err := db.Desk(ctx, p, 3, 0)
 	if err != nil {
 		t.Fatal(err)
