@@ -216,7 +216,13 @@ Rotate it without exposing the value in chat, logs or commits:
 Verify native baseline identity/grants, mandatory private SQL TLS, exact mTLS
 peer and role denials, rotating OIDC token refresh, immutable S3 version reads,
 wallet authentication, and activation-off submission/signing denial. Public
-web services use `/health/ready`; private service port checks do not establish
+web services use `/health/ready`. The API's readiness never waits for a pool
+connection: a pool whose every connection is busy reports ready, and a failing
+database probe fails readiness only after 30 seconds of consecutive failures
+(at once before the first healthy probe, so a new deploy that cannot reach the
+database takes no traffic). Render routes nothing to an instance that fails
+readiness, so with one instance a failed probe is itself an outage (#373).
+Private service port checks do not establish
 authenticated application readiness, so probe them with the authorized mTLS
 client identity.
 
