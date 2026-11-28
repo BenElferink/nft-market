@@ -453,6 +453,11 @@ func TestReadCacheServesLastGoodCopyWhenReloadFails(t *testing.T) {
 	if fresh := cachedTestRead(s, "https://api.example/feed", nil, fn); fresh.Code != 200 || fresh.Body.String() == good.Body.String() {
 		t.Fatal("successful reload did not replace the stale copy")
 	}
+	now = now.Add(6 * time.Second) // expired, still inside its stale window
+	again := cachedTestRead(s, "https://api.example/feed", nil, fn)
+	if st := s.PublicReadCacheStats(); again.Code != 200 || st.Entries != 1 || st.Bytes != len(again.Body.Bytes()) {
+		t.Fatalf("revalidated key double-counted: %+v", st)
+	}
 	if s.PublicReadCacheStats().Stale != 1 {
 		t.Fatalf("stale answers = %d", s.PublicReadCacheStats().Stale)
 	}

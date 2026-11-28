@@ -417,6 +417,12 @@ func (s *Server) loadReadRepresentation(key string, flight *readFlight, r *http.
 	if response.status == 200 && r.Context().Err() == nil && !flight.abandoned && value.size() <= maxReadCacheEntryBytes {
 		c.sequence++
 		value.used = c.sequence
+		// Expired entries stay for stale-if-error, so replace this key's entry
+		// explicitly: its bytes must not be counted twice.
+		if previous := c.entries[key]; previous != nil {
+			c.bytes -= previous.size()
+			delete(c.entries, key)
+		}
 		for len(c.entries) >= maxReadCacheEntries || c.bytes+value.size() > maxReadCacheBytes {
 			var victim string
 			var oldest uint64 = ^uint64(0)
