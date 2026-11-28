@@ -586,6 +586,38 @@ func TestCNFTLegacyBuyAsSubmittedOnMainnet(t *testing.T) {
 				if short && proof.Action != "" || !short && (proof.Action != "buy" || proof.Unit != cnftHistoryNFT || proof.PriceLovelace != order.Price.String()) {
 					t.Fatal("legacy buy recognition", proof)
 				}
+				if short {
+					return
+				}
+				// A spend recorded as an unlist before #413 becomes one sale, once.
+				ctx := context.Background()
+				listing, _, err := e.decoded(ctx, source, "cnftio")
+				if err != nil {
+					t.Fatal(err)
+				}
+				listing["postedAt"] = listing["listedAt"]
+				away := []TxOutput{}
+				for _, m := range outputs {
+					u := m.UTxO()
+					for _, a := range u.Assets {
+						away = append(away, TxOutput{u.Address, big.NewInt(0), []string{a.Unit}})
+					}
+				}
+				for _, event := range EventsFromSpend(source.Spent.TxHash, SlotTime(source.Spent.Slot, "mainnet"), []store.Document{listing}, nil, nil, nil, away, e.Watch()) {
+					if err = PersistEvent(ctx, e.DB.Pool, event); err != nil {
+						t.Fatal(err)
+					}
+				}
+				for _, want := range []int{1, 0} {
+					n, err := e.RepairCNFTSales(ctx)
+					var sales, unlists int
+					if err == nil {
+						err = e.DB.Pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM sales),(SELECT count(*) FROM activity WHERE kind='unlist')`).Scan(&sales, &unlists)
+					}
+					if err != nil || n != want || sales != 1 || unlists != 0 {
+						t.Fatal("repair", n, want, sales, unlists, err)
+					}
+				}
 			})
 		}
 	}
