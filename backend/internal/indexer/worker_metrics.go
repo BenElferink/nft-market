@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"runtime"
+	"strings"
 	"syscall"
 	"time"
 
@@ -12,6 +13,10 @@ import (
 	"github.com/benelferink/nft-market/backend/internal/store"
 	"github.com/jackc/pgx/v5"
 )
+
+// freshnessWarningEvery rate-limits the freshness warning to one line per
+// five minutes; every snapshot still carries the numbers.
+const freshnessWarningEvery = 5 * time.Minute
 
 var workerQueues = []string{"chain-indexer-discover", "chain-indexer-policy", "chain-indexer-asset", "market-indexer", "market-indexer-item"}
 
@@ -42,6 +47,26 @@ type WorkerMetrics struct {
 	ChainTip          *WorkerChainTip      `json:"chainTip,omitempty"`
 	HistoryCursor     *WorkerHistoryCursor `json:"historyCursor,omitempty"`
 	LastPull          *WorkerLastPull      `json:"lastPull,omitempty"`
+	// Additive (schema version 1): shared-pool contention and per-queue job
+	// cost since the previous snapshot, and market freshness (#388).
+	SQLPool         WorkerPoolStats        `json:"sqlPool"`
+	Jobs            []WorkerJobStats       `json:"jobs"`
+	MarketFreshness *WorkerMarketFreshness `json:"marketFreshness,omitempty"`
+}
+
+// WorkerMarketFreshness compares what the market projection can show with the
+// chain tip. With history ingestion the market reads only retained history, so
+// HistoryLagSeconds (tip slot minus covered slot, one slot per second) bounds
+// how stale every sale, listing and offer is. ActivityLagSeconds is the tip's
+// time minus the newest recorded activity; it also grows on quiet venues, so
+// it is evidence, not the alert.
+type WorkerMarketFreshness struct {
+	CoveredSlot        *int64     `json:"coveredSlot"`
+	CoveredAt          *time.Time `json:"coveredAt"`
+	NewestActivityAt   *time.Time `json:"newestActivityAt"`
+	NewestSaleAt       *time.Time `json:"newestSaleAt"`
+	HistoryLagSeconds  *int64     `json:"historyLagSeconds"`
+	ActivityLagSeconds *int64     `json:"activityLagSeconds"`
 }
 
 // The durable history cursor, read once per snapshot so every process reports
@@ -100,7 +125,10 @@ func collectWorkerMetrics(ctx context.Context, e *Engine, status *WorkerStatus, 
 	var memory runtime.MemStats
 	runtime.ReadMemStats(&memory)
 	m.GoHeapBytes, m.GoMemoryBytes = memory.HeapAlloc, memory.Sys
-	m.SQLConnections, m.SQLMaxConnections = e.DB.Pool.Stat().TotalConns(), e.DB.Pool.Config().MaxConns
+	stat := e.DB.Pool.Stat()
+	m.SQLConnections, m.SQLMaxConnections = stat.TotalConns(), e.DB.Pool.Config().MaxConns
+	m.SQLPool = status.samplePool(stat)
+	m.Jobs = status.drainJobs()
 	if m.Queues, err = e.Queue.Metrics(ctx, workerQueues); err != nil {
 		return m, err
 	}
@@ -108,20 +136,78 @@ func collectWorkerMetrics(ctx context.Context, e *Engine, status *WorkerStatus, 
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return m, err
 	}
+	var covered *int64
 	if e.historyEnabled() {
 		var cursor WorkerHistoryCursor
-		var updated int64
-		err = e.DB.Pool.QueryRow(ctx, `SELECT height,slot,updated_at FROM chain_history_cursor WHERE chain='cardano'`).Scan(&cursor.Height, &cursor.Slot, &updated)
+		var updated, coveredSlot int64
+		err = e.DB.Pool.QueryRow(ctx, `SELECT height,slot,updated_at,covered_slot FROM chain_history_cursor WHERE chain='cardano'`).Scan(&cursor.Height, &cursor.Slot, &updated, &coveredSlot)
 		if err == nil {
 			cursor.UpdatedAt = time.UnixMilli(updated).UTC()
 			m.HistoryCursor = &cursor
+			covered = &coveredSlot
 		} else if !errors.Is(err, pgx.ErrNoRows) {
 			return m, err
 		}
 	}
+	if m.MarketFreshness, err = marketFreshness(ctx, e, m.ChainTip, covered); err != nil {
+		return m, err
+	}
 	m.SourceLease.ThisOwner = m.SourceLease.Owner == m.ProcessID
 	m.Ready = m.ChainReady && m.MarketReady && m.SourceLease.Live
 	return m, nil
+}
+
+// marketFreshness reads the newest activity and sale through their
+// (chain, time DESC) indexes: two index-only top-1 probes per snapshot.
+func marketFreshness(ctx context.Context, e *Engine, tip *WorkerChainTip, covered *int64) (*WorkerMarketFreshness, error) {
+	var activityMs, saleMs *int64
+	if err := e.DB.Pool.QueryRow(ctx, `SELECT (SELECT max(at_ms) FROM activity WHERE chain='cardano'),(SELECT max(sold_at_ms) FROM sales WHERE chain='cardano')`).Scan(&activityMs, &saleMs); err != nil {
+		return nil, err
+	}
+	network := e.Provider.Config.Public.Network
+	f := &WorkerMarketFreshness{CoveredSlot: covered}
+	if covered != nil {
+		at := SlotTime(*covered, network)
+		f.CoveredAt = &at
+	}
+	if activityMs != nil {
+		at := time.UnixMilli(*activityMs).UTC()
+		f.NewestActivityAt = &at
+	}
+	if saleMs != nil {
+		at := time.UnixMilli(*saleMs).UTC()
+		f.NewestSaleAt = &at
+	}
+	if tip != nil && tip.Slot > 0 {
+		if covered != nil {
+			lag := max(0, tip.Slot-*covered)
+			f.HistoryLagSeconds = &lag
+		}
+		if f.NewestActivityAt != nil {
+			lag := max(0, int64(SlotTime(tip.Slot, network).Sub(*f.NewestActivityAt)/time.Second))
+			f.ActivityLagSeconds = &lag
+		}
+	}
+	return f, nil
+}
+
+// freshnessLimit is the market freshness target: live work at most an hour
+// behind (#388, carried from #323).
+const freshnessLimit = time.Hour
+
+// freshnessWarnings names each freshness target the snapshot misses. They are
+// logged as one alertable warning so a stale market cannot go unnoticed.
+func freshnessWarnings(m WorkerMetrics) []string {
+	out := []string{}
+	if f := m.MarketFreshness; f != nil && f.HistoryLagSeconds != nil && time.Duration(*f.HistoryLagSeconds)*time.Second > freshnessLimit {
+		out = append(out, "history_behind_tip")
+	}
+	for _, q := range m.Queues {
+		if q.Queue == "market-indexer-item" && time.Duration(q.OldestAgeSeconds*float64(time.Second)) > freshnessLimit {
+			out = append(out, "market_items_behind")
+		}
+	}
+	return out
 }
 
 func publishWorkerMetrics(ctx context.Context, e *Engine, status *WorkerStatus) error {
@@ -135,6 +221,7 @@ func publishWorkerMetrics(ctx context.Context, e *Engine, status *WorkerStatus) 
 // Stopping the process would only drop the source lease (#279).
 func publishWorkerMetricsEvery(ctx context.Context, e *Engine, status *WorkerStatus, interval, attemptTimeout time.Duration) error {
 	cpu := &cpuSample{}
+	var lastFreshnessWarning time.Time
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	defer func() {
@@ -165,6 +252,19 @@ func publishWorkerMetricsEvery(ctx context.Context, e *Engine, status *WorkerSta
 			slog.Warn("continuous worker metrics snapshot failed; retrying", "timeout", errors.Is(err, context.DeadlineExceeded), "sqlstate", sqlClass(err))
 		} else {
 			slog.Info("continuous worker metrics", "snapshot", string(store.JSON(m)))
+			if missed := freshnessWarnings(m); len(missed) > 0 && time.Since(lastFreshnessWarning) >= freshnessWarningEvery {
+				lastFreshnessWarning = time.Now()
+				attrs := []any{"missed", strings.Join(missed, ","), "limit_seconds", int64(freshnessLimit / time.Second)}
+				if f := m.MarketFreshness; f != nil && f.HistoryLagSeconds != nil {
+					attrs = append(attrs, "history_lag_seconds", *f.HistoryLagSeconds)
+				}
+				for _, q := range m.Queues {
+					if q.Queue == "market-indexer-item" {
+						attrs = append(attrs, "item_oldest_seconds", int64(q.OldestAgeSeconds), "item_runnable", q.Runnable)
+					}
+				}
+				slog.Warn("market freshness behind", attrs...)
+			}
 		}
 		select {
 		case <-ctx.Done():

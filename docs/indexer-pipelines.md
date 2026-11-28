@@ -16,7 +16,7 @@ Each engine kicks its pipeline on startup. Durable `chain-start` and `market-sta
 | `chain-indexer-policy` | 1 | 2 | 180 seconds |
 | `chain-indexer-asset` | 1 | 4 | 90 seconds |
 | `market-indexer` | 1 | 2 | 180 seconds |
-| `market-indexer-item` | 1 | 4 | 90 seconds |
+| `market-indexer-item` | half the shared pool (2 of 4) | 4 | 90 seconds |
 
 `chain-indexer-policy` also carries the debounced `collection-refresh` job, which recomputes one policy's whole-collection aggregates and trait facets without the global history lock (see `ogmios-history.md`).
 
