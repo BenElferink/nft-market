@@ -15,7 +15,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/benelferink/nft-market/backend/internal/cardano"
@@ -40,7 +39,9 @@ type Server struct {
 	rateUpdated  time.Time
 	rateRetryAt  time.Time
 	rateLogged   map[string]time.Time
-	searches     atomic.Int32
+	searchSlots  chan struct{}
+	searchOnce   sync.Once
+	searchWait   time.Duration // overrides searchTurnWait in tests
 	sitemapCache sitemapRangeCache
 
 	Authorizer feeauthorizer.Caller

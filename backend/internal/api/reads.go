@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/benelferink/nft-market/backend/internal/cardano"
 	"github.com/benelferink/nft-market/backend/internal/config"
@@ -213,12 +214,46 @@ func (s *Server) activityPage(r *http.Request) (any, error) {
 	}
 	return s.DB.ActivityPage(r.Context(), o)
 }
-func (s *Server) search(r *http.Request) (any, error) {
-	if s.searches.Add(1) > 2 {
-		s.searches.Add(-1)
-		return nil, publicError{429, "Search busy. Try again shortly."}
+
+const (
+	concurrentSearches = 2
+	searchTurnWait     = 8 * time.Second
+)
+
+// searchTurn admits one search or feed read: at most concurrentSearches run at
+// once, so this work cannot occupy the API's whole database pool. A read waits
+// up to searchTurnWait for a turn instead of being refused (#373).
+func (s *Server) searchTurn(ctx context.Context, busy string) (func(), error) {
+	s.searchOnce.Do(func() { s.searchSlots = make(chan struct{}, concurrentSearches) })
+	limit := searchTurnWait
+	if s.searchWait > 0 {
+		limit = s.searchWait
 	}
-	defer s.searches.Add(-1)
+	wait := time.NewTimer(limit)
+	defer wait.Stop()
+	select {
+	case s.searchSlots <- struct{}{}:
+		return func() { <-s.searchSlots }, nil
+	case <-wait.C:
+		return nil, publicError{503, busy}
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+// searchesInUse reports admitted search and feed reads.
+func (s *Server) searchesInUse() int {
+	s.searchOnce.Do(func() { s.searchSlots = make(chan struct{}, concurrentSearches) })
+	return len(s.searchSlots)
+}
+
+func (s *Server) search(r *http.Request) (any, error) {
+	// The read cache coalesces identical queries before this admission.
+	release, err := s.searchTurn(r.Context(), "Search busy. Try again shortly.")
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 	q := r.URL.Query()
 	kind := q.Get("kind")
 	if kind != "" && kind != "collection" && kind != "asset" {

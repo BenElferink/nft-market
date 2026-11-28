@@ -53,11 +53,11 @@ func (s *Server) feedPage(kind string) func(*http.Request) (any, error) {
 		}
 		// Sparse filters may inspect history before LIMIT. Share search's
 		// bulkhead so feed work cannot occupy the entire API database pool.
-		if s.searches.Add(1) > 2 {
-			s.searches.Add(-1)
-			return nil, publicError{429, "Feed busy. Try again shortly."}
+		release, err := s.searchTurn(r.Context(), "Feed busy. Try again shortly.")
+		if err != nil {
+			return nil, err
 		}
-		defer s.searches.Add(-1)
+		defer release()
 		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 		defer cancel()
 		return s.DB.MarketFeedPage(ctx, kind, o)
