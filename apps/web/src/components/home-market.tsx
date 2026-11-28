@@ -3,6 +3,7 @@
 import type { Sale } from "@aggro/types";
 import { compactNumber, formatAda } from "@aggro/tx";
 import type { LatestMint, RankedCollection } from "@/lib/catalog-types";
+import { ChainCoverage } from "@/components/site-about";
 import { HomeMarketIntro } from "@/components/home-market-intro";
 import { TopSoldDesk } from "@/components/top-sold-desk";
 import { TopCollectionsDesk } from "@/components/top-collections-desk";
@@ -26,6 +27,7 @@ export function HomeMarket({ windows, salesWindows, mintImages, stats, collectio
       <div className={`glass market-glass ${styles.hero}`} data-testid="home-market-hero">
         <HomeMarketIntro />
         <div className={styles.heading}>
+          <div className={styles.chains} data-testid="market-chains"><ChainCoverage /></div>
           <dl className={styles.summary} aria-label="Global market totals">
             <div><dt>24h volume</dt><dd>{stats.volume24hLovelace === null ? "—" : formatAda(stats.volume24hLovelace)}</dd></div>
             <div><dt>Offer TVL</dt><dd>{stats.offerTvlLovelace === null ? "—" : formatAda(stats.offerTvlLovelace)}</dd></div>
