@@ -72,7 +72,9 @@ export function createTransport(base: string, options: RequestOptions & { fetche
       }
       input.onResponse?.(response);
       const transient = [429, 502, 503, 504].includes(response.status);
-      const retryAfter = Number(response.headers.get("retry-after"));
+      // A missing or empty header is no hint (Number(null) would be 0 s).
+      const header = response.headers.get("retry-after")?.trim();
+      const retryAfter = header ? Number(header) : NaN;
       const retryAfterMs = Number.isFinite(retryAfter) && retryAfter >= 0 ? retryAfter * 1000 : undefined;
       try {
         const reader = response.body?.getReader();

@@ -160,6 +160,11 @@ describe("public API transport", () => {
       .mockResolvedValueOnce(json({ listings: ["recovered"] }));
     await expect(createAPIClient("https://api.example", { fetcher }).home()).resolves.toEqual({ listings: ["recovered"] });
     expect(fetcher).toHaveBeenCalledTimes(4);
+    // A 502 without Retry-After (Render's proxy) still backs off.
+    const timed = vi.fn<typeof fetch>().mockResolvedValueOnce(new Response("bad gateway", { status: 502 })).mockResolvedValueOnce(json({}));
+    const started = Date.now();
+    await createAPIClient("https://api.example", { fetcher: timed }).home();
+    expect(Date.now() - started).toBeGreaterThanOrEqual(200);
   });
 
   it("never retries a permanent failure, a write or past its deadline", async () => {
