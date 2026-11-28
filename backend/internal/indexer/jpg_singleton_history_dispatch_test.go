@@ -264,7 +264,13 @@ func checkJPGStrictSingletonMissingEvidence(t *testing.T, e *Engine, f jpgStrict
 				t.Fatal(err)
 			}
 			proof, err := e.spendEvidence(ctx, source, "jpg-v2", outputs)
-			if err != nil || proof.Action != "" || proof.OrderID != "" || len(proof.Members) != 0 {
+			// An ordinary ask buy needs no buyer funding (#412): history
+			// does not retain it. Every other gap still proves nothing.
+			if test.name == "missing-funding-creator" && f.action == "buy" {
+				if err != nil || proof.Action != "buy" || proof.OrderID == "" {
+					t.Fatal("ordinary buy without retained funding", proof, err)
+				}
+			} else if err != nil || proof.Action != "" || proof.OrderID != "" || len(proof.Members) != 0 {
 				t.Fatal("missing evidence borrowed a weaker singleton proof", proof, err)
 			}
 			if _, err = e.DB.Pool.Exec(ctx, test.restore, test.restored...); err != nil {
