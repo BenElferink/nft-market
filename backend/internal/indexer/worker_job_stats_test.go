@@ -3,6 +3,7 @@ package indexer
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -11,6 +12,7 @@ import (
 	"github.com/benelferink/nft-market/backend/internal/queue"
 	"github.com/benelferink/nft-market/backend/internal/store"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 func TestWorkerJobStatsRecordDrainAndBoundKinds(t *testing.T) {
@@ -183,5 +185,71 @@ func TestWorkerRecordsJobOutcomes(t *testing.T) {
 	stats := e.WorkerStatus.drainJobs()
 	if len(stats) != 1 || stats[0].Kind != "scan-output" || stats[0].Done != 2 || stats[0].Abandoned != 1 || stats[0].MaxMs < 20 {
 		t.Fatalf("outcomes %+v", stats)
+	}
+}
+
+func TestRestoreJobsMergesAnUnpublishedInterval(t *testing.T) {
+	s := &WorkerStatus{}
+	spend := store.JSON(Work{Kind: "spend-tx"})
+	s.recordJob("market-indexer-item", spend, jobDone, 3*time.Second)
+	lost := s.drainJobs()
+	s.recordJob("market-indexer-item", spend, jobFailed, 5*time.Second)
+	s.restoreJobs(lost)
+	s.restoreJobs(nil)
+	var nilStatus *WorkerStatus
+	nilStatus.restoreJobs(lost)
+	got := s.drainJobs()
+	if len(got) != 1 || got[0].Done != 1 || got[0].Failed != 1 || got[0].TotalMs != 8000 || got[0].MaxMs != 5000 {
+		t.Fatalf("merged %+v", got)
+	}
+}
+
+// A deadlock victim is returned to its queue without spending an attempt and
+// retried, instead of being recorded as a data failure.
+func TestWorkerRetriesDeadlockVictimWithoutSpendingAnAttempt(t *testing.T) {
+	e := integrationEngine(t)
+	ctx := context.Background()
+	const name = "market-indexer-item"
+	e.WorkerStatus = &WorkerStatus{}
+	if _, err := queue.Enqueue(ctx, e.DB.Pool, name, Work{Kind: "spend-tx"}, "deadlock-victim", 0); err != nil {
+		t.Fatal(err)
+	}
+	var calls int
+	e.processOverride = func(ctx context.Context, j *queue.Job) error {
+		calls++
+		if calls == 1 {
+			return fmt.Errorf("commit: %w", &pgconn.PgError{Code: "40P01", Message: "deadlock detected"})
+		}
+		if j.Attempts != 1 {
+			return fmt.Errorf("retry saw attempts %d", j.Attempts)
+		}
+		return e.Queue.Commit(ctx, j, func(pgx.Tx) error { return nil })
+	}
+	workerCtx, stop := context.WithCancel(ctx)
+	done := make(chan error, 1)
+	go func() { done <- e.worker(workerCtx, name) }()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		var open int
+		if err := e.DB.Pool.QueryRow(ctx, `SELECT count(*) FROM indexer_jobs WHERE queue=$1 AND finished_at IS NULL`, name).Scan(&open); err != nil {
+			t.Fatal(err)
+		}
+		if open == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("deadlock victim never finished")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	stop()
+	<-done
+	var failures int
+	if err := e.DB.Pool.QueryRow(ctx, `SELECT count(*) FROM queue_failures WHERE queue=$1`, name).Scan(&failures); err != nil {
+		t.Fatal(err)
+	}
+	stats := e.WorkerStatus.drainJobs()
+	if failures != 0 || len(stats) != 1 || stats[0].Abandoned != 1 || stats[0].Done != 1 || stats[0].Failed != 0 {
+		t.Fatalf("failures=%d stats=%+v", failures, stats)
 	}
 }

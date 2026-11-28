@@ -128,6 +128,7 @@ func collectWorkerMetrics(ctx context.Context, e *Engine, status *WorkerStatus, 
 	stat := e.DB.Pool.Stat()
 	m.SQLConnections, m.SQLMaxConnections = stat.TotalConns(), e.DB.Pool.Config().MaxConns
 	m.SQLPool = status.samplePool(stat)
+	// Drained here, restored by the publisher if this snapshot is not written.
 	m.Jobs = status.drainJobs()
 	if m.Queues, err = e.Queue.Metrics(ctx, workerQueues); err != nil {
 		return m, err
@@ -234,8 +235,10 @@ func publishWorkerMetricsEvery(ctx context.Context, e *Engine, status *WorkerSta
 	for {
 		checkCtx, cancel := context.WithTimeout(ctx, attemptTimeout)
 		m, err := collectWorkerMetrics(checkCtx, e, status, cpu)
+		written := false
 		if err == nil {
 			_, err = e.DB.Pool.Exec(checkCtx, `INSERT INTO worker_processes(process_id,network,observed_at,metrics) VALUES($1,$2,clock_timestamp(),$3::jsonb) ON CONFLICT(process_id) DO UPDATE SET observed_at=EXCLUDED.observed_at,metrics=EXCLUDED.metrics`, e.ProcessID, m.Network, store.JSON(m))
+			written = err == nil
 		}
 		if err == nil {
 			// Keep a bounded operational history; no indexing evidence is deleted.
@@ -243,6 +246,9 @@ func publishWorkerMetricsEvery(ctx context.Context, e *Engine, status *WorkerSta
 		}
 		cancel()
 		if err != nil {
+			if !written {
+				status.restoreJobs(m.Jobs)
+			}
 			if ctx.Err() != nil {
 				return nil
 			}

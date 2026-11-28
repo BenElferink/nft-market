@@ -47,7 +47,9 @@ type WorkerJobStats struct {
 // WorkerPoolStats is shared-pool contention since the previous snapshot.
 // Acquired is the instantaneous count of checked-out connections (TotalConns
 // only counts open ones, idle included). Waits/WaitMs count acquires that found
-// no idle connection, which is the direct evidence of a saturated pool.
+// no idle connection: they waited for a release or for a new connection to be
+// dialed (after idle reaping, for example). Sustained waits with Acquired at
+// the maximum mean the pool is the limit.
 type WorkerPoolStats struct {
 	Acquired int32 `json:"acquired"`
 	Waits    int64 `json:"waits"`
@@ -127,6 +129,35 @@ func (s *WorkerStatus) drainJobs() []WorkerJobStats {
 		return out[i].Kind < out[j].Kind
 	})
 	return out
+}
+
+// restoreJobs merges an unpublished interval back so a failed snapshot loses
+// no attempts; they are reported with the next one.
+func (s *WorkerStatus) restoreJobs(jobs []WorkerJobStats) {
+	if s == nil || len(jobs) == 0 {
+		return
+	}
+	s.sampler.mu.Lock()
+	defer s.sampler.mu.Unlock()
+	if s.sampler.jobs == nil {
+		s.sampler.jobs = map[jobStatsKey]*WorkerJobStats{}
+	}
+	for _, j := range jobs {
+		key := jobStatsKey{j.Queue, j.Kind}
+		stat := s.sampler.jobs[key]
+		if stat == nil {
+			restored := j
+			s.sampler.jobs[key] = &restored
+			continue
+		}
+		stat.Done += j.Done
+		stat.Failed += j.Failed
+		stat.Deferred += j.Deferred
+		stat.Abandoned += j.Abandoned
+		stat.Rescheduled += j.Rescheduled
+		stat.TotalMs += j.TotalMs
+		stat.MaxMs = max(stat.MaxMs, j.MaxMs)
+	}
 }
 
 // samplePool reports contention since the previous sample. The first sample

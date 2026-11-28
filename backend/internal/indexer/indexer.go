@@ -15,6 +15,7 @@ import (
 	"github.com/benelferink/nft-market/backend/internal/queue"
 	"github.com/benelferink/nft-market/backend/internal/store"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"log/slog"
 	"math/big"
 	"sort"
@@ -273,6 +274,16 @@ func (e *Engine) Run(ctx context.Context, pipeline string) error {
 	}
 }
 
+// sqlContention reports a job transaction aborted only because it lost to a
+// concurrent one: deadlock_detected (40P01) or serialization_failure (40001).
+// The whole transaction rolled back, so the job is returned to its queue
+// without spending a bad-data attempt and retried at once. Concurrent market
+// items can deadlock on collection and volume rows they lock in event order.
+func sqlContention(err error) bool {
+	var pe *pgconn.PgError
+	return errors.As(err, &pe) && (pe.Code == "40P01" || pe.Code == "40001")
+}
+
 // continuousItemWorkers sizes the combined broker's market item workers from
 // its shared SQL pool: half the pool, at least one. Item jobs are mostly
 // provider-bound (datum, liveness and history reads around one short commit),
@@ -357,7 +368,8 @@ func (e *Engine) worker(ctx context.Context, name string) error {
 		if err != nil {
 			failureCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), e.dispositionTimeout())
 			yielded := errors.Is(err, provider.ErrAdmissionLeaseLost) || errors.Is(err, provider.ErrChainSourceYield)
-			if ctx.Err() != nil || yielded || errors.Is(err, store.ErrWorkerLeaseLost) || errors.Is(err, queue.ErrLostClaim) {
+			contended := sqlContention(err)
+			if ctx.Err() != nil || yielded || contended || errors.Is(err, store.ErrWorkerLeaseLost) || errors.Is(err, queue.ErrLostClaim) {
 				abandonErr := e.Queue.Abandon(failureCtx, j)
 				stop()
 				e.WorkerStatus.recordJob(name, j.Payload, jobAbandoned, time.Since(started))
@@ -371,6 +383,10 @@ func (e *Engine) worker(ctx context.Context, name string) error {
 					return err
 				}
 				if yielded && !pause(ctx, 100*time.Millisecond) {
+					return nil
+				}
+				// Let the transaction that won the deadlock commit first.
+				if contended && !pause(ctx, 250*time.Millisecond) {
 					return nil
 				}
 				continue

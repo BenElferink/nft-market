@@ -44,7 +44,14 @@ items get half the shared pool, at least one (two of four connections,
 most one shared connection at a time plus their claim renewal, so a second
 worker overlaps provider latency and keeps one slow settlement item from
 blocking the cheap ones behind it, while the other half stays free for the
-single-worker chain and dispatch queues. The second process can increase projection capacity without opening
+single-worker chain and dispatch queues. The overlap is partial in history
+mode: item reads pass the per-engine history proof gate one at a time, and
+busier item SQL makes the history prefetch skip more often (`pool_busy`), so
+watch `history_behind_tip` and `sqlPool.waits` after a scale change. Two item
+transactions can deadlock on collection or volume rows they lock in event
+order; PostgreSQL aborts one (40P01, or 40001 for a serialization failure), and
+the worker returns that job to its queue without spending an attempt and
+retries it after 250 ms. The second process can increase projection capacity without opening
 a second authoritative chain stream. Request services and workers share the
 provider quotas described in [chain provider evidence](chain-provider-evidence.md).
 Replica count never increases the selected Free allowances.
@@ -171,8 +178,11 @@ process identity and contain:
   stays 1.
 - `sqlPool` (`acquired`, `waits`, `waitMs`): connections checked out at the
   snapshot, and acquires since the previous snapshot that found no idle
-  connection, with their total wait. `sqlConnections` counts open connections,
-  idle included, so it cannot show saturation; `waits` can.
+  connection (waiting for a release or for a new connection to be dialed),
+  with their total wait. `sqlConnections` counts open connections, idle
+  included, so it cannot show saturation; sustained `waits` with `acquired` at
+  the maximum can. A snapshot that is not written keeps its job counts for the
+  next one.
 - `jobs`: one row per queue and work kind with the attempts since the previous
   snapshot by outcome (`done`, `failed`, `deferred`, `abandoned`,
   `rescheduled`) and their `totalMs`/`maxMs`, measured from claim to
