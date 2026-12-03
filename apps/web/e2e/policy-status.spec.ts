@@ -45,7 +45,7 @@ for (const width of [320, 768, 1440]) {
         const dateBox = await date.boundingBox();
         expect(quoteBox && dateBox).toBeTruthy();
         expect(dateBox!.x + dateBox!.width).toBeLessThanOrEqual(quoteBox!.x + quoteBox!.width + 1);
-        await page.locator(".collection-profile").screenshot({ path: `/private/tmp/policy-status-${width}.png` });
+        await page.locator(".collection-profile").screenshot({ path: `${process.env.QA_EVIDENCE_DIR ?? "test-results/policy-status"}/policy-status-${width}.png` });
       }
       expect(await quote.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
