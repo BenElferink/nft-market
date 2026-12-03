@@ -15,7 +15,7 @@ const dedicated = new Map([
   ["playwright.native-venues.config.ts", ["complete-value-venues.spec.ts", "native-venues.spec.ts"]],
   ["playwright.composed-venues.config.ts", ["composed-venues.spec.ts"]],
   ["playwright.staged-venues.config.ts", ["staged-venues.spec.ts"]],
-  ["playwright.storefront-qa.config.ts", ["storefront-experience.spec.ts"]],
+  ["playwright.storefront-qa.config.ts", ["favorites-window-feed.spec.ts", "storefront-experience.spec.ts"]],
   ["scripts/storefront-qa/market-reference.config.mjs", ["market-reference.spec.ts"]],
 ]);
 

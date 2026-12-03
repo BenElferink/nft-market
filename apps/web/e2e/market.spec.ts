@@ -102,10 +102,9 @@ test("listing opens on the asset route", async ({ page }) => {
   expect(title && traits && media && actions).toBeTruthy();
   expect(title!.y).toBeLessThan(traits!.y);
   expect(media!.x).toBeLessThan(title!.x);
-  expect(actions!.y).toBeGreaterThan(title!.y);
-  expect(actions!.x).toBeGreaterThanOrEqual(title!.x - 1);
-  expect(actions!.y + actions!.height).toBeLessThanOrEqual(traits!.y);
-  expect(actions!.y).toBeLessThan(media!.y + media!.height);
+  // #368: market data and actions sit below the divider, under the media/info grid.
+  expect(actions!.y).toBeGreaterThan(traits!.y + traits!.height);
+  expect(actions!.y).toBeGreaterThanOrEqual(media!.y + media!.height);
   const ask = await page.getByTestId("asset-ask").boundingBox();
   expect(ask).toBeTruthy();
   expect(Math.abs(ask!.y - actions!.y)).toBeLessThan(48);

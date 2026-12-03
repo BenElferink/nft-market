@@ -302,7 +302,7 @@ describe("WalletDesk", () => {
   });
 
   it("shows a lookup failure rather than a successful empty holdings state", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => new Response('{"error":"Holdings unavailable."}', { status: 503, headers: { "content-type": "application/json" } })));
+    vi.stubGlobal("fetch", vi.fn(async () => new Response('{"error":"Holdings unavailable."}', { status: 500, headers: { "content-type": "application/json" } })));
     render(<ToastProvider><MockWalletSession><WalletDesk address="addr1mine" listings={[]} /></MockWalletSession></ToastProvider>);
     fireEvent.click(screen.getByRole("tab", { name: /unlisted/i }));
     await waitFor(() => expect(screen.getByText("Wallet lookup failed.")).toBeInTheDocument());

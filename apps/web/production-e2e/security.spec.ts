@@ -14,7 +14,8 @@ test("production CSP permits hydration/theme/navigation and rejects untrusted sc
   expect(csp).not.toContain("'unsafe-eval'");
   expect(csp).not.toMatch(/script-src[^;]*unsafe-inline/);
   const nonce = /'nonce-([^']+)'/.exec(csp)![1];
-  await expect(page.locator("header")).toHaveAttribute("data-ready", "true");
+  // With the API down, server reads retry quietly (#373) before the shell renders.
+  await expect(page.locator("header")).toHaveAttribute("data-ready", "true", { timeout: 20_000 });
   expect(await page.locator("script:not([src])").evaluateAll(scripts => scripts.filter(script => script.textContent?.length).every(script => (script as HTMLScriptElement).nonce.length > 0))).toBe(true);
   expect(await page.evaluate(() => (window as unknown as { cspViolations: string[] }).cspViolations)).toEqual([]);
   for (const width of [320, 768, 1440]) {
@@ -22,8 +23,11 @@ test("production CSP permits hydration/theme/navigation and rejects untrusted sc
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
     if (width !== 768) await page.screenshot({ path: info.outputPath(`production-${width}.png`) });
   }
+  // The color mode control lives in the Menu drawer.
+  await page.getByRole("button", { name: "Menu", exact: true }).click();
   await page.locator('[data-theme-option="dark"]').click();
   await expect(page.locator("html")).toHaveClass(/dark/);
+  await page.keyboard.press("Escape");
   await page.reload({ waitUntil: "domcontentloaded" });
   await expect(page.locator("html")).toHaveClass(/dark/);
   await page.getByRole("link", { name: "Collections", exact: true }).first().click();

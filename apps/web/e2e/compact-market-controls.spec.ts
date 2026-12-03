@@ -82,8 +82,8 @@ for (const touch of [false, true]) for (const theme of ["light", "dark"] as cons
       await prepareDesign(page, theme);
       await page.goto(collectionPath(POLICY_HERO), { waitUntil: "domcontentloaded" });
       await page.locator("header[data-ready=true]").waitFor();
-      // Re-sync is an owner tool; guests get the policy copy utility only.
-      await expect(page.getByRole("button", { name: "Re-sync collection", exact: true })).toHaveCount(0);
+      // #379: the sync cell and its re-sync button render for every viewer; the API authorises writes.
+      await expect(page.getByRole("button", { name: "Re-sync collection", exact: true })).toHaveCount(1);
       for (const control of [page.getByRole("button", { name: "Copy policy ID", exact: true })]) {
         const box = (await control.boundingBox())!;
         expect(box.height).toBe(touch ? 44 : 32);

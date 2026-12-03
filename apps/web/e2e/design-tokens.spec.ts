@@ -22,6 +22,8 @@ test.describe("painted tokens", () => {
   test("switching themes updates semantic paint and restores the previous theme", async ({ page }) => {
     await openDesign(page, "/", "dark");
     const dark = await semanticColors(page);
+    // The color mode control lives in the Menu drawer.
+    await page.getByRole("button", { name: "Menu", exact: true }).click();
     await page.getByRole("radio", { name: "Light", exact: true }).click();
     await expect(page.locator("html")).toHaveClass(/light/);
     const light = await semanticColors(page);

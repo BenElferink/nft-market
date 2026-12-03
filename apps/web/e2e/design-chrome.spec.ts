@@ -35,16 +35,21 @@ test.describe("chrome geometry", () => {
     const colors = await semanticColors(page);
     const search = page.getByTestId("global-search");
     await expect(search).toHaveCSS("border-radius", "12px");
-    const theme = page.getByRole("radiogroup", { name: "Color mode" });
+    // The color mode control lives in the Menu drawer.
+    await page.getByRole("button", { name: "Menu", exact: true }).click();
+    const menu = page.getByTestId("site-menu");
+    const theme = menu.getByRole("radiogroup", { name: "Color mode" });
     await expect(theme).toHaveCSS("border-radius", "12px");
     const themeRadius = await theme.evaluate((el) =>
       Number.parseFloat(getComputedStyle(el).borderRadius),
     );
     expect(themeRadius).toBe(12);
-    await expect(page.getByRole("radio", { name: "Dark" })).toHaveCSS(
+    await expect(menu.getByRole("radio", { name: "Dark" })).toHaveCSS(
       "background-color",
       colors.accent,
     );
+    await page.keyboard.press("Escape");
+    await expect(menu).toBeHidden();
     const connect = page.getByTestId("wallet-button");
     await expect(connect).toHaveClass(/btn-primary/);
     // Labeled desktop actions need breathing room; icon-only mobile controls
@@ -83,10 +88,13 @@ test.describe("chrome geometry", () => {
       cardano,
     );
     await expect(page.getByTestId("wallet-button")).toHaveClass(/btn-primary/);
-    await expect(page.getByRole("radio", { name: "Dark" })).toHaveCSS(
+    await page.getByRole("button", { name: "Menu", exact: true }).click();
+    await expect(page.getByTestId("site-menu").getByRole("radio", { name: "Dark" })).toHaveCSS(
       "background-color",
       cardano,
     );
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("site-menu")).toBeHidden();
     await waitForLiveListings(page);
     await page
       .getByTestId("listing-card")

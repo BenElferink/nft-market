@@ -128,11 +128,11 @@ test("catalog leaderboard filters stay local, clear, and retain canonical keyboa
   await expect(desk.getByTestId("top-collections-filters-open")).toHaveAccessibleName("Filters, 2 active");
   await page.getByTestId("collection-filters-open").click();
   const allFilters = page.getByTestId("collection-filters-drawer");
-  await expect(allFilters.getByRole("radio", { name: "All", exact: true })).toBeChecked();
+  await expect(allFilters.getByRole("radiogroup", { name: "Chain", exact: true }).getByRole("radio", { name: "All", exact: true })).toBeChecked();
   await allFilters.getByRole("button", { name: "Done", exact: true }).click();
   await desk.getByTestId("top-collections-filters-open").click();
   await drawer.getByRole("button", { name: "Clear", exact: true }).click();
-  await expect(drawer.getByRole("radio", { name: "All", exact: true })).toBeChecked();
+  await expect(drawer.getByRole("radiogroup", { name: "Chain", exact: true }).getByRole("radio", { name: "All", exact: true })).toBeChecked();
   await expect(drawer.getByRole("radio", { name: "24h", exact: true })).toBeChecked();
   await expect(drawer.getByRole("button", { name: "Clear", exact: true })).toBeDisabled();
   await page.keyboard.press("Escape");

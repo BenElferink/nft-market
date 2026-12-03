@@ -226,9 +226,10 @@ func TestRenderRequestsRestrictedPG18OwnerWithoutIngestion(t *testing.T) {
 		return w
 	}
 	// Provider identity validation is still mandatory before ownership results.
+	// Since #404 the endpoint answers a typed unknown instead of a 503.
 	wrongNetwork.Store(true)
-	if w := lookup(); w.Code != 503 {
-		t.Fatalf("wrong-network owner admitted: %d", w.Code)
+	if w := lookup(); w.Code != 200 || strings.Contains(w.Body.String(), wallet) || !strings.Contains(w.Body.String(), `"reason":"unavailable"`) {
+		t.Fatalf("wrong-network owner admitted: %d %s", w.Code, w.Body.String())
 	}
 	wrongNetwork.Store(false)
 	w := lookup()
@@ -259,8 +260,10 @@ func TestRenderRequestsRestrictedPG18OwnerWithoutIngestion(t *testing.T) {
 	if _, err := owner.Exec(ctx, revoke); err != nil {
 		t.Fatal(err)
 	}
-	if w := lookup(); w.Code != 503 {
-		t.Fatalf("missing SQL admission admitted owner: %d", w.Code)
+	// Since #404 a failed read answers the recently read owner or a typed
+	// unknown, never a 5xx; the provider must still not be contacted.
+	if w := lookup(); w.Code != 200 || (w.Body.String() != want && !strings.Contains(w.Body.String(), `"reason":"unavailable"`)) {
+		t.Fatalf("missing SQL admission answer: %d %s", w.Code, w.Body.String())
 	}
 	if calls.Load() != before {
 		t.Fatal("missing admission contacted provider")

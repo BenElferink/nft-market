@@ -156,7 +156,7 @@ describe("GlobalSearch", () => {
   it("shows a failure when search errors instead of no matches", async () => {
     vi.stubGlobal(
       "fetch",
-      vi.fn().mockImplementation(async () => new Response('{"error":"Search is unavailable."}', { status: 503, headers: { "content-type": "application/json" } })),
+      vi.fn().mockImplementation(async () => new Response('{"error":"Search is unavailable."}', { status: 500, headers: { "content-type": "application/json" } })),
     );
     render(
       <CatalogViewProvider listings={[]} collections={[]}>
@@ -192,7 +192,7 @@ it("keeps input focus while navigating options and clears with an accessible con
 
 it("allows retrying a failed lookup without changing the query", async () => {
   const fetchMock = vi.fn()
-    .mockResolvedValueOnce(new Response("{}", { status: 503, headers: { "content-type": "application/json" } }))
+    .mockResolvedValueOnce(new Response("{}", { status: 500, headers: { "content-type": "application/json" } }))
     .mockResolvedValueOnce(new Response("[]", { headers: { "content-type": "application/json" } }));
   vi.stubGlobal("fetch", fetchMock);
   renderSearch();
@@ -266,7 +266,7 @@ describe("image rows and the full results page", () => {
   });
 
   it("offers no See all row while searching or after a failure", async () => {
-    vi.stubGlobal("fetch", vi.fn().mockImplementation(async () => new Response("{}", { status: 503, headers: { "content-type": "application/json" } })));
+    vi.stubGlobal("fetch", vi.fn().mockImplementation(async () => new Response("{}", { status: 500, headers: { "content-type": "application/json" } })));
     renderSearch();
     fireEvent.change(screen.getByRole("combobox"), { target: { value: "missing" } });
     expect(screen.queryByTestId("global-search-see-all")).not.toBeInTheDocument();

@@ -5,8 +5,16 @@ export async function assetCard(card: Locator) {
   await expect(card).toHaveAttribute("data-asset-card", "true");
   await expect(card).toHaveClass(/asset-card/);
   await expect(card.locator("a a, a button, a input, a select")).toHaveCount(0);
-  const box = await card.evaluate(element => ({ overflow: element.scrollWidth - element.clientWidth, radius: Number.parseFloat(getComputedStyle(element).borderRadius) }));
-  expect(box.overflow).toBeLessThanOrEqual(1);
+  const box = await card.evaluate(element => {
+    const edge = element.getBoundingClientRect().right;
+    const culprit = Array.from(element.querySelectorAll("*")).find(child => child.getBoundingClientRect().right > edge + 1);
+    return {
+      overflow: element.scrollWidth - element.clientWidth,
+      radius: Number.parseFloat(getComputedStyle(element).borderRadius),
+      culprit: culprit ? `${culprit.tagName.toLowerCase()}.${String(culprit.className)} ${culprit.textContent?.trim().slice(0, 40)}` : "",
+    };
+  });
+  expect(box.overflow, box.culprit).toBeLessThanOrEqual(1);
   expect(box.radius).toBe(20);
   const overlay = card.getByTestId("asset-card-badges");
   await expect(overlay).toHaveCSS("flex-wrap", "nowrap");

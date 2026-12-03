@@ -67,6 +67,10 @@ func TestEmptyTargetRestoreOfOlderDumpThenRetirement(t *testing.T) {
 	}
 	source.Close(ctx)
 	env := []string{"PGHOST=127.0.0.1", "PGPORT=" + base.Port(), "PGUSER=" + base.User.Username(), "PGSSLMODE=disable", "PGGSSENCMODE=disable", "PGPASSFILE=/dev/null"}
+	// CI clusters use password auth; never fall back to a password file.
+	if password, ok := base.User.Password(); ok {
+		env = append(env, "PGPASSWORD="+password)
+	}
 	run := func(name string, args ...string) {
 		t.Helper()
 		cmd := exec.Command(filepath.Join(bin, name), args...)

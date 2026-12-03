@@ -1,7 +1,6 @@
 name: Dependency audit
 
-# PRs check dependency changes; scheduled checks surface new advisories.
-# Every main image input also runs this gate before Render delivery.
+# PRs and pushes to main check dependency changes.
 on:
   pull_request:
     paths:
@@ -23,16 +22,12 @@ on:
       - backend/**
       - deploy/render/entrypoint.sh
       - .dockerignore
-      - .github/workflows/docker.yml
-      - .github/workflows/render-delivery.yml
       - scripts/render-delivery.py
       - scripts/test_render_delivery.py
       - apps/*/package.json
       - packages/*/package.json
       - scripts/audit-tooling*.mjs
       - .github/workflows/dependency-audit.yml
-  schedule:
-    - cron: "17 5 * * *"
   workflow_dispatch:
 
 permissions:

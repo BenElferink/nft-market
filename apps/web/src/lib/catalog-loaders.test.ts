@@ -28,7 +28,7 @@ describe("request-time storefront catalog reads", () => {
   it("leaves hard expiry to HTTP caches and propagates unavailable reads", async () => {
     io.fetcher.mockResolvedValueOnce(json(loaders.EMPTY_CATALOG));
     expect(await loaders.loadShellCatalog()).toEqual(loaders.EMPTY_CATALOG);
-    io.fetcher.mockRejectedValueOnce(new Error("API down"));
+    io.fetcher.mockResolvedValueOnce(json({ error: "API down" }, 500));
     expect((await loaders.loadShellCatalog()).loadError).toBeTruthy();
     io.fetcher.mockResolvedValueOnce(json(loaders.EMPTY_CATALOG));
     expect(await loaders.loadShellCatalog()).not.toHaveProperty("loadError");
@@ -84,10 +84,10 @@ describe("request-time storefront catalog reads", () => {
   });
 
   it("does not replace collection or wallet failures with successful empty results", async () => {
-    io.fetcher.mockImplementation(async () => json({ error: "Market is unavailable." }, 503));
-    await expect(loaders.loadCollectionDesk("a".repeat(56))).rejects.toMatchObject({ status: 503 });
-    await expect(loaders.loadCollections()).rejects.toMatchObject({ status: 503 });
-    await expect(loaders.loadWalletListings("stake1wallet")).rejects.toMatchObject({ status: 503 });
+    io.fetcher.mockImplementation(async () => json({ error: "Market is unavailable." }, 500));
+    await expect(loaders.loadCollectionDesk("a".repeat(56))).rejects.toMatchObject({ status: 500 });
+    await expect(loaders.loadCollections()).rejects.toMatchObject({ status: 500 });
+    await expect(loaders.loadWalletListings("stake1wallet")).rejects.toMatchObject({ status: 500 });
   });
 
   it("uses bounded deduplicated collection batches", async () => {

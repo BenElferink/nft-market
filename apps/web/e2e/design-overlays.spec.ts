@@ -166,7 +166,8 @@ test.describe("overlays", () => {
     await openDesign(page, "/");
     await page.getByTestId("global-search").fill("Aggro Heroes");
     const results = page.getByTestId("global-search-results");
-    const title = results.locator("a span").first();
+    // #340 put a thumbnail first in each row; the title is the truncating span.
+    const title = results.locator("a span.truncate").first();
     await expect(title).toHaveCSS("text-overflow", "ellipsis");
     const resultsBox = await results.boundingBox();
     const fieldBox = await page.getByTestId("global-search").boundingBox();

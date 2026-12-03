@@ -20,9 +20,16 @@ substitution is required for that withdrawal. If the advisory is reported again,
 the tooling gate fails rather than restoring the exception.
 
 The scoped `@typescript-eslint/typescript-estree>minimatch` override selects
-`11.0.1` for [GHSA-g3hv-75wg-m249](https://github.com/isaacs/minimatch/security/advisories/GHSA-g3hv-75wg-m249).
+`11.0.10` for [GHSA-g3hv-75wg-m249](https://github.com/isaacs/minimatch/security/advisories/GHSA-g3hv-75wg-m249).
 The parser's upstream range still selects affected 10.x versions. Its consumer
 uses `minimatch(filePath, pattern, { dot: true })` for default-project admission;
 keep matching and typed-parser admission/rejection checks when updating this
 boundary. Other minimatch consumers retain their own compatible major versions.
 Remove this override once the parser directly requires a patched release.
+
+The December 2026 overrides pin patched transitive releases without changing
+direct dependencies: `ws` 7.5.14 and 8.23.1 (GHSA-37g9-w4hg-h9qr, under
+`@ada-anvil/weld`'s Solana client), `@effect/platform` 0.97.1
+(GHSA-chp3-j5qr-2vfr, under Evolution), `cross-spawn` 7.1.0, `minimatch` 11.0.10
+for every 11.x consumer, and `terser` 5.51.4 (development tooling). Remove each
+once its parent requires a patched release.

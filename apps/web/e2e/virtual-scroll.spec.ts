@@ -71,7 +71,8 @@ async function noOverflow(page: Page, scroller: Locator) {
 
 /** The window feed has no scroll box: the page must fit its width and the mounted rows must not overlap. */
 async function feedFits(page: Page, list: Locator) {
-  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(await page.evaluate(() => window.innerWidth));
+  const culprit = await page.evaluate(() => Array.from(document.body.querySelectorAll("*")).filter(element => element.getBoundingClientRect().right > innerWidth + 1).slice(-1).map(element => `${element.tagName.toLowerCase()}.${String(element.className)} ${element.textContent?.trim().slice(0, 40)}`).join(""));
+  expect(await page.evaluate(() => document.documentElement.scrollWidth), culprit).toBeLessThanOrEqual(await page.evaluate(() => window.innerWidth));
   await expect(list).toHaveCSS("overflow-y", "visible");
   await expect.poll(() => list.locator(":scope > [data-index]").evaluateAll(rows => {
     const boxes = rows.map(row => row.getBoundingClientRect()).sort((a, b) => a.top - b.top);

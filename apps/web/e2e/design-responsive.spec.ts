@@ -7,8 +7,8 @@ for (const theme of ["light", "dark"] as const) {
     page.on("pageerror", error => errors.push(error.message));
     await openDesign(page, collectionPath(POLICY_HERO), theme);
     const quotes = page.locator(".collection-profile").getByTestId("collection-quotes");
-    // A guest sees five cells: the Sync cell is an owner tool.
-    await expect(quotes.locator(":scope > [data-quote]")).toHaveCount(5);
+    // #379: every viewer sees six cells, including Sync.
+    await expect(quotes.locator(":scope > [data-quote]")).toHaveCount(6);
 
     for (const width of [320, 390, 639, 640, 768, 1023, 1024, 1440]) {
       await page.setViewportSize({ width, height: 900 });

@@ -490,7 +490,7 @@ function WalletAsset({
           {canOfferUnlisted ? (
             <Button variant="primary"
               type="button"
-              className="btn-card"
+              className="btn-card min-w-0 max-w-full"
               disabled={!offerUnlistedOk || (session.isConnected && !canPrice)}
               title={
                 offerUnlistedOk
@@ -534,7 +534,7 @@ function WalletAsset({
               }}
             >
               <HandCoins className="size-3.5 shrink-0" aria-hidden="true" />
-              {session.isConnected ? "Offer" : "Connect to offer"}
+              <span className="truncate">{session.isConnected ? "Offer" : "Connect to offer"}</span>
             </Button>
           ) : null}
         </div> : undefined}
