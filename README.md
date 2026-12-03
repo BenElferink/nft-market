@@ -8,20 +8,20 @@ The backend uses one private immutable image for the API, provider broker/indexe
 
 ## Screenshots
 
-The storefront running locally against the repository's fixture API. Collections, prices and artwork are placeholders generated for these captures, not real NFTs or market data.
+The storefront running locally against the repository's fixture API, with real Cardano NFTs: SpaceBudz, Clay Nation and Chilled Kongs assets with their on-chain CIP-25 names, traits and IPFS artwork. Prices, sales and activity are illustrative, not market data.
 
 | Market | Collection |
 | --- | --- |
-| ![Market home, dark theme](docs/screenshots/home-dark.png) | ![Aggro Heroes collection page, dark theme](docs/screenshots/collection-dark.png) |
-| ![Market home, light theme](docs/screenshots/home-light.png) | ![Ion Vault collection page, light theme](docs/screenshots/collection-light.png) |
+| ![Market home, dark theme](docs/screenshots/home-dark.png) | ![SpaceBudz collection page, dark theme](docs/screenshots/collection-dark.png) |
+| ![Market home, light theme](docs/screenshots/home-light.png) | ![Clay Nation collection page, light theme](docs/screenshots/collection-light.png) |
 
 | Asset | Collections |
 | --- | --- |
-| ![Asset page with its current ask, dark theme](docs/screenshots/asset-dark.png) | ![Collections leaderboard and directory, dark theme](docs/screenshots/collections-dark.png) |
+| ![SpaceBud #0 asset page with its current ask, dark theme](docs/screenshots/asset-dark.png) | ![Collections leaderboard and directory, dark theme](docs/screenshots/collections-dark.png) |
 
 | Mobile market | Mobile asset |
 | --- | --- |
-| <img src="docs/screenshots/mobile-home-dark.png" alt="Market home on a phone, dark theme" width="320"> | <img src="docs/screenshots/mobile-asset-light.png" alt="Asset page on a phone, light theme" width="320"> |
+| <img src="docs/screenshots/mobile-home-dark.png" alt="Market home on a phone, dark theme" width="320"> | <img src="docs/screenshots/mobile-asset-light.png" alt="Chilled Kong asset page on a phone, light theme" width="320"> |
 
 ## Workspace
 
