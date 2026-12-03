@@ -22,11 +22,12 @@ import (
 const readonlyPolicy = "8804474d85430846883b804375b26b17c563df2338ea9b46652c3164"
 
 type readonlyWalletFixture struct {
-	mu      sync.Mutex
-	mode    string
-	reads   []store.Document
-	blocked int
-	active  int
+	mu           sync.Mutex
+	mode         string
+	reads        []store.Document
+	blocked      int
+	blockedPaths []string
+	active       int
 }
 
 func newReadonlyWalletFixture() *readonlyWalletFixture {
@@ -62,12 +63,13 @@ func (f *readonlyWalletFixture) control(w http.ResponseWriter, r *http.Request) 
 			respond(w, 405, store.Document{"error": "method"})
 			return true
 		}
-		respond(w, 200, store.Document{"mode": f.mode, "reads": f.reads, "blocked": f.blocked, "active": f.active, "syntheticSession": true, "cryptographicLoginVerified": false})
+		respond(w, 200, store.Document{"mode": f.mode, "reads": f.reads, "blocked": f.blocked, "blockedPaths": f.blockedPaths, "active": f.active, "syntheticSession": true, "cryptographicLoginVerified": false})
 		return true
 	}
-	if (r.Method != http.MethodGet && r.Method != http.MethodHead && r.Method != http.MethodOptions && !(r.Method == http.MethodPost && r.URL.Path == "/loyalty/summary")) || strings.HasPrefix(r.URL.Path, "/transactions/") || strings.HasPrefix(r.URL.Path, "/registry/") || strings.HasPrefix(r.URL.Path, "/chain/") || strings.HasPrefix(r.URL.Path, "/loyalty/") && r.URL.Path != "/loyalty/summary" {
+	if (r.Method != http.MethodGet && r.Method != http.MethodHead && r.Method != http.MethodOptions && !(r.Method == http.MethodPost && (r.URL.Path == "/loyalty/summary" || r.URL.Path == "/collections/batch" || r.URL.Path == "/assets/batch"))) || strings.HasPrefix(r.URL.Path, "/transactions/") || strings.HasPrefix(r.URL.Path, "/registry/") || strings.HasPrefix(r.URL.Path, "/chain/") || strings.HasPrefix(r.URL.Path, "/loyalty/") && r.URL.Path != "/loyalty/summary" {
 		f.mu.Lock()
 		f.blocked++
+		f.blockedPaths = append(f.blockedPaths, r.Method+" "+r.URL.Path)
 		f.mu.Unlock()
 		respond(w, 403, store.Document{"error": "Signing and transaction paths are forbidden in read-only QA."})
 		return true

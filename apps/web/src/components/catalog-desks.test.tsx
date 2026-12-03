@@ -207,7 +207,7 @@ describe("CollectionExplorer", () => {
     });
 
     it("keeps its rows when a later page fails and retries it", async () => {
-      vi.stubGlobal("fetch", vi.fn().mockRejectedValueOnce(new Error("down")).mockImplementation(async () => json(rows(4, 2))));
+      vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(new Response("{}", { status: 500, headers: { "content-type": "application/json" } })).mockImplementation(async () => json(rows(4, 2))));
       render(<CollectionExplorer collections={rows(0, 4)} hasMore />);
       expect(await screen.findByRole("alert")).toHaveTextContent("More results could not be loaded.");
       expect(screen.getByTestId("collection-feed")).toHaveAttribute("data-total", "4");

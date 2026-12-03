@@ -111,12 +111,9 @@ AWS or chain providers. See [database qualification](render-database-baseline.md
 and [backup qualification](render-backups.md). Ordinary package fixtures use `TEST_DATABASE_URL` with the isolated
 `aggro_go_ci` database and install that same fresh baseline.
 
-`docker.yml` builds the single `render-runtime` target for `linux/amd64` and
-`linux/arm64`, including Go commands, the isolated Adder bridge
-and PG18 backup clients. It does not push an image. Explicit publication uses a
-private Docker Hub repository; all three continuous Render roles and the backup
-cron consume the same reviewed immutable digest. `deploy-tools.yml` runs Render Blueprint boundary tests, entrypoint shell syntax
-and qualification-helper compilation.
+The image build (`docker.yml`), Render delivery, Render provider and backup
+qualification, and deploy-tooling workflows were removed when the project was
+discontinued and its hosting deleted; their scripts remain for reference.
 
 These are workflow definitions and local qualification procedures, not evidence
 that hosted checks ran or a deployment succeeded. Preserve required checks and

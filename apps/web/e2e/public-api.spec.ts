@@ -157,8 +157,10 @@ for (const width of [320, 768, 1440]) {
     await expect(
       page.getByRole("heading", { name: "Alpha", exact: true }),
     ).toBeVisible();
+    // #373: the config read retries quietly before reporting the outage.
     await expect(page.getByTestId("trading-status")).toContainText(
       "public API could not be reached",
+      { timeout: 20_000 },
     );
     await page
       .getByTestId("listing-actions")
@@ -179,7 +181,9 @@ test("keyboard search resolves an API-backed asset route", async ({ page }) => {
   await search.fill("Alpha");
   const result = page
     .getByTestId("global-search-results")
-    .getByRole("option", { name: /Alpha/ });
+    .getByRole("option", { name: /Alpha/ })
+    // #340 adds a "See all results" option after the hits.
+    .first();
   await expect(result).toBeVisible();
   await page.keyboard.press("ArrowDown");
   await expect(search).toBeFocused();

@@ -552,6 +552,10 @@ func TestConsoleRetirementRestoresOlderDump(t *testing.T) {
 	raw := os.Getenv("BASELINE_TEST_DATABASE_URL")
 	u, _ := url.Parse(raw)
 	env := []string{"PGHOST=127.0.0.1", "PGPORT=" + u.Port(), "PGUSER=" + u.User.Username(), "PGSSLMODE=disable", "PGGSSENCMODE=disable", "PGPASSFILE=/dev/null"}
+	// CI clusters use password auth; never fall back to a password file.
+	if password, ok := u.User.Password(); ok {
+		env = append(env, "PGPASSWORD="+password)
+	}
 	dump := filepath.Join(t.TempDir(), "old.dump")
 	run := func(name string, args ...string) {
 		t.Helper()

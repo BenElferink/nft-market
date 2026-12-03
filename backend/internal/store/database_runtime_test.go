@@ -10,13 +10,13 @@ import (
 
 func TestRuntimePoolRequiresFiniteWorkloadAllocation(t *testing.T) {
 	c := config.Config{DatabaseURL: "postgres://fixture:synthetic@dpg-fixture/db", DatabaseServerName: "dpg-fixture", Runtime: config.DatabaseRuntime{Platform: config.RuntimeRender, Mode: config.DatabaseRenderTLS, Workload: "api"}}
-	c.DatabaseMaxConnections = 3
+	c.DatabaseMaxConnections = config.APIDatabaseMaxConnections + 1
 	if _, err := databasePoolConfig(c); err == nil {
 		t.Fatal("excess overlap budget admitted")
 	}
-	c.DatabaseMaxConnections = 2
+	c.DatabaseMaxConnections = config.APIDatabaseMaxConnections
 	pc, err := databasePoolConfig(c)
-	if err != nil || pc.MaxConns != 2 || pc.MinConns != 0 || pc.MaxConnIdleTime != 5*time.Minute {
+	if err != nil || pc.MaxConns != config.APIDatabaseMaxConnections || pc.MinConns != 0 || pc.MaxConnIdleTime != 5*time.Minute {
 		t.Fatal("runtime pool bounds", err)
 	}
 	c.Runtime.Workload = "operator"

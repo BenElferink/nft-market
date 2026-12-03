@@ -19,6 +19,7 @@ test.afterEach(async ({ request }) => {
   const evidence = await (await request.get(`${api}/__fixture/readonly`)).json();
   expect(evidence.syntheticSession).toBe(true);
   expect(evidence.cryptographicLoginVerified).toBe(false);
+  expect(evidence.blockedPaths ?? []).toEqual([]);
   expect(evidence.blocked).toBe(0);
 });
 

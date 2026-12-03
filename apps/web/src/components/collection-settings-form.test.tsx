@@ -96,7 +96,7 @@ describe("collection owner public API writes", () => {
   });
 
   it("keeps writes unavailable when current ownership cannot be verified", async () => {
-    const fetcher = vi.fn<typeof fetch>().mockImplementation(async () => json({ error: "Ownership is unavailable." }, 503));
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(async () => json({ error: "Ownership is unavailable." }, 500));
     renderForm(fetcher);
     expect(await screen.findByRole("alert")).toHaveTextContent("Ownership is unavailable.");
     expect(screen.queryByTestId("collection-settings")).not.toBeInTheDocument();

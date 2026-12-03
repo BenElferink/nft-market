@@ -71,8 +71,8 @@ test.describe("page geometry", () => {
     expect(mediaBox!.x).toBeLessThan(titleBox!.x);
     const marketBox = await page.getByTestId("asset-market").boundingBox();
     expect(marketBox).toBeTruthy();
-    expect(marketBox!.x).toBeGreaterThan(mediaBox!.x);
-    expect(marketBox!.y + marketBox!.height).toBeLessThanOrEqual(800);
+    // #368: the market area sits below the media/info grid.
+    expect(marketBox!.y).toBeGreaterThanOrEqual(mediaBox!.y + mediaBox!.height);
     expect(await page.getByTestId("asset-listing").count()).toBe(1);
     await expect(page.getByTestId("asset-owner")).toHaveCSS("font-family", /mono/);
     await expect(page.getByTestId("asset-ask")).toContainText("₳88");
@@ -90,7 +90,7 @@ test.describe("page geometry", () => {
     expect(ownerBox && identityBox && traitsBox).toBeTruthy();
     expect(identityBox!.y).toBeGreaterThan(ownerBox!.y);
     expect(traitsBox!.y).toBeGreaterThan(identityBox!.y);
-    expect(traitsBox!.y).toBeGreaterThan(marketBox!.y);
+    expect(traitsBox!.y).toBeLessThan(marketBox!.y);
   });
 
   test("JPG listings still let you offer on Aggro", async ({ page }) => {

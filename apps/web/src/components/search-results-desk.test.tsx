@@ -42,7 +42,7 @@ describe("SearchResultsDesk", () => {
   });
 
   it("retries a failed section", async () => {
-    vi.stubGlobal("fetch", vi.fn(async (url: string) => String(url).includes("kind=asset") ? new Response("{}", { status: 503, headers: { "content-type": "application/json" } }) : json([])));
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => String(url).includes("kind=asset") ? new Response("{}", { status: 500, headers: { "content-type": "application/json" } }) : json([])));
     render(<SearchResultsDesk />);
     await screen.findByText("Search failed.");
     expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();

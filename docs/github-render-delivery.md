@@ -1,5 +1,7 @@
 # GitHub delivery to Render
 
+> Historical. The `Render delivery` workflow and the Render services were removed when the project was discontinued.
+
 The `Render delivery` workflow is the release path for the four existing inactive
 Render roles. Merge a reviewed PR into `main`; do not build, push or deploy a
 replacement from an operator laptop. Local builds remain useful verification.

@@ -30,7 +30,7 @@ export function FullValue({ value, display, copyLabel, href, external = false, c
         {!href ? <span {...shared} tabIndex={0} className={text}>{display ?? value}</span>
           : external ? <a {...shared} href={href} target="_blank" rel="noopener noreferrer" className={`${text} underline underline-offset-2`}>{display ?? value}</a>
             : <Link {...shared} href={href} aria-label={linkLabel} className={`${text} hover:text-foreground`}>{display ?? value}</Link>}
-        <span id={id} role="tooltip" className="invisible absolute left-0 top-full z-20 w-max max-w-64 break-all rounded-[var(--radius-control)] border border-border bg-surface p-2 text-xs font-medium normal-case text-foreground shadow-lg group-focus-within/value:visible group-hover/value:visible">{value}</span>
+        <span id={id} role="tooltip" className="hidden absolute left-0 top-full z-20 w-max max-w-[min(16rem,calc(100vw-2rem))] break-all rounded-[var(--radius-control)] border border-border bg-surface p-2 text-xs font-medium normal-case text-foreground shadow-lg group-focus-within/value:block group-hover/value:block">{value}</span>
       </span>
       <CopyButton iconOnly value={value} ariaLabel={copyLabel} testId={copyTestId} />
     </span>

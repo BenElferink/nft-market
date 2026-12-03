@@ -2,6 +2,10 @@ package main
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/pbkdf2"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -56,7 +60,9 @@ func TestRetirementCommandsReportFieldsAndStableReasons(t *testing.T) {
 	if _, err = baseline.ApplyProviderRecoveryUpgrade(ctx, owner); err != nil {
 		t.Fatal(err)
 	}
-	const verifier = "SCRAM-SHA-256$32768:AAAAAAAAAAAAAAAAAAAAAA==$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+	// A real verifier for a known test password: CI clusters require password auth.
+	const consolePassword = "console-login-test-only"
+	verifier := scramSHA256Verifier(t, consolePassword)
 	if _, err = owner.Exec(ctx, "SELECT operations.provision_runtime_login('aggro_render_console_login','aggro_render_console',4,$1)", verifier); err != nil {
 		t.Fatal(err)
 	}
@@ -79,7 +85,7 @@ func TestRetirementCommandsReportFieldsAndStableReasons(t *testing.T) {
 	}
 	// Live console session.
 	lu, _ := url.Parse(u.String())
-	lu.User = url.User("aggro_render_console_login")
+	lu.User = url.UserPassword("aggro_render_console_login", consolePassword)
 	session, err := pgx.Connect(ctx, lu.String())
 	if err != nil {
 		t.Fatal("console login connection failed", err)
@@ -159,4 +165,23 @@ func TestUpgradeRefusalShowsOnlyStableCode(t *testing.T) {
 	if got := sanitizeUpgradeError(fmt.Errorf("wrapped: %w", &baseline.Refusal{Code: "external-dependency"})).Error(); got != "fixed owner upgrade refused: external-dependency" {
 		t.Fatal(got)
 	}
+}
+
+// scramSHA256Verifier returns a PostgreSQL SCRAM-SHA-256 verifier for password.
+func scramSHA256Verifier(t *testing.T, password string) string {
+	t.Helper()
+	salt := []byte("aggro-test-salt!")
+	const iterations = 32768 // the provisioning function accepts only this cost
+	salted, err := pbkdf2.Key(sha256.New, password, salt, iterations, sha256.Size)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mac := func(key []byte, message string) []byte {
+		h := hmac.New(sha256.New, key)
+		h.Write([]byte(message))
+		return h.Sum(nil)
+	}
+	stored := sha256.Sum256(mac(salted, "Client Key"))
+	b64 := base64.StdEncoding.EncodeToString
+	return fmt.Sprintf("SCRAM-SHA-256$%d:%s$%s:%s", iterations, b64(salt), b64(stored[:]), b64(mac(salted, "Server Key")))
 }
