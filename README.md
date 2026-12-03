@@ -63,3 +63,7 @@ Provider, database and signing credentials belong to the backend roles. The stor
 - [Storefront deployment](docs/deploy.md), [Render operations](docs/render-runtime.md), [database qualification](docs/render-database-baseline.md) and [backups](docs/render-backups.md)
 
 Source, tests, architecture and operator runbooks live here. Plans, progress, audit evidence and handoffs live in GitHub Issues in this repository; older records are in the private archive ([project directory](https://github.com/BenElferink/linear-archive/blob/main/export/documents/5530c931d106.md), [engineering evidence index](https://github.com/BenElferink/linear-archive/blob/main/export/documents/284651b93400.md)).
+
+## License
+
+[MIT](LICENSE)
