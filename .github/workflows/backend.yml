@@ -68,13 +68,14 @@ jobs:
       - name: Install matching PostgreSQL 18 dump and restore clients
         run: |
           # Official PGDG repository; Ubuntu 24.04's default client is PostgreSQL 16.
+          # Any PostgreSQL 18 minor works against the 18.4 server; PGDG drops old minors.
           sudo install -d /usr/share/postgresql-common/pgdg
           sudo curl --fail --silent --show-error --location https://www.postgresql.org/media/keys/ACCC4CF8.asc -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc
           fingerprint="$(gpg --show-keys --with-colons /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc | awk -F: '$1=="fpr" {print $10; exit}')"
           test "$fingerprint" = B97B0AFCAA1A47F044F244A07FCC7D46ACCC4CF8
           printf '%s\n' 'deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt noble-pgdg main' | sudo tee /etc/apt/sources.list.d/aggro-pgdg.list >/dev/null
           sudo apt-get update -qq
-          sudo apt-get install -y 'postgresql-client-18=18.4-*'
+          sudo apt-get install -y postgresql-client-18
           test -x "$BACKUP_TEST_CLIENT_BIN/pg_dump"
           test -x "$BACKUP_TEST_CLIENT_BIN/pg_restore"
       - name: Module checksums
@@ -120,13 +121,14 @@ jobs:
       - name: Install matching PostgreSQL 18 dump and restore clients
         run: |
           # Official PGDG repository; Ubuntu 24.04's default client is PostgreSQL 16.
+          # Any PostgreSQL 18 minor works against the 18.4 server; PGDG drops old minors.
           sudo install -d /usr/share/postgresql-common/pgdg
           sudo curl --fail --silent --show-error --location https://www.postgresql.org/media/keys/ACCC4CF8.asc -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc
           fingerprint="$(gpg --show-keys --with-colons /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc | awk -F: '$1=="fpr" {print $10; exit}')"
           test "$fingerprint" = B97B0AFCAA1A47F044F244A07FCC7D46ACCC4CF8
           printf '%s\n' 'deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt noble-pgdg main' | sudo tee /etc/apt/sources.list.d/aggro-pgdg.list >/dev/null
           sudo apt-get update -qq
-          sudo apt-get install -y 'postgresql-client-18=18.4-*'
+          sudo apt-get install -y postgresql-client-18
           /usr/lib/postgresql/18/bin/pg_dump --version
           /usr/lib/postgresql/18/bin/pg_restore --version
       - name: Create separate disposable schema and recovery databases

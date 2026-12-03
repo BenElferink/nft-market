@@ -3,6 +3,8 @@ import { afterEach, vi } from "vitest";
 
 // Tests use synthetic immutable scripts independently of canonical operator pins.
 process.env.NEXT_PUBLIC_NETWORK = "mainnet";
+// Media URL expectations use the default API origin, whatever the shell or CI exports.
+process.env.NEXT_PUBLIC_API_URL = "https://api.aggro.pro";
 vi.mock("./packages/tx/src/approved-release.ts", async importOriginal => {
   const actual = await importOriginal<typeof import("./packages/tx/src/approved-release.ts")>();
   const { default: approvedReleases } = await import("./packages/tx/test-fixtures/releases.json");
