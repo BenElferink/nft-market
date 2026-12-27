@@ -2,7 +2,7 @@
 
 The [README](../README.md) describes setup, supported tool versions and workspace
 responsibilities. Use the pinned versions in manifests and CI, install with
-`pnpm install --frozen-lockfile`, and consult the installed framework's
+`bun install --frozen-lockfile`, and consult the installed framework's
 version-matched documentation before changing framework APIs. Next.js includes
 its guides in `apps/web/node_modules/next/dist/docs/`.
 
@@ -105,10 +105,10 @@ boundary conditions and failures. Run broader checks when a shared contract or
 risk warrants them. The [CI reference](ci.md) describes required jobs and their
 path selection; hosted checks and local checks are separate evidence.
 
-The `.husky/pre-push` hook runs `pnpm lint` on every push. It runs
-`pnpm --filter web build` only when the pushed commits touch `apps/web/`,
-`packages/`, `patches/`, root `package.json`, `pnpm-lock.yaml`,
-`pnpm-workspace.yaml`, `.npmrc`, root `tsconfig*.json`, `turbo.json` or the Node
+The `.husky/pre-push` hook runs `bun run lint` on every push. It runs
+`bun run --cwd apps/web build` only when the pushed commits touch `apps/web/`,
+`packages/`, `patches/`, root `package.json`, `bun.lock`,
+`bunfig.toml`, `.npmrc`, root `tsconfig*.json`, `turbo.json` or the Node
 version files. `scripts/pre-push-needs-web-build.mjs` reads git's pre-push ref
 list; a new branch is compared with its merge-base with `origin/main`. If the
 range cannot be determined (unknown remote commit, no `origin/main`, deleted
@@ -119,16 +119,16 @@ Common commands from the repository root:
 
 | Surface | Checks |
 | --- | --- |
-| Storefront and shared TypeScript | `pnpm lint`, `pnpm typecheck`, `pnpm test:unit`, `pnpm build` |
-| Generated public API | `pnpm api:generate`, then inspect generated drift |
-| Browser/Go and release integration | `pnpm test:integration` (requires Go and Aiken) |
-| Contracts and browser compatibility | `pnpm contracts:check`, `pnpm contracts:parity`; rebuild and inspect blueprint drift for contract changes |
+| Storefront and shared TypeScript | `bun run lint`, `bun run typecheck`, `bun run test:unit`, `bun run build` |
+| Generated public API | `bun run api:generate`, then inspect generated drift |
+| Browser/Go and release integration | `bun run test:integration` (requires Go and Aiken) |
+| Contracts and browser compatibility | `bun run contracts:check`, `bun run contracts:parity`; rebuild and inspect blueprint drift for contract changes |
 | Backend | `go -C backend test -race ./...` |
-| Browser fixtures | `pnpm test:e2e`; `PLAYWRIGHT_PUBLIC_RUNTIME=production pnpm test:e2e` uses the production runtime |
-| Real Go API browser fixtures | `pnpm test:e2e:go` with its guarded local database fixture |
+| Browser fixtures | `bun run test:e2e`; `PLAYWRIGHT_PUBLIC_RUNTIME=production bun run test:e2e` uses the production runtime |
+| Real Go API browser fixtures | `bun run test:e2e:go` with its guarded local database fixture |
 
-`pnpm typecheck` generates Next route types before checking the storefront.
-`pnpm test` includes both unit and integration suites. Database integration
+`bun run typecheck` generates Next route types before checking the storefront.
+`bun run test` includes both unit and integration suites. Database integration
 checks require `TEST_DATABASE_URL` pointing at an isolated loopback database
 named `aggro_go_ci`; tests reset fixture schemas and skip without the variable.
 Skipped database tests are a verification gap. Fresh PostgreSQL 18 role,

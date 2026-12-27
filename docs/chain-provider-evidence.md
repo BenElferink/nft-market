@@ -264,7 +264,7 @@ private fixture's bounded process settings before starting parallel suites:
 
 ```sh
 GOMAXPROCS=2 go -C backend test -p=2 -run '^$' ./internal/transactions
-pnpm test:integration
+bun run test:integration
 ```
 
 Use the same pinned Go executable and module/build caches for both commands.

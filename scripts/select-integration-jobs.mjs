@@ -4,7 +4,7 @@ import { pathToFileURL } from 'node:url';
 
 const allJobs = () => ({ browser_tx_go: true, storefront_go_api: true });
 const sharedFiles = new Set([
-  'package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'tsconfig.base.json',
+  'package.json', 'bun.lock', 'bunfig.toml', 'tsconfig.base.json',
   'vitest.config.ts', 'vitest.setup.ts', '.github/workflows/integration.yml',
 ]);
 
@@ -14,7 +14,7 @@ export function selectPaths(paths) {
   const jobs = { browser_tx_go: false, storefront_go_api: false };
   for (const path of paths) {
     if (sharedFiles.has(path) || path.startsWith('packages/') || path.startsWith('scripts/') ||
-        path.startsWith('.github/actions/setup-pnpm/') || path.startsWith('.github/actions/setup-go/')) {
+        path.startsWith('.github/actions/setup-workspace/') || path.startsWith('.github/actions/setup-go/')) {
       return allJobs();
     }
     if (path.startsWith('backend/')) {

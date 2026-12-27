@@ -48,8 +48,8 @@ export default defineConfig({
         },
         {
           command: productionRuntime
-            ? `pnpm --filter web exec next build --webpack && pnpm --filter web exec next start --hostname 127.0.0.1 --port ${webPort}`
-            : `pnpm --filter web exec next dev --webpack --hostname 127.0.0.1 --port ${webPort}`,
+            ? `bun run --cwd apps/web next build --webpack && bun run --cwd apps/web next start --hostname 127.0.0.1 --port ${webPort}`
+            : `bun run --cwd apps/web next dev --webpack --hostname 127.0.0.1 --port ${webPort}`,
           env: { NEXT_PUBLIC_NETWORK: "mainnet", NEXT_PUBLIC_API_URL: apiURL },
           url: webURL,
           reuseExistingServer: false,

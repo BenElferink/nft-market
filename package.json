@@ -3,13 +3,17 @@
   "private": true,
   "version": "0.1.0",
   "description": "Aggro - One feed. Buy • Sell • Offer • only on Aggro From every venue on Cardano - and Midnight coming soon.",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
   "scripts": {
-    "dev": "pnpm --filter web dev",
-    "build": "pnpm --filter web build",
-    "start": "pnpm --filter web start",
+    "dev": "bun run --cwd apps/web dev",
+    "build": "bun run --cwd apps/web build",
+    "start": "bun run --cwd apps/web start",
     "prepare": "husky",
-    "lint": "pnpm --filter web lint",
-    "typecheck": "tsc --noEmit -p packages/api && tsc --noEmit -p packages/types && tsc --noEmit -p packages/tx && pnpm --filter web exec next typegen && pnpm --filter web exec tsc --noEmit",
+    "lint": "bun run --cwd apps/web lint",
+    "typecheck": "tsc --noEmit -p packages/api && tsc --noEmit -p packages/types && tsc --noEmit -p packages/tx && bun run --cwd apps/web next typegen && bun run --cwd apps/web tsc --noEmit",
     "test": "vitest run --maxWorkers=2",
     "test:unit": "vitest run --maxWorkers=2 --exclude '**/*.integration.test.ts'",
     "test:integration": "vitest run --maxWorkers=2 .integration.test.ts",
@@ -19,10 +23,10 @@
     "contracts:check": "cd packages/contracts && aiken check",
     "contracts:build": "cd packages/contracts && aiken build",
     "check:no-mesh": "node scripts/check-no-mesh.mjs",
-    "contracts:parity": "pnpm --filter @aggro/tx exec tsx src/script-parity-cli.ts",
+    "contracts:parity": "bun run --cwd packages/tx tsx src/script-parity-cli.ts",
     "api:generate": "node scripts/generate-api.mjs",
     "test:go": "go -C backend test -race ./...",
-    "contracts:release": "pnpm --filter @aggro/tx exec tsx src/release-cli.ts",
+    "contracts:release": "bun run --cwd packages/tx tsx src/release-cli.ts",
     "test:e2e:production": "playwright test --config playwright.production.config.ts",
     "db:baseline": "go -C backend run ./cmd/backend baseline",
     "backend:broker": "go -C backend run ./cmd/backend broker"
@@ -35,31 +39,35 @@
     "@types/node": "^24.0.0",
     "@vitejs/plugin-react": "^5.0.2",
     "husky": "^9.1.7",
-    "jsdom": "^26.1.0",
+    "jsdom": "^31.3.0",
     "lint-staged": "^17.6.0",
     "openapi-typescript": "7.13.0",
     "typescript": "^5.9.3",
     "vitest": "^4.1.12"
   },
-  "packageManager": "pnpm@10.17.1",
+  "packageManager": "bun@1.4.5",
   "engines": {
-    "node": ">=24.21.0 <25"
+    "node": ">=24.21.0 <25",
+    "bun": ">=1.4"
   },
-  "pnpm": {
-    "onlyBuiltDependencies": [
-      "esbuild"
-    ],
-    "overrides": {
-      "jayson": "5.0.0",
-      "source-map-js": "1.2.2",
-      "sharp": "0.35.5",
-      "@typescript-eslint/typescript-estree>minimatch": "11.0.10",
-      "ws@<7.5.14": "7.5.14",
-      "ws@>=8.0.0 <8.23.0": "8.23.1",
-      "@effect/platform@<0.97.1": "0.97.1",
-      "minimatch@>=11.0.0 <11.0.10": "11.0.10",
-      "cross-spawn@>=7.0.0 <7.1.0": "7.1.0",
-      "terser@<5.51.3": "5.51.4"
-    }
+  "trustedDependencies": [
+    "esbuild"
+  ],
+  "overrides": {
+    "jayson": "5.0.0",
+    "source-map-js": "1.2.2",
+    "sharp": "0.35.5",
+    "@typescript-eslint/typescript-estree>minimatch": "11.0.10",
+    "ws@<7.5.14": "7.5.14",
+    "ws@>=8.0.0 <8.23.0": "8.23.1",
+    "@effect/platform@<0.97.1": "0.97.1",
+    "minimatch@>=11.0.0 <11.0.10": "11.0.10",
+    "cross-spawn@>=7.0.0 <7.1.1": "7.1.1",
+    "semver@>=6.0.0 <6.3.2": "6.3.2",
+    "semver@>=7.0.0 <7.8.6": "7.8.6",
+    "terser@<5.51.3": "5.51.4"
+  },
+  "patchedDependencies": {
+    "@evolution-sdk/evolution@0.5.13": "patches/evolution-0.5.13-pointer-address.patch"
   }
 }

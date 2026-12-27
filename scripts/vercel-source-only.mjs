@@ -13,8 +13,8 @@ export const SOURCE_ONLY_BRANCHES = Object.freeze([
 ]);
 export const COMMANDS = Object.freeze({
   ignoreCommand: "node --test ../../scripts/vercel-source-only.test.mjs && node ../../scripts/vercel-source-only.mjs",
-  installCommand: "node --test ../../scripts/vercel-source-only.test.mjs && node ../../scripts/vercel-source-only.mjs allow-build && pnpm install --frozen-lockfile",
-  buildCommand: "node ../../scripts/vercel-source-only.mjs allow-build && pnpm run build",
+  installCommand: "node --test ../../scripts/vercel-source-only.test.mjs && node ../../scripts/vercel-source-only.mjs allow-build && bun install --frozen-lockfile",
+  buildCommand: "node ../../scripts/vercel-source-only.mjs allow-build && bun run build",
 });
 const CONFIG_PATH = "apps/web/vercel.json";
 const SHA = /^[a-f0-9]{40}$/;

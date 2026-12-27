@@ -16,7 +16,7 @@ await fs.writeFile(path.join(root, "packages/api/src/schema.ts"), astToString(aw
     if (path === "#/components/schemas/AssetMetadataValue") return ts.factory.createTypeReferenceNode("AssetMetadataValue");
   },
 })));
-let generated = '// Generated from backend/openapi.json. Run pnpm api:generate; do not edit.\nimport type { operations } from "./schema.ts";\nimport { createTransport, type RequestOptions } from "./transport.ts";\n\nexport function createAPIClient(base: string, options: RequestOptions & { fetcher?: typeof fetch } = {}) {\n const transport = createTransport(base, options);\n return {\n';
+let generated = '// Generated from backend/openapi.json. Run bun run api:generate; do not edit.\nimport type { operations } from "./schema.ts";\nimport { createTransport, type RequestOptions } from "./transport.ts";\n\nexport function createAPIClient(base: string, options: RequestOptions & { fetcher?: typeof fetch } = {}) {\n const transport = createTransport(base, options);\n return {\n';
 for (const [route, methods] of Object.entries(document.paths)) for (const [method, operation] of Object.entries(methods)) {
   if (!operation.operationId || operation.operationId === "media") continue;
   const id = operation.operationId;
@@ -54,7 +54,7 @@ for (const route of cachePolicy.routes) {
   cacheTTLs[key] = route.ttlSeconds;
 }
 await fs.writeFile(path.join(root, "packages/api/src/cache-policy.ts"),
-  '// Generated from backend/internal/api/cache-policy.json. Run pnpm api:generate; do not edit.\n' +
+  '// Generated from backend/internal/api/cache-policy.json. Run bun run api:generate; do not edit.\n' +
   `export const publicReadCachePolicySHA256 = "${createHash("sha256").update(cachePolicyBytes).digest("hex")}";\nexport const publicReadCacheTTLs: Readonly<Record<string, number>> = Object.freeze(${JSON.stringify(cacheTTLs, null, 2)});\n`);
 // Go startup pins the same reviewed releases as the browser. This generated
 // input is checked alongside API codegen; installing a manifest needs new images.

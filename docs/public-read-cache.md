@@ -1,7 +1,7 @@
 # Anonymous API read caching
 
 `backend/internal/api/cache-policy.json` is the reviewed anonymous JSON GET allowlist.
-The Go binary embeds it; `pnpm api:generate` emits the browser transport policy;
+The Go binary embeds it; `bun run api:generate` emits the browser transport policy;
 gateway implementations must consume those same exact policy bytes.
 Changing a route or lifetime requires regenerating the client and reviewing its
 handler dependencies, origin behavior and gateway configuration together.
@@ -128,5 +128,5 @@ PostgreSQL database and the pinned Go toolchain:
 
 ```sh
 go -C backend test -race ./internal/api -run 'TestReadCache|TestFeedPagesHTTPContractAndScopeBinding|TestLiveOwnershipReadOverridesCachedAuthorityWithoutMutatingIt|TestReferenceQueriesUseCurrentNodeAndNormalizeHashCase' -count=1 -v
-pnpm test packages/api/src/transport.test.ts apps/web/src/lib/catalog-loaders.test.ts packages/tx/src/build-tx.test.ts
+bun run test packages/api/src/transport.test.ts apps/web/src/lib/catalog-loaders.test.ts packages/tx/src/build-tx.test.ts
 ```

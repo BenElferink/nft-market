@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 const ZERO = /^0+$/;
 const WEB_INPUTS = [
   /^apps\/web\//, /^packages\//, /^patches\//,
-  /^package\.json$/, /^pnpm-lock\.yaml$/, /^pnpm-workspace\.yaml$/, /^\.npmrc$/,
+  /^package\.json$/, /^bun\.lock$/, /^bunfig\.toml$/, /^\.npmrc$/,
   /^tsconfig[^/]*\.json$/, /^turbo\.json$/, /^\.(nvmrc|node-version)$/,
 ];
 

@@ -35,9 +35,9 @@ constraint alone does not select the storefront runtime. Vercel manages minor
 and patch updates within the selected major; local and CI tools may receive
 these updates before Vercel, so verify the executed version satisfies the range.
 
-Keep the repository-root pnpm lockfile, pinned package manager and access to
+Keep the repository-root `bun.lock`, pinned package manager and access to
 workspace source outside `apps/web`. The source-only delivery policy wraps the
-normal frozen pnpm install and storefront build with admission checks; preserve
+normal frozen Bun install and storefront build with admission checks; preserve
 those guards when changing project commands. After a runtime change, verify a
 fresh preview's exact source commit, executed Node
 version in build logs (the storefront build prints `node --version`), and deployed

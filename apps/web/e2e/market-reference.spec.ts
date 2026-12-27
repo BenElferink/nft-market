@@ -51,7 +51,7 @@ async function screenshot(page: Page, name: string) {
 }
 async function contrast(page: Page, full = false) {
   // Installed test-only axe source; no CDN/script download or production dependency.
-  const source = await readFile(process.env.QA_AXE_SOURCE ?? resolve("node_modules/.pnpm/axe-core@4.14.0/node_modules/axe-core/axe.min.js"), "utf8");
+  const source = await readFile(process.env.QA_AXE_SOURCE ?? resolve("node_modules/.bun/axe-core@4.14.0/node_modules/axe-core/axe.min.js"), "utf8");
   await page.evaluate(source => {
     const script = document.createElement("script");
     script.nonce = document.querySelector<HTMLScriptElement>("script[nonce]")?.nonce ?? "";

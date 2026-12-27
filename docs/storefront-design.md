@@ -456,8 +456,8 @@ animated GIF shows its first frame there; the detail media (`large`) and Open or
 
 ## Local verification
 
-Use Node 24.21 or newer within Node 24, as required by `package.json`, and run `pnpm lint`, `pnpm typecheck`, focused Vitest component tests,
-`pnpm build`, and `pnpm test:e2e` as appropriate. The standard browser suite starts
+Use Node 24.21 or newer within Node 24, as required by `package.json`, and run `bun run lint`, `bun run typecheck`, focused Vitest component tests,
+`bun run build`, and `bun run test:e2e` as appropriate. The standard browser suite starts
 a synthetic public API fixture against the compiled storefront by default,
 locally and in CI. Use `PLAYWRIGHT_PUBLIC_RUNTIME=development` only for local
 debugging. Both modes use webpack, matching the isolated production harness.
@@ -465,7 +465,7 @@ CI production-boundary tests reuse the production-build job output. Check 320, 3
 light/dark themes, keyboard focus, clipping, and loading/empty/error states.
 To check an already-running local production build against the same isolated API,
 set `PLAYWRIGHT_EXISTING_WEB_URL` to its loopback URL and `PLAYWRIGHT_API_PORT` to
-the fixture API port, then run `pnpm test:e2e`. This mode starts neither server;
+the fixture API port, then run `bun run test:e2e`. This mode starts neither server;
 the build's public API URL must point to that fixture. Use the public fixture
 directly for this suite, not the connected-wallet QA proxy: the proxy intentionally
 blocks the suite's `POST /__fixture/*` controls and simulates trading configuration.
@@ -474,7 +474,7 @@ are rejected to keep these failure-injection checks away from live environments.
 
 For deterministic connected states without a browser wallet or chain actions, run
 `AGGRO_STOREFRONT_QA=1 node scripts/storefront-qa/run.mjs`, or use
-`pnpm exec playwright test --config playwright.storefront-qa.config.ts`.
+`bunx playwright test --config playwright.storefront-qa.config.ts`.
 The opt-in harness binds to loopback and substitutes wallet/trading contexts only
 inside a disposable source copy, built in production mode by default. Set
 `QA_DEV=1` only for interactive development debugging. It serves the actual application routes;

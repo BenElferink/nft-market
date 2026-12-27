@@ -724,9 +724,9 @@ Protocol modules independently implement public ABI/math. JOB upstream also has
 a NOTICE covering treasury/stake choices; retain published protocol destinations
 and consult that NOTICE when using its SDK/source.
 
-`pnpm test:integration` with `GO_TEST_BINARY` set exercises browser construction,
+`bun run test:integration` with `GO_TEST_BINARY` set exercises browser construction,
 actual pinned deployed programs and independent Go preparation/validation.
-`pnpm test:unit`, `pnpm typecheck`, web lint/build and Go race tests cover adjacent
+`bun run test:unit`, `bun run typecheck`, web lint/build and Go race tests cover adjacent
 behavior. Persistence tests require a guarded loopback PostgreSQL database
 named `aggro_go_ci`. Local evaluation/synthetic witnesses do not establish
 mainnet settlement, deployment readiness or operator activation. See
@@ -806,7 +806,7 @@ Aggro relisting workflow.
 
 Pointer addresses retain their exact ledger bytes throughout full-recipient
 comparisons, datum conversion, collateral, wallet matching and final outputs.
-The pinned Evolution SDK uses the checked-in pnpm patch; frozen-lockfile
+The pinned Evolution SDK uses the checked-in Bun patch (`patchedDependencies`); frozen-lockfile
 installation applies matching runtime, source and declaration fixes.
 
 Migrations `028` and `029` add atomic raw membership projections and nullable
