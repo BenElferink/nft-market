@@ -12,15 +12,14 @@ on:
       - backend/openapi.json
       - scripts/**
       - package.json
-      - pnpm-lock.yaml
-      - pnpm-workspace.yaml
+      - bun.lock
       - tsconfig.base.json
       - vitest.config.ts
       - vitest.setup.ts
       - playwright.production.config.ts
       - playwright.public-api.config.ts
       - playwright.config.ts
-      - .github/actions/setup-pnpm/**
+      - .github/actions/setup-workspace/**
       - .github/workflows/storefront.yml
   push:
     branches: [main]
@@ -34,15 +33,14 @@ on:
       - backend/openapi.json
       - scripts/**
       - package.json
-      - pnpm-lock.yaml
-      - pnpm-workspace.yaml
+      - bun.lock
       - tsconfig.base.json
       - vitest.config.ts
       - vitest.setup.ts
       - playwright.production.config.ts
       - playwright.public-api.config.ts
       - playwright.config.ts
-      - .github/actions/setup-pnpm/**
+      - .github/actions/setup-workspace/**
       - .github/workflows/storefront.yml
   workflow_dispatch:
 
@@ -66,19 +64,19 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: ./.github/actions/setup-pnpm
+      - uses: ./.github/actions/setup-workspace
       - name: Generated API client matches backend/openapi.json
         run: |
-          pnpm api:generate
+          bun run api:generate
           git diff --exit-code -- packages/api/src/schema.ts packages/api/src/client.ts backend/registry/releases.json
       - name: No Mesh WASM in the lockfile
         run: node scripts/check-no-mesh.mjs
       - name: Test nftcdn benchmark tooling
         run: node --test scripts/nftcdn.test.mjs
-      - run: pnpm lint
-      - run: pnpm typecheck
+      - run: bun run lint
+      - run: bun run typecheck
       # Go/Aiken-backed *.integration.test.ts files run in the Integration workflow.
-      - run: pnpm test:unit
+      - run: bun run test:unit
 
   build:
     name: Production build (API unavailable)
@@ -86,12 +84,12 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: ./.github/actions/setup-pnpm
-      - run: pnpm build
+      - uses: ./.github/actions/setup-workspace
+      - run: bun run build
       - name: Install Chromium headless shell
-        run: pnpm exec playwright install --with-deps --only-shell chromium
+        run: bunx playwright install --with-deps --only-shell chromium
       - name: Verify the production build
-        run: pnpm test:e2e:production
+        run: bun run test:e2e:production
         env:
           CI: true
           PLAYWRIGHT_PRODUCTION_SKIP_BUILD: "1"
@@ -111,12 +109,12 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: ./.github/actions/setup-pnpm
+      - uses: ./.github/actions/setup-workspace
       - name: Install Chromium
-        run: pnpm exec playwright install --with-deps --only-shell chromium
+        run: bunx playwright install --with-deps --only-shell chromium
       - name: Verify browser suite routing without starting servers
         run: node --test scripts/browser-suite-routing.test.mjs
-      - run: pnpm test:e2e --max-failures=5 --reporter=line,html
+      - run: bun run test:e2e --max-failures=5 --reporter=line,html
         env:
           CI: true
           PLAYWRIGHT_HTML_OPEN: never

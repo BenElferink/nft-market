@@ -38,7 +38,7 @@ The storefront running locally against the repository's fixture API, with real C
 
 ## Development
 
-Use Node 24.21.0 or a later Node 24 release, pnpm 10.17.1, Go 1.27.3, Aiken 1.1.23 and Docker with Buildx. Copy `.env.example` to the storefront environment file. The storefront needs exactly two user-managed variables:
+Use Node 24.21.0 or a later Node 24 release, Bun 1.4.5, Go 1.27.3, Aiken 1.1.23 and Docker with Buildx. Copy `.env.example` to the storefront environment file. The storefront needs exactly two user-managed variables:
 
 ```dotenv
 NEXT_PUBLIC_NETWORK=mainnet
@@ -46,8 +46,8 @@ NEXT_PUBLIC_API_URL=https://api.aggro.pro
 ```
 
 ```sh
-pnpm install --frozen-lockfile
-pnpm dev
+bun install --frozen-lockfile
+bun run dev
 ```
 
 Provider, database and signing credentials belong to the backend roles. The storefront always reads the API, including locally; it has no seed-catalogue fallback. Request-time outages show unavailable states, and a production build can run without a reachable API.

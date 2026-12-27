@@ -68,6 +68,6 @@
     }
   },
   "ignoreCommand": "node --test ../../scripts/vercel-source-only.test.mjs && node ../../scripts/vercel-source-only.mjs",
-  "installCommand": "node --test ../../scripts/vercel-source-only.test.mjs && node ../../scripts/vercel-source-only.mjs allow-build && pnpm install --frozen-lockfile",
-  "buildCommand": "node ../../scripts/vercel-source-only.mjs allow-build && pnpm run build"
+  "installCommand": "node --test ../../scripts/vercel-source-only.test.mjs && node ../../scripts/vercel-source-only.mjs allow-build && bun install --frozen-lockfile",
+  "buildCommand": "node ../../scripts/vercel-source-only.mjs allow-build && bun run build"
 }

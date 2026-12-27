@@ -13,7 +13,7 @@ it("writes the documented repo-relative release path and refuses to replace a fr
   const work = mkdtempSync(join(root, ".release-cli-qa-"));
   const output = relative(root, join(work, "release.json"));
   const seed = "44".repeat(32) + "#0"; // Offline fixture only; never installed or spent.
-  const run = (id: string) => execFileSync("pnpm", ["contracts:release", "--network", "mainnet", "--seed", seed, "--id", id, "--fee-authorization-key-hash", "ab".repeat(28), "--output", output], { cwd: root, encoding: "utf8", stdio: "pipe", timeout: 60_000 });
+  const run = (id: string) => execFileSync("bun", ["run", "contracts:release", "--network", "mainnet", "--seed", seed, "--id", id, "--fee-authorization-key-hash", "ab".repeat(28), "--output", output], { cwd: root, encoding: "utf8", stdio: "pipe", timeout: 60_000 });
   try {
     run("private-cli-fixture");
     const frozen = readFileSync(join(root, output), "utf8");

@@ -1,4 +1,4 @@
-// Generated from backend/internal/api/cache-policy.json. Run pnpm api:generate; do not edit.
+// Generated from backend/internal/api/cache-policy.json. Run bun run api:generate; do not edit.
 export const publicReadCachePolicySHA256 = "27bee96ac085a30ff0d66b62c40a1aea51ffe3992951c05752da32caedeaf381";
 export const publicReadCacheTTLs: Readonly<Record<string, number>> = Object.freeze({
   "GET /home": 5,

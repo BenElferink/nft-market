@@ -14,8 +14,7 @@ on:
     paths:
       - patches/**
       - package.json
-      - pnpm-lock.yaml
-      - pnpm-workspace.yaml
+      - bun.lock
       - tsconfig.base.json
       - backend/**
       - deploy/render/entrypoint.sh

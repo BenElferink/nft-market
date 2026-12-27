@@ -38,7 +38,7 @@ test('push touching apps/web builds', () => {
 });
 
 test('shared inputs build', () => {
-  for (const f of ['packages/types/a.ts', 'pnpm-lock.yaml', 'package.json', 'pnpm-workspace.yaml', 'tsconfig.base.json', 'patches/x.patch']) {
+  for (const f of ['packages/types/a.ts', 'bun.lock', 'package.json', 'bunfig.toml', 'tsconfig.base.json', 'patches/x.patch']) {
     assert.equal(touchesWebInputs([f]), true, f);
   }
   for (const f of ['backend/go.mod', 'docs/a.md', 'scripts/a.mjs', 'deploy/x.yml', '.husky/pre-push']) {
@@ -68,24 +68,24 @@ test('any web-touching ref among several builds; no refs skips', () => {
   assert.equal(needsWebBuild('', { cwd: dir }), false);
 });
 
-// End to end: the real hook, run the way husky 9 runs it (`sh -e`), with a stub pnpm.
+// End to end: the real hook, run the way husky 9 runs it (`sh -e`), with a stub bun.
 const hookSrc = join(dirname(script), '..', '.husky', 'pre-push');
 const runHook = (stdin, helperSource) => {
   const work = mkdtempSync(join(tmpdir(), 'prepush-hook-'));
   mkdirSync(join(work, 'bin'));
   mkdirSync(join(work, 'scripts'));
   mkdirSync(join(work, '.husky'));
-  writeFileSync(join(work, 'bin', 'pnpm'), '#!/bin/sh\necho "$@" >> "$PNPM_LOG"\n', { mode: 0o755 });
+  writeFileSync(join(work, 'bin', 'bun'), '#!/bin/sh\necho "$@" >> "$BUN_LOG"\n', { mode: 0o755 });
   copyFileSync(hookSrc, join(work, '.husky', 'pre-push'));
   if (helperSource) writeFileSync(join(work, 'scripts', 'pre-push-needs-web-build.mjs'), helperSource);
   else copyFileSync(script, join(work, 'scripts', 'pre-push-needs-web-build.mjs'));
-  const log = join(work, 'pnpm.log');
+  const log = join(work, 'bun.log');
   writeFileSync(log, '');
   const r = spawnSync('sh', ['-e', '.husky/pre-push'], {
     cwd: work,
     input: stdin,
     encoding: 'utf8',
-    env: { ...process.env, PATH: `${join(work, 'bin')}:${process.env.PATH}`, PNPM_LOG: log, GIT_DIR: join(dir, '.git') },
+    env: { ...process.env, PATH: `${join(work, 'bin')}:${process.env.PATH}`, BUN_LOG: log, GIT_DIR: join(dir, '.git') },
   });
   const calls = readFileSync(log, 'utf8').split('\n').filter(Boolean);
   rmSync(work, { recursive: true, force: true });
@@ -96,19 +96,19 @@ test('hook as husky runs it: backend-only push lints, skips build, exits 0', () 
   const sha = commit('backend/c.go', 'be3');
   const r = runHook(line(sha, git('rev-parse', `${sha}~1`)));
   assert.equal(r.status, 0, r.out);
-  assert.deepEqual(r.calls, ['lint']);
+  assert.deepEqual(r.calls, ['run lint']);
 });
 
 test('hook as husky runs it: apps/web push lints and builds', () => {
   const sha = commit('apps/web/src/b.tsx', 'web2');
   const r = runHook(line(sha, git('rev-parse', `${sha}~1`)));
   assert.equal(r.status, 0, r.out);
-  assert.deepEqual(r.calls, ['lint', '--filter web build']);
+  assert.deepEqual(r.calls, ['run lint', 'run --cwd apps/web build']);
 });
 
 test('hook as husky runs it: garbage stdin and a crashing helper build', () => {
-  assert.deepEqual(runHook('garbage\n').calls, ['lint', '--filter web build']);
+  assert.deepEqual(runHook('garbage\n').calls, ['run lint', 'run --cwd apps/web build']);
   const r = runHook(line(git('rev-parse', 'HEAD'), git('rev-parse', 'HEAD~1')), 'process.exit(2);\n');
   assert.equal(r.status, 0, r.out);
-  assert.deepEqual(r.calls, ['lint', '--filter web build']);
+  assert.deepEqual(r.calls, ['run lint', 'run --cwd apps/web build']);
 });

@@ -24,7 +24,7 @@ root-field decoding behavior is unchanged. JavaScript's ordinary JSON parser
 can still round numbers outside its safe range; wire preservation is not a
 promise that every JavaScript consumer represents every number exactly.
 
-`backend/openapi.json` is the wire schema source. Run `pnpm api:generate` to update
+`backend/openapi.json` is the wire schema source. Run `bun run api:generate` to update
 `packages/api/src/schema.ts`. The generator uses a named recursive JSON-value
 alias for this schema because a recursive indexed-access union is rejected by
 TypeScript. Do not replace this bounded semantic subtree with unvalidated raw

@@ -56,12 +56,12 @@ result. It is not preview approval: separate install and build guards reject
 source-only branches even if cancellation fails or relevant inputs changed.
 Missing Git context, a dirty checkout, a foreign repository, a changed `main`
 gate or altered guard commands fail closed. Other valid branches retain the
-normal frozen pnpm install and storefront build. Automatic `main` deployment
+normal frozen Bun install and storefront build. Automatic `main` deployment
 remains disabled.
 
 Manual Vercel builds must also carry valid Git metadata for the exact clean
 checkout and an enabled branch. Missing metadata or a configured false branch
-is refused by the install/build guard. Keep local `pnpm` verification separate;
+is refused by the install/build guard. Keep local `bun` verification separate;
 changing a production gate or adding a different trusted build context requires
 its own reviewed operator change.
 
@@ -130,7 +130,7 @@ an isolated loopback database named `aggro_go_ci`, whose schemas fixtures reset.
 The Go quoted-fixture advisory lock serializes schema resets across concurrent
 Vitest files. Do not point these tests at a development or production database.
 
-Run `TEST_DATABASE_URL=postgresql://USER:PASSWORD@127.0.0.1:PORT/aggro_go_ci pnpm test:integration`
+Run `TEST_DATABASE_URL=postgresql://USER:PASSWORD@127.0.0.1:PORT/aggro_go_ci bun run test:integration`
 locally with Go and Aiken available. Without a database, these seven cases may
 skip only in an optional local run. `CI`, `GITHUB_ACTIONS=true`, or
 `REQUIRE_TX_DATABASE=1` makes missing database configuration fail at test
@@ -160,8 +160,8 @@ was present. Check cache logs and actual compile times before claiming savings.
 The standalone `Production build (API unavailable)` job builds once and tests that
 same output with the production CSP, hydration and unavailable-API scenarios. Its
 `PLAYWRIGHT_PRODUCTION_SKIP_BUILD=1` tells production Playwright to start the output
-already built in that job. Local `pnpm test:e2e:production` builds fresh by default;
-set this variable only immediately after a matching `pnpm build` with the same
+already built in that job. Local `bun run test:e2e:production` builds fresh by default;
+set this variable only immediately after a matching `bun run build` with the same
 public configuration. A missing build fails `next start`.
 
 The fixture suite builds and starts the production storefront instead of compiling
@@ -184,7 +184,7 @@ default fixture job; run their explicit configurations when their flows change:
 | Storefront experience | `playwright.storefront-qa.config.ts`; isolated storefront snapshot |
 | Market reference | `scripts/storefront-qa/market-reference.config.mjs`; separately started snapshot from `scripts/storefront-qa/run.mjs` |
 
-Run `pnpm exec playwright test --config <configuration>` for the named harness.
+Run `bunx playwright test --config <configuration>` for the named harness.
 The holder-benefits spec still explicitly skips without `AGGRO_HOLDER_QA_URL`;
 its connected app and `/__holder-qa` fixture are not provisioned by the default
 job. Its presence in discovery is not connected-holder acceptance evidence.
@@ -198,6 +198,6 @@ Chromium jobs install only Playwright's headless shell and its system dependenci
 Browser and Go/API reports are retained on failure. Fixture and unavailable-API
 production builds use different public API origins and must not share build output.
 
-`pnpm test:e2e:go` retains the real Go/PostgreSQL harness and its race instrumentation.
+`bun run test:e2e:go` retains the real Go/PostgreSQL harness and its race instrumentation.
 The fixture suite and Go harness remain separate acceptance surfaces; local
 fixtures do not establish live deployment or mainnet transaction correctness.

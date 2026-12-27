@@ -66,7 +66,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const network = options.network as NetworkId;
   if (!["mainnet", "preprod", "preview"].includes(network) || !options.seed || !options.id || !options.output) throw new Error("Usage: --network mainnet --seed HASH#INDEX --id v1 --fee-authorization-key-hash KEYHASH --output packages/contracts/releases/mainnet-v2.json");
   const release = compileRelease(network, options.seed, options.id, options["fee-authorization-key-hash"]);
-  // pnpm's filtered exec runs from packages/tx; documented outputs are repo-relative.
+  // The contracts:release script runs from packages/tx; documented outputs are repo-relative.
   const output = resolve(dirname(fileURLToPath(import.meta.url)), "../../..", options.output);
   if (existsSync(output)) {
     const previous = JSON.parse(readFileSync(output, "utf8"));
@@ -74,6 +74,6 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   }
   mkdirSync(dirname(output), { recursive: true });
   writeFileSync(output, JSON.stringify(release, null, 2) + "\n");
-  console.info(`Verified Aiken release ${release.id}; review and version ${output}, pin it in packages/contracts/releases/${network}.json, and run pnpm api:generate. Rebuild the backend image and Vercel storefront from those pins, then configure Render CONTRACT_RELEASE_FILE to the mounted reviewed manifest; see packages/contracts/README.md.`);
+  console.info(`Verified Aiken release ${release.id}; review and version ${output}, pin it in packages/contracts/releases/${network}.json, and run bun run api:generate. Rebuild the backend image and Vercel storefront from those pins, then configure Render CONTRACT_RELEASE_FILE to the mounted reviewed manifest; see packages/contracts/README.md.`);
   }
 }

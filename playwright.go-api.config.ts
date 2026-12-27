@@ -21,7 +21,7 @@ export default defineConfig({
       url: `${apiURL}/health/ready`, reuseExistingServer: false, timeout: 60_000,
     },
     {
-      command: `pnpm --filter web dev --hostname 127.0.0.1 --port ${webPort}`,
+      command: `bun run --cwd apps/web dev --hostname 127.0.0.1 --port ${webPort}`,
       env: { NEXT_PUBLIC_NETWORK: "mainnet", NEXT_PUBLIC_API_URL: apiURL },
       url: webURL, reuseExistingServer: false, timeout: 120_000,
     },

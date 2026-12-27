@@ -40,7 +40,7 @@ the ordered index can seek into older history with a generic prepared plan.
 
 ## Card fields
 
-The canonical schema is `backend/openapi.json`; run `pnpm api:generate` after
+The canonical schema is `backend/openapi.json`; run `bun run api:generate` after
 changing it. Events retain their raw kinds (`list`, `unlist`, `update-price`,
 `sale`, `bid`, `accept`, `reject`, `cancel`) and identity, chain, venue, timestamp,
 artwork, and route fields. Structured optional fields include `title`,

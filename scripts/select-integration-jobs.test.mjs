@@ -29,10 +29,10 @@ for (const [path, expected] of [
   ['packages/api/src/generated.ts', both], ['packages/types/src/index.ts', both],
   ['packages/tx/src/release-cli.ts', both], ['packages/contracts/plutus.json', both],
   ['packages/contracts/validators/market.ak', both], ['packages/new-package/file.ts', both],
-  ['package.json', both], ['pnpm-lock.yaml', both], ['pnpm-workspace.yaml', both],
+  ['package.json', both], ['bun.lock', both], ['bunfig.toml', both],
   ['tsconfig.base.json', both], ['vitest.config.ts', both], ['vitest.setup.ts', both],
   ['scripts/select-integration-jobs.mjs', both], ['scripts/generate-api.mjs', both],
-  ['.github/actions/setup-pnpm/action.yml', both], ['.github/actions/setup-go/action.yml', both],
+  ['.github/actions/setup-workspace/action.yml', both], ['.github/actions/setup-go/action.yml', both],
   ['.github/workflows/integration.yml', both], ['docs/api.md', neither],
   ['apps/website/page.tsx', neither], ['backend-old/file.go', neither], ['package.json.old', neither],
 ]) test(`selects dependencies for ${path}`, () => assert.deepEqual(selectPaths([path]), expected));

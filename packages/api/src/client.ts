@@ -1,4 +1,4 @@
-// Generated from backend/openapi.json. Run pnpm api:generate; do not edit.
+// Generated from backend/openapi.json. Run bun run api:generate; do not edit.
 import type { operations } from "./schema.ts";
 import { createTransport, type RequestOptions } from "./transport.ts";
 

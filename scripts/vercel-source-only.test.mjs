@@ -16,7 +16,7 @@ const baseline = { $schema: "https://openapi.vercel.sh/vercel.json", git: { depl
 const policy = { ...structuredClone(baseline), ...COMMANDS };
 for (const branch of SOURCE_ONLY_BRANCHES) policy.git.deploymentEnabled[branch] = true;
 const entry = (path, n = 1, mode = "100644") => ({ path, oid: oid(n), mode, type: mode === "160000" ? "commit" : "blob" });
-const tree = [entry("apps/web/vercel.json"), entry("apps/web/src/page.tsx", 2), entry("packages/api/src/index.ts", 3), entry("pnpm-lock.yaml", 4), entry("backend/openapi.json", 5), entry("docs/runtime.md", 6)];
+const tree = [entry("apps/web/vercel.json"), entry("apps/web/src/page.tsx", 2), entry("packages/api/src/index.ts", 3), entry("bun.lock", 4), entry("backend/openapi.json", 5), entry("docs/runtime.md", 6)];
 const env = (ref = SOURCE_ONLY_BRANCHES[0]) => ({ VERCEL_GIT_PROVIDER: "github", VERCEL_GIT_REPO_OWNER: "BenElferink", VERCEL_GIT_REPO_SLUG: "nft-market", VERCEL_GIT_COMMIT_REF: ref, VERCEL_GIT_COMMIT_SHA: head, VERCEL_ENV: "preview" });
 const evidence = (changes = {}) => ({ head, clean: true, config: structuredClone(policy), fingerprint: STOREFRONT_FINGERPRINT, policyValid: true, protectedEntries: 5, excludedEntries: 1, ...changes });
 const fingerprint = (entries = tree, config = policy) => fingerprintTree(entries, config).fingerprint;
@@ -31,7 +31,7 @@ for (const path of [
   "apps/web/src/page.tsx", "apps/console/src/App.tsx", "apps/console-copy/page.tsx", "docs.json", "deploy.json", "backend/go.mod",
   "backend/go.sum", "backend/openapi.json", "backend/cache-policy.json", "backend/registry/releases.json",
   "backend/internal/fixtures.json", "backend/migrations/nested/fixture.sql",
-  "packages/api/src/generated.ts", "package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "tsconfig.base.json",
+  "packages/api/src/generated.ts", "package.json", "bun.lock", "bunfig.toml", "tsconfig.base.json",
   ".github/workflows/storefront.yml", "scripts/generate-api.mjs", "scripts/new-helper.mjs", "unknown/future-input",
 ]) test(`storefront or unknown input remains protected: ${path}`, () => assert.equal(excludedInput(path), false));
 
@@ -118,8 +118,8 @@ test("install and build guards independently refuse source-only branches even af
   const testStep = "node --test ../../scripts/vercel-source-only.test.mjs";
   const guardStep = "node ../../scripts/vercel-source-only.mjs allow-build";
   assert.equal(COMMANDS.ignoreCommand, `${testStep} && node ../../scripts/vercel-source-only.mjs`);
-  assert.equal(COMMANDS.installCommand, `${testStep} && ${guardStep} && pnpm install --frozen-lockfile`);
-  assert.equal(COMMANDS.buildCommand, `${guardStep} && pnpm run build`);
+  assert.equal(COMMANDS.installCommand, `${testStep} && ${guardStep} && bun install --frozen-lockfile`);
+  assert.equal(COMMANDS.buildCommand, `${guardStep} && bun run build`);
   for (const branch of SOURCE_ONLY_BRANCHES) {
     for (const changes of [{}, { policyValid: false }, { fingerprint: "bad" }, { clean: false }]) {
       for (const phase of ["installCommand", "buildCommand"]) {
@@ -271,7 +271,7 @@ test("actual ignore/install chains stop at a failed test before helper or packag
     for (const path of [scripts, web, bin]) mkdirSync(path, { recursive: true });
     writeFileSync(gate, 'import test from "node:test"; test("intentional gate failure", () => { throw new Error("expected fixture failure"); });\n');
     writeFileSync(join(scripts, "vercel-source-only.mjs"), 'import { writeFileSync } from "node:fs"; writeFileSync(process.env.NFT286_HELPER_MARKER, "reached");\n');
-    writeFileSync(join(bin, "pnpm"), '#!/bin/sh\nprintf reached > "$NFT286_PACKAGE_MARKER"\n', { mode: 0o755 });
+    writeFileSync(join(bin, "bun"), '#!/bin/sh\nprintf reached > "$NFT286_PACKAGE_MARKER"\n', { mode: 0o755 });
     const childEnv = { ...process.env, PATH: [bin, dirname(process.execPath), process.env.PATH ?? ""].join(delimiter), NFT286_HELPER_MARKER: helperMarker, NFT286_PACKAGE_MARKER: packageMarker };
     // Exercise an independent runner, as Vercel does, rather than Node's nested-test suppression.
     delete childEnv.NODE_TEST_CONTEXT;
