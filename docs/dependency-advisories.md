@@ -29,6 +29,10 @@ Remove this override once the parser directly requires a patched release.
 The December 2026 overrides pin patched transitive releases without changing
 direct dependencies: `ws` 7.5.14 and 8.23.1 (GHSA-37g9-w4hg-h9qr, under
 `@ada-anvil/weld`'s Solana client), `@effect/platform` 0.97.1
-(GHSA-chp3-j5qr-2vfr, under Evolution), `cross-spawn` 7.1.0, `minimatch` 11.0.10
-for every 11.x consumer, and `terser` 5.51.4 (development tooling). Remove each
-once its parent requires a patched release.
+(GHSA-chp3-j5qr-2vfr, under Evolution), `cross-spawn` 7.1.1
+(GHSA-w3gc-668g-rf8f), `semver` 6.3.2 and 7.8.6 (GHSA-rfgr-cjwv-66j6),
+`minimatch` 11.0.10 for every 11.x consumer, and `terser` 5.51.4 (development
+tooling). Remove each once its parent requires a patched release.
+
+`jsdom` 31 (unit tests only) replaces 26 because its `parse5` 8.1.1 carries the fix
+for GHSA-wp8c-jm64-5g84.
